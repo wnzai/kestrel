@@ -4,9 +4,9 @@
 
 # Kestrel
 
-**Pasarela local ligera en Rust para Claude Code, Codex y OpenCode: conversión bidireccional OpenAI ↔ Anthropic, presupuestos por tarea, freno anti-bucles, corte remoto desde el móvil y conexión reversible.**
+**Pasarela local ultraligera en Rust creada para Claude Code, OpenAI Codex y OpenCode — alternativa ligera de binario único a [Magpie](https://github.com/yetone/magpie).**
 
-Una alternativa local ligera a [Magpie](https://github.com/yetone/magpie) que reenvía los IDs de modelo de tu servidor sin mantener un segundo catálogo.
+Binario único de `3.90 MiB` · `3.8 MiB` RAM en reposo · `+61 µs` JSON / `+91 µs` SSE p50 *(referencia mock local v0.5.0)* · Cero desfase de catálogo de modelos · Sin telemetría
 
 [**Sitio oficial**](https://wnzai.github.io/kestrel/) · [Descargar Mac (.dmg)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg) · [Windows (.msi)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi) · [Linux (.AppImage)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage) · [Android (.apk)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk) · [Notas v0.6.0](docs/releases/v0.6.0.md) · [Demo de pausa (simulada)](https://wnzai.github.io/kestrel/?lang=es#live-demo)
 
@@ -23,12 +23,36 @@ Una alternativa local ligera a [Magpie](https://github.com/yetone/magpie) que re
 
 </div>
 
-### Para quién es y qué resuelve
+### Aspectos clave de un vistazo
 
-Pensado para desarrolladores que usan **Claude Code**, **Codex** y **OpenCode** con su propia API o servidores de respaldo y quieren controles locales sin desplegar un proxy pesado:
+Pensado para desarrolladores que ejecutan **Claude Code**, **OpenAI Codex** y **OpenCode** contra sus propias APIs o respaldos y quieren controles locales sin mantener un proxy pesado:
 
-- **Deja de editar tres configuraciones cada vez:** Cambiar de upstream o probar un respaldo en Claude Code, Codex y OpenCode suele implicar editar tres archivos a mano y arriesgar tus ajustes. Kestrel enruta los tres por `127.0.0.1:8787`, guarda copia `.kestrel.bak` de cada archivo y restaura los bytes originales con `kestrel disconnect`.
-- **Detén solicitudes descontroladas antes de agotar la cuota:** Bucles de agentes, reintentos idénticos y cuerpos excesivos se frenan en local mediante límites por tarea (solicitudes y bytes), ventana de duplicados, registro explícito de conmutaciones y pausa opcional desde la bandeja o el móvil en LAN.
+- **Puentes bidireccionales OpenAI ↔ Anthropic:** Las rutas del mismo protocolo pasan intactas; las rutas explícitas `/bridge/v1/*` traducen Anthropic Messages ↔ OpenAI Chat Completions y OpenAI Responses sin estado → Anthropic Messages (JSON y SSE, fail-closed y aislamiento estricto de credenciales).
+- **Presupuestos por tarea y bloqueo anti-bucles:** Limita los bytes del cuerpo por solicitud, cuotas acumuladas por `X-Kestrel-Task-Id` y duplicados idénticos en ventana temporal (`HTTP 400`, `x-should-retry: false`) antes de agotar tu cuota.
+- **Conmutación segura e idempotente ante 503:** Respaldo en orden y conmutación opcional entre protocolos ante `503` solo con claves independientes, `--shared-idempotency` e `Idempotency-Key` no vacío — nunca una vez iniciado el flujo.
+- **Conexión y reversión en un clic (`.kestrel.bak`):** Unifica Claude Code, Codex y OpenCode en `127.0.0.1:8787`, respalda cada archivo como `.kestrel.bak` y restaura los bytes exactos con `kestrel disconnect`.
+- **Bandeja de escritorio + corte remoto desde el móvil:** App de escritorio Tauri 2 con bandeja del sistema, PWA HTTPS en LAN y APK Android firmado offline (`v0.6.0`) para pausar nuevas solicitudes (`HTTP 503`) sin cortar turnos en curso.
+
+### Arquitectura
+
+```mermaid
+flowchart LR
+    Clients["Claude Code / OpenAI Codex / OpenCode"] -->|"127.0.0.1:8787"| Gateway["Pasarela local Kestrel (127.0.0.1:8787: Presupuestos + Anti-bucles + OpenAI ↔ Anthropic)"]
+    Gateway -->|"Reenvío / Puente / Conmutación 503 segura"| Upstream["APIs de destino principal y respaldo"]
+    Control["Bandeja de escritorio / Pausa remota en Android"] -.->|"Compuerta Pausa / Reanudar"| Gateway
+```
+
+### Comparativa rápida
+
+| Capacidad | Editar 3 configuraciones a mano | Proxy pesado / [Magpie](https://github.com/yetone/magpie) | Kestrel (pasarela local en Rust) |
+| --- | --- | --- | --- |
+| **Tamaño y binario único** | Ninguno (3 archivos de configuración dispersos) | Pila proxy completa (catálogo, plugins / MCP Hub, servicios extra) | **Binario único en Rust (`3.90 MiB`, `3.8 MiB` RAM en reposo, `+61–91 µs` p50 en mock v0.5.0)** |
+| **Sin desfase de catálogo** | Gestionado por cada cliente | Mantiene un catálogo o clasificador aparte que puede desfasarse | **Cero desfase — reenvía IDs de modelo y `/v1/models` sin cambios** |
+| **Puente OpenAI ↔ Anthropic** | No disponible (cada cliente atado a su API) | Enrutamiento y traducción multiproveedor por catálogo | **Bidireccional Messages ↔ Chat y Responses sin estado → Messages (`/bridge/v1/*`, fail-closed, claves aisladas)** |
+| **Presupuestos y anti-bucles** | Ninguno (los bucles llegan directo al servidor) | Depende de plugins o configuración externa | **Límites por solicitud/tarea + bloqueo de duplicados integrados (`HTTP 400`, `x-should-retry: false`)** |
+| **Conmutación 503 segura** | Edición manual y reinicio | Enrutamiento / reintentos según políticas del proxy | **Respaldo ordenado y conmutación `503` entre protocolos condicionada a `--shared-idempotency` + `Idempotency-Key`** |
+| **Cableado reversible (`.kestrel.bak`)** | Editar 3 archivos a mano; fácil perder ajustes | Configuración manual o específica del proxy | **`connect` / `disconnect` en un paso con copia `.kestrel.bak` y restauración exacta + `kestrel doctor`** |
+| **Bandeja + corte remoto Android** | Detener procesos CLI manualmente | Panel web / interfaz del proxy | **Tauri 2 Desktop + bandeja + PWA HTTPS en LAN y APK Android firmado para pausa remota** |
 
 ### Camino más corto para probarlo
 
@@ -66,8 +90,11 @@ kestrel serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream http:
 | CLI | Variable de entorno | API |
 | --- | --- | --- |
 | `--anthropic-upstream` | `KESTREL_ANTHROPIC_UPSTREAM` | /v1/messages |
-| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/chat/completions · /v1/models |
+| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/responses/* · /v1/chat/completions · /v1/models |
 | `--fallback` | `KESTREL_FALLBACK_UPSTREAMS` | URL,URL |
+| `--anthropic-api-key` | `KESTREL_ANTHROPIC_API_KEY` | Clave independiente solo para Anthropic (CLI/entorno, nunca en `kestrel.env`) |
+| `--openai-api-key` | `KESTREL_OPENAI_API_KEY` | Clave independiente solo para OpenAI (CLI/entorno, nunca en `kestrel.env`) |
+| `--shared-idempotency` | `KESTREL_SHARED_IDEMPOTENCY` | Permite conmutación de POST con `Idempotency-Key` no vacío |
 
 Solo se cambia en orden por fallo de conexión, tiempo agotado, HTTP 429/5xx o cuota agotada explícita (402/422). Nunca tras iniciar el flujo ni con un HTTP 200 vacío. Un servidor puede haber procesado la solicitud aunque expire el plazo. **Usa solo destinos de confianza. Cada servidor al que se intenta conectar recibe el cuerpo original y Authorization o x-api-key. Sin telemetría.** Tras enviar un POST se requiere --shared-idempotency y deduplicación por Idempotency-Key entre destinos de confianza.
 

@@ -4,9 +4,9 @@
 
 # Kestrel
 
-**Schlankes lokales Rust-Gateway für Claude Code, Codex und OpenCode — bidirektionale OpenAI ↔ Anthropic-Übersetzung, Aufgaben-Budgets, Schleifenschutz, mobiler Not-Aus und rückgängig machbare Einrichtung.**
+**Ultraleichtes lokales Rust-Gateway für Claude Code, OpenAI Codex und OpenCode — die schlanke Einzelbinary-Alternative zu [Magpie](https://github.com/yetone/magpie).**
 
-Eine schlanke lokale Alternative zu [Magpie](https://github.com/yetone/magpie), die Modell-IDs unverändert weiterleitet, ohne einen zweiten Modellkatalog zu pflegen.
+`3.90 MiB` Einzelbinary · `3.8 MiB` Leerlauf-RAM · `+61 µs` JSON / `+91 µs` SSE p50 *(lokale v0.5.0-Mock-Referenz)* · Kein Modellkatalog-Drift · Keine Telemetrie
 
 [**Offizielle Website**](https://wnzai.github.io/kestrel/) · [Mac (.dmg)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg) · [Windows (.msi)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi) · [Linux (.AppImage)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage) · [Android (.apk)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk) · [Hinweise zu v0.6.0](docs/releases/v0.6.0.md) · [Pause-Demo (simuliert)](https://wnzai.github.io/kestrel/?lang=de#live-demo)
 
@@ -23,12 +23,36 @@ Eine schlanke lokale Alternative zu [Magpie](https://github.com/yetone/magpie), 
 
 </div>
 
-### Für wen Kestrel gedacht ist & welche Probleme es löst
+### Highlights auf einen Blick
 
-Für Entwickler, die **Claude Code**, **Codex** und **OpenCode** gegen eigene APIs oder Ausweichziele nutzen und lokale Schutzgrenzen ohne schweren Proxy-Stack wollen:
+Entwickelt für alle, die **Claude Code**, **OpenAI Codex** und **OpenCode** gegen eigene APIs oder Ausweichziele nutzen und lokale Schutzgrenzen ohne schweren Proxy-Stack brauchen:
 
-- **Schluss mit dreifacher Konfigurationsarbeit:** Beim Wechsel von Upstream oder Backup müssen sonst drei getrennte Dateien von Hand angepasst werden, wobei lokale Einstellungen leicht verloren gehen. Kestrel bündelt alle drei über `127.0.0.1:8787`, sichert jede Datei als `.kestrel.bak` und stellt sie mit `kestrel disconnect` bytegenau wieder her.
-- **Ausreißer stoppen, bevor sie Kontingent verbrennen:** Endlosschleifen, identische Wiederholungen und übergroße Anfragen werden lokal per Aufgaben-Budget (Anfragen & Bytes), Duplikatfenster, explizitem Failover-Protokoll sowie optionaler Pause-Steuerung (Tray oder gekoppeltes Smartphone im LAN) gebremst.
+- **Bidirektionale OpenAI ↔ Anthropic-Übersetzung:** Gleichprotokoll-Pfade laufen unverändert durch; explizite `/bridge/v1/*`-Routen übersetzen Anthropic Messages ↔ OpenAI Chat Completions sowie zustandslose OpenAI Responses → Anthropic Messages (JSON & SSE, fail-closed, strikte Schlüsselisolierung).
+- **Aufgaben-Budgets & Endlosschleifen-Schutz:** Begrenzt Anfragegrößen, Anfragen/Bytes pro `X-Kestrel-Task-Id` und identische Wiederholungen im Zeitfenster lokal (`HTTP 400`, `x-should-retry: false`), bevor Ausreißer Kontingent verbrennen.
+- **Sicheres idempotentes 503-Failover:** Geordneter Fallback und optionales protokollübergreifendes `503`-Failover nur mit getrennten Zielschlüsseln, `--shared-idempotency` und nicht-leerem `Idempotency-Key` — niemals nach Streambeginn.
+- **Ein-Klick-Verkabelung & Rückbau (`.kestrel.bak`):** Verbindet Claude Code, Codex und OpenCode über `127.0.0.1:8787`, sichert jede Datei als `.kestrel.bak` und stellt mit `kestrel disconnect` exakt die Originalbytes wieder her.
+- **Desktop-Tray + mobiler Remote-Not-Aus:** Tauri-2-Desktop-App mit Tray-Menü sowie LAN-HTTPS-PWA und offline signiertes Android-APK (`v0.6.0`), um neue Anfragen sofort lokal zu pausieren (`HTTP 503`), während laufende Durchläufe sauber abschließen.
+
+### Architektur
+
+```mermaid
+flowchart LR
+    Clients["Claude Code / OpenAI Codex / OpenCode"] -->|"127.0.0.1:8787"| Gateway["Kestrel Lokales Gateway (127.0.0.1:8787: Budgets + Schleifenschutz + OpenAI ↔ Anthropic)"]
+    Gateway -->|"Weiterleitung / Bridge / Sicheres 503-Failover"| Upstream["Primäre / Backup-Upstream-APIs"]
+    Control["Desktop-Tray / Android Remote-Pause"] -.->|"Pause / Fortsetzen Gate"| Gateway
+```
+
+### Kompakter Vergleich
+
+| Kriterium | 3 Client-Konfigs manuell pflegen | Schwerer Proxy / [Magpie](https://github.com/yetone/magpie) | Kestrel (lokales Rust-Gateway) |
+| --- | --- | --- | --- |
+| **Größe & Einzelbinary** | Keine (3 verstreute Konfigdateien) | Umfangreicher Proxy-Stack (Katalog, Plugins / MCP Hub, Zusatzdienste) | **Einzelnes Rust-Binary (`3.90 MiB`, `3.8 MiB` Leerlauf-RAM, `+61–91 µs` p50 im v0.5.0-Mock)** |
+| **Kein Modellkatalog-Drift** | Pro Client einzeln verwaltet | Eigener Modellkatalog / Klassifizierer kann veralten | **Kein Drift — leitet Upstream-Modell-IDs & `/v1/models` unverändert weiter** |
+| **OpenAI ↔ Anthropic-Bridge** | Nicht vorhanden (jeder Client an eigene API gebunden) | Katalogbasiertes Multi-Provider-Routing & Übersetzung | **Bidirektionales Messages ↔ Chat & zustandsloses Responses → Messages (`/bridge/v1/*`, fail-closed, isolierte Schlüssel)** |
+| **Aufgaben-Budgets & Anti-Loop** | Keine (Schleifen treffen direkt den Upstream) | Abhängig von Proxy-Plugins oder Zusatzkonfiguration | **Integrierte Anfrage-/Aufgabenlimits + Duplikatfenster-Blocker (`HTTP 400`, `x-should-retry: false`)** |
+| **Sicheres 503-Failover** | Manuell ändern & neu starten | Automatisches Routing / Retries laut Proxy-Regeln | **Geordneter Fallback & optionales Cross-Protocol-`503`-Failover nur mit `--shared-idempotency` + `Idempotency-Key`** |
+| **Reversible `.kestrel.bak`-Anbindung** | 3 Dateien von Hand ändern; Einstellungen leicht verloren | Manuelle oder proxy-spezifische Einrichtung | **1-Klick-`connect` / `disconnect` mit `.kestrel.bak`-Backup & bytegenauer Wiederherstellung + `kestrel doctor`** |
+| **Desktop-Tray & Android-Not-Aus** | CLI-Prozesse manuell stoppen | Web-Dashboard / Proxy-Oberfläche | **Tauri-2-Desktop + Tray + LAN-HTTPS-PWA & signiertes Android-APK für Remote-Pause** |
 
 ### Kürzester Weg zum Ausprobieren
 
@@ -66,8 +90,11 @@ kestrel serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream http:
 | CLI | Umgebungsvariable | API |
 | --- | --- | --- |
 | `--anthropic-upstream` | `KESTREL_ANTHROPIC_UPSTREAM` | /v1/messages |
-| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/chat/completions · /v1/models |
+| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/responses/* · /v1/chat/completions · /v1/models |
 | `--fallback` | `KESTREL_FALLBACK_UPSTREAMS` | URL,URL |
+| `--anthropic-api-key` | `KESTREL_ANTHROPIC_API_KEY` | Eigener Schlüssel nur für Anthropic (nur CLI/Umgebung, nie in `kestrel.env`) |
+| `--openai-api-key` | `KESTREL_OPENAI_API_KEY` | Eigener Schlüssel nur für OpenAI (nur CLI/Umgebung, nie in `kestrel.env`) |
+| `--shared-idempotency` | `KESTREL_SHARED_IDEMPOTENCY` | Erlaubt POST-Failover bei nicht-leerem `Idempotency-Key` |
 
 Wechsel in Reihenfolge nur bei Verbindungsfehler, Zeitüberschreitung, HTTP 429/5xx oder ausdrücklich erschöpftem Kontingent (402/422). Kein Wechsel bei leerem HTTP 200 oder nach Streambeginn. Trotz Zeitüberschreitung kann die erste Anfrage verarbeitet worden sein. **Nur vertrauenswürdige Ziele eintragen. Jeder angefragte Server erhält den ursprünglichen Inhalt und Authorization oder x-api-key. Keine Telemetrie.** Nach dem POST-Versand erfordert der Wechsel --shared-idempotency und gemeinsame Deduplizierung per Idempotency-Key bei vertrauenswürdigen Zielen.
 

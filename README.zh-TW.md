@@ -4,9 +4,9 @@
 
 # Kestrel
 
-**面向 Claude Code、Codex 與 OpenCode 的輕量本機 Rust 閘道：OpenAI ↔ Anthropic 雙向協定轉換、任務預算與防迴圈攔截、手機遠端熔斷，以及可還原一鍵接入。**
+**專為 Claude Code、OpenAI Codex、OpenCode 打造的超輕 Rust 本機閘道 — [Magpie](https://github.com/yetone/magpie) 的輕量化單一執行檔替代方案。**
 
-[Magpie](https://github.com/yetone/magpie) 的輕量本機替代方案：原樣轉送上游模型 ID，無需額外維護第二份模型目錄。
+`3.90 MiB` 單一執行檔 · `3.8 MiB` 閒置記憶體 · JSON `+61 µs` / SSE `+91 µs` p50 *（v0.5.0 本機 mock 實測基準）* · 零模型目錄漂移 · 零遙測
 
 [**官方網站**](https://wnzai.github.io/kestrel/) · [下載 Mac (.dmg)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg) · [Windows (.msi)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi) · [Linux (.AppImage)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage) · [Android (.apk)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk) · [v0.6.0 發行說明](docs/releases/v0.6.0.md) · [線上暫停模擬](https://wnzai.github.io/kestrel/?lang=zh-TW#live-demo)
 
@@ -23,12 +23,36 @@
 
 </div>
 
-### 適合誰，解決什麼痛點
+### 核心亮點一覽
 
-適合同時使用 **Claude Code**、**Codex** 與 **OpenCode** 對接自有上游 API 或備用端點，希望在本機加上預算護欄、又不想維護重型代理層的開發者：
+專為同時使用 **Claude Code**、**OpenAI Codex**、**OpenCode** 對接自有上游或備用 API，希望在本機加上預算護欄、又不想維護重型代理堆疊的開發者設計：
 
-- **不必重複改三份設定：** 每次切換上游或測試備用地址都要分別手改 Claude Code、Codex、OpenCode 三套設定，容易改壞或遺失原設定。Kestrel 讓三者共用 `127.0.0.1:8787`，接入前自動備份為 `.kestrel.bak`，隨時可用 `kestrel disconnect` 逐位元組還原。
-- **在失控請求耗盡額度前攔下：** 代理迴圈、短時間重複重試與過大請求本文會在本機依任務請求數／位元組上限與重複視窗直接攔截，並留下明確容錯移轉紀錄，也支援透過系統匣或區域網路配對手機隨時暫停轉送。
+- **OpenAI ↔ Anthropic 雙向協定轉換：** 標準同協定路徑原樣透傳；明確的 `/bridge/v1/*` 路由支援 Anthropic Messages ↔ OpenAI Chat Completions 與無狀態 OpenAI Responses → Anthropic Messages（JSON 與 SSE，fail-closed，嚴格隔離廠商憑證）。
+- **依任務預算與死迴圈重複攔截：** 依單請求本文位元組、`X-Kestrel-Task-Id` 累計請求數／位元組與重複時間視窗，直接在本機攔截失控迴圈（回傳 `HTTP 400` + `x-should-retry: false`），避免燒光額度。
+- **安全冪等 503 自動容錯移轉：** 支援依序備用與選用跨協定 `503` 切換，僅於設定獨立目標 API key、啟用 `--shared-idempotency` 且攜帶非空 `Idempotency-Key` 時觸發，串流開始後絕不重送。
+- **一鍵無損接線／還原（`.kestrel.bak`）：** 將 Claude Code、Codex、OpenCode 統一接入 `127.0.0.1:8787`，自動備份為 `.kestrel.bak`，隨時可用 `kestrel disconnect` 逐位元組還原。
+- **桌面系統匣 + 手機遠端一鍵熔斷：** Tauri 2 桌面端與系統匣常駐，搭配區域網路 HTTPS PWA 與離線正式簽署 Android APK（`v0.6.0`），一鍵暫停新請求（`HTTP 503`）且不中斷進行中的任務。
+
+### 架構一覽
+
+```mermaid
+flowchart LR
+    Clients["Claude Code / OpenAI Codex / OpenCode"] -->|"127.0.0.1:8787"| Gateway["Kestrel 本機閘道 (127.0.0.1:8787：預算限流 + 重複攔截 + 雙向協定轉換)"]
+    Gateway -->|"透傳 / 橋接 / 安全 503 容錯移轉"| Upstream["主 / 備上游 API"]
+    Control["桌面系統匣 / Android 手機遠端暫停熔斷"] -.->|"暫停 / 恢復閘控"| Gateway
+```
+
+### 橫向對比
+
+| 對比維度 | 手動分別改三套用戶端設定 | 重型代理 / [Magpie](https://github.com/yetone/magpie) | Kestrel（本機 Rust 閘道） |
+| --- | --- | --- | --- |
+| **體積與單一執行檔** | 無額外程式（散落 3 份設定檔） | 多功能代理堆疊（模型目錄、外掛 / MCP Hub 等） | **單一 Rust 執行檔（`3.90 MiB`，閒置記憶體 `3.8 MiB`，v0.5.0 mock 延遲 `+61–91 µs` p50）** |
+| **零模型清單漂移** | 各用戶端自行維護 | 需維護獨立模型目錄或分類器，容易失步 | **零漂移 — 原樣轉送上游模型 ID 與 `/v1/models`** |
+| **OpenAI ↔ Anthropic 雙向橋接** | 不支援（用戶端綁定各自原生 API） | 基於目錄的多廠商路由與轉換 | **無狀態雙向 Messages ↔ Chat 與 Responses → Messages（`/bridge/v1/*`，fail-closed，金鑰隔離）** |
+| **任務預算與防迴圈** | 無（死迴圈直接打向上游） | 視代理外掛或額外設定而定 | **內建單請求／任務位元組與次數上限 + 重複視窗攔截（`HTTP 400`，`x-should-retry: false`）** |
+| **安全冪等 503 容錯移轉** | 手動修改設定並重啟用戶端 | 依代理策略自動路由／重試 | **依序備用與選用跨協定 `503` 切換，受 `--shared-idempotency` + `Idempotency-Key` + 獨立金鑰閘控** |
+| **可逆 `.kestrel.bak` 接線** | 手改 3 份檔案，易遺失原設定 | 需手動或依代理說明逐一設定 | **一鍵 `connect` / `disconnect`，自動 `.kestrel.bak` 備份與逐位元組還原 + `kestrel doctor`** |
+| **桌面系統匣 + Android 遠端熔斷** | 手動中止終端機程序 | Web 控制台／代理面板 | **Tauri 2 桌面端 + 系統匣 + 區網 HTTPS PWA 與正式簽署 Android APK 遠端暫停** |
 
 ### 最短試用路徑
 
@@ -66,8 +90,11 @@ kestrel serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream http:
 | CLI | 環境變數 | API |
 | --- | --- | --- |
 | `--anthropic-upstream` | `KESTREL_ANTHROPIC_UPSTREAM` | /v1/messages |
-| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/chat/completions · /v1/models |
+| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/responses/* · /v1/chat/completions · /v1/models |
 | `--fallback` | `KESTREL_FALLBACK_UPSTREAMS` | URL,URL |
+| `--anthropic-api-key` | `KESTREL_ANTHROPIC_API_KEY` | 僅用於轉送至 Anthropic 的獨立金鑰（僅限 CLI/環境變數，不寫入 `kestrel.env`） |
+| `--openai-api-key` | `KESTREL_OPENAI_API_KEY` | 僅用於轉送至 OpenAI 的獨立金鑰（僅限 CLI/環境變數，不寫入 `kestrel.env`） |
+| `--shared-idempotency` | `KESTREL_SHARED_IDEMPOTENCY` | 允許攜帶非空 `Idempotency-Key` 的 POST 請求在故障時安全切換 |
 
 僅在連線失敗、逾時、HTTP 429/5xx 或明確指出額度用盡（402/422）時依序切換。串流開始後或 HTTP 200 空回應絕不切換。逾時時原伺服器仍可能已處理請求。 **只設定可信任的網址。每次嘗試都會轉送原始請求本文及 Authorization 或 x-api-key。無遙測。** POST 送出後須啟用 --shared-idempotency，且可信上游共用 Idempotency-Key 去重才能切換。
 

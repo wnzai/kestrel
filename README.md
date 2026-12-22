@@ -4,9 +4,9 @@
 
 # Kestrel
 
-**Lightweight local Rust gateway for Claude Code, Codex, and OpenCode — bidirectional OpenAI ↔ Anthropic protocol bridges, per-task budgets, anti-loop blocking, and remote phone circuit-breaker.**
+**Ultra-light local Rust gateway built for Claude Code, OpenAI Codex, and OpenCode — a lightweight single-binary alternative to [Magpie](https://github.com/yetone/magpie).**
 
-A lightweight local alternative to [Magpie](https://github.com/yetone/magpie) that forwards your upstream model IDs unchanged, without maintaining a second model catalog.
+`3.90 MiB` single binary · `3.8 MiB` idle RAM · `+61 µs` JSON / `+91 µs` SSE p50 *(v0.5.0 local mock baseline)* · Zero model catalog drift · Zero telemetry
 
 [**Official Website**](https://wnzai.github.io/kestrel/) · [Download Mac (.dmg)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg) · [Windows (.msi)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi) · [Linux (.AppImage)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage) · [Android (.apk)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk) · [v0.6.0 Release Notes](docs/releases/v0.6.0.md) · [Pause Demo (Simulated)](https://wnzai.github.io/kestrel/?lang=en#live-demo)
 
@@ -23,12 +23,36 @@ A lightweight local alternative to [Magpie](https://github.com/yetone/magpie) th
 
 </div>
 
-### Who it's for & what it fixes
+### Highlights at a glance
 
-Built for developers running **Claude Code**, **Codex**, and **OpenCode** against their own upstream API or backup endpoints who want local guardrails without a heavy proxy stack:
+Built for developers running **Claude Code**, **OpenAI Codex**, and **OpenCode** against their own upstream APIs or backups who want local guardrails without maintaining a heavy proxy stack:
 
-- **Stop editing three separate configs:** Switching an upstream or testing a backup across Claude Code, Codex, and OpenCode usually means hand-editing three files and risking lost settings. Kestrel routes all three through `127.0.0.1:8787`, backs up each file to `.kestrel.bak`, and restores original bytes with `kestrel disconnect`.
-- **Catch runaway requests before they burn quota:** Agent loops, identical retries, and oversized request bodies are stopped locally with per-task request/byte caps, duplicate-window blocking, explicit failover history, and optional pause/circuit controls (desktop tray or paired LAN phone).
+- **OpenAI ↔ Anthropic bidirectional protocol bridges:** Same-protocol routes pass through unchanged; explicit `/bridge/v1/*` routes translate Anthropic Messages ↔ OpenAI Chat Completions and stateless OpenAI Responses → Anthropic Messages (JSON & SSE, fail-closed, strict credential isolation).
+- **Per-task budgets & anti-loop duplicate blocking:** Cap request-body bytes, per-`X-Kestrel-Task-Id` request/byte quotas, and repeated identical requests inside a configurable time window (`HTTP 400`, `x-should-retry: false`) before runaway loops burn quota.
+- **Safe idempotent 503 failover:** Ordered fallback and opt-in cross-protocol `503` failover only with independent target keys (`--anthropic-api-key` / `--openai-api-key`), `--shared-idempotency`, and a non-empty `Idempotency-Key` — never after streaming starts.
+- **One-click reversible wiring (`.kestrel.bak`):** Route Claude Code, Codex, and OpenCode through `127.0.0.1:8787` with automatic `.kestrel.bak` backups and byte-exact `kestrel disconnect` restore.
+- **Desktop tray + mobile remote circuit-breaker:** Tauri 2 desktop app & tray menu plus LAN HTTPS PWA and offline release-signed Android APK (`v0.6.0`) to pause new requests locally (`HTTP 503`) while letting in-flight turns finish.
+
+### Architecture
+
+```mermaid
+flowchart LR
+    Clients["Claude Code / OpenAI Codex / OpenCode"] -->|"127.0.0.1:8787"| Gateway["Kestrel Local Gateway (127.0.0.1:8787: Per-task Budgets + Anti-loop + OpenAI ↔ Anthropic)"]
+    Gateway -->|"Forward / Safe 503 Failover"| Upstream["Primary / Backup Upstream APIs"]
+    Control["Desktop Tray / Android Remote Pause"] -.->|"Pause / Resume Gate"| Gateway
+```
+
+### How Kestrel compares
+
+| Capability | Manual 3-client configs | Heavy proxy / [Magpie](https://github.com/yetone/magpie) | Kestrel (local Rust gateway) |
+| --- | --- | --- | --- |
+| **Footprint & binary** | None (3 separate config files) | Full-featured proxy stack (catalog, plugins / MCP Hub, extra services) | **Single Rust binary (`3.90 MiB`, `3.8 MiB` idle RAM, `+61–91 µs` p50 in v0.5.0 mock)** |
+| **Model catalog drift** | Managed per client | Maintains a separate model catalog / classifier that can drift | **Zero drift — forwards upstream model IDs & `/v1/models` unchanged** |
+| **OpenAI ↔ Anthropic bridge** | None (each client locked to native API) | Multi-provider routing & translation via catalog | **Bidirectional Messages ↔ Chat & stateless Responses → Messages (`/bridge/v1/*`, fail-closed, isolated keys)** |
+| **Task budgets & anti-loop** | None (loops hit upstream directly) | Depends on proxy plugins or external setup | **Built-in per-request & per-task byte/count caps + duplicate-window blocker (`HTTP 400`)** |
+| **Safe 503 failover** | Manual edit & restart | Automatic provider routing / retries | **Ordered fallback & opt-in cross-protocol `503` failover gated by `--shared-idempotency` + `Idempotency-Key`** |
+| **Reversible client wiring** | Hand-edit 3 files; easy to lose settings | Manual or proxy-specific client configuration | **1-click `connect` / `disconnect` with `.kestrel.bak` backup & byte-exact restore + `kestrel doctor`** |
+| **Desktop tray & remote kill-switch** | Stop CLI processes manually | Web dashboard / proxy UI | **Tauri 2 Desktop + system tray + LAN HTTPS PWA & signed Android APK remote pause** |
 
 ### Shortest path to try Kestrel
 

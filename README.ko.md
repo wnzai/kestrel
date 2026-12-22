@@ -4,9 +4,9 @@
 
 # Kestrel
 
-**Claude Code, Codex, OpenCode용 경량 로컬 Rust 게이트웨이 — OpenAI ↔ Anthropic 양방향 프로토콜 변환, 작업별 예산·루프 차단, 모바일 원격 차단기, 복원 가능한 원클릭 연결을 제공합니다.**
+**Claude Code·OpenAI Codex·OpenCode 전용 초경량 로컬 Rust 게이트웨이 — [Magpie](https://github.com/yetone/magpie)의 경량 단일 바이너리 대안.**
 
-[Magpie](https://github.com/yetone/magpie)의 가벼운 로컬 대안으로, 별도 모델 카탈로그를 유지하지 않고 업스트림 모델 ID를 그대로 전달합니다.
+`3.90 MiB` 단일 바이너리 · 유휴 RAM `3.8 MiB` · JSON `+61 µs` / SSE `+91 µs` p50 *(v0.5.0 로컬 mock 실측 기준)* · 모델 목록 드리프트 제로 · 텔레메트리 없음
 
 [**공식 웹사이트**](https://wnzai.github.io/kestrel/) · [Mac (.dmg)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg) · [Windows (.msi)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi) · [Linux (.AppImage)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage) · [Android (.apk)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk) · [v0.6.0 릴리스 노트](docs/releases/v0.6.0.md) · [일시정지 데모(시뮬레이션)](https://wnzai.github.io/kestrel/?lang=ko#live-demo)
 
@@ -23,12 +23,36 @@
 
 </div>
 
-### 누구를 위한 도구이며 무엇을 해결하나요
+### 핵심 하이라이트
 
-자체 업스트림 API나 백업 엔드포인트로 **Claude Code**, **Codex**, **OpenCode**를 함께 쓰면서 무거운 프록시 없이 로컬 예산 보호 장치를 두고 싶은 개발자를 위한 도구입니다.
+자체 업스트림 API나 백업 엔드포인트로 **Claude Code**, **OpenAI Codex**, **OpenCode**를 함께 쓰면서 무거운 프록시 없이 로컬 보호 장치를 두고 싶은 개발자를 위해 설계되었습니다.
 
-- **세 개 설정 파일을 반복 편집하지 않기:** 업스트림을 바꾸거나 백업을 시험할 때마다 Claude Code, Codex, OpenCode 설정을 각각 손으로 고치면 기존 설정을 잃기 쉽습니다. Kestrel은 셋을 `127.0.0.1:8787`로 묶고 각 파일을 `.kestrel.bak`으로 자동 백업하며 `kestrel disconnect`로 바이트 단위로 복원합니다.
-- **폭주 요청이 할당량을 태우기 전에 차단:** 에이전트 무한 루프, 짧은 시간 내 동일 재시도, 과도한 요청 본문을 작업별 요청 수·바이트 상한과 중복 차단 창으로 로컬에서 막고, 장애 조치 기록을 남기며, 트레이나 LAN 페어링 휴대폰에서 전달을 일시정지할 수 있습니다.
+- **OpenAI ↔ Anthropic 양방향 프로토콜 변환:** 동일 프로토콜 경로는 원본 그대로 통과시키고, 명시적 `/bridge/v1/*` 경로로 Anthropic Messages ↔ OpenAI Chat Completions 및 무상태 OpenAI Responses → Anthropic Messages를 변환합니다(JSON·SSE, fail-closed, 자격 증명 완전 격리).
+- **작업별 예산 및 무한 루프 중복 차단:** 요청 본문 바이트 상한, `X-Kestrel-Task-Id`별 요청 수·바이트 한도, 중복 차단 창으로 폭주 루프를 로컬에서 즉시 차단합니다(`HTTP 400`, `x-should-retry: false`).
+- **안전한 멱등 503 자동 장애 조치:** 독립 대상 API 키, `--shared-idempotency`, 비어 있지 않은 `Idempotency-Key`가 모두 있을 때만 순차 백업 및 크로스 프로토콜 `503` 전환을 수행하며 스트림 시작 후에는 절대 재시도하지 않습니다.
+- **원클릭 무손실 연결/복원(`.kestrel.bak`):** Claude Code·Codex·OpenCode를 `127.0.0.1:8787`로 통합 연결하고 `.kestrel.bak`으로 자동 백업하며 `kestrel disconnect`로 바이트 단위 원복이 가능합니다.
+- **데스크톱 트레이 + 모바일 원격 차단기:** Tauri 2 데스크톱·트레이와 LAN HTTPS PWA 및 오프라인 정식 서명 Android APK(`v0.6.0`)로 진행 중인 요청은 유지한 채 새 요청만 로컬에서 일시정지(`HTTP 503`)합니다.
+
+### 아키텍처
+
+```mermaid
+flowchart LR
+    Clients["Claude Code / OpenAI Codex / OpenCode"] -->|"127.0.0.1:8787"| Gateway["Kestrel 로컬 게이트웨이 (127.0.0.1:8787: 작업별 예산 + 중복 차단 + 양방향 프로토콜 변환)"]
+    Gateway -->|"전달 / 브리지 / 안전한 503 장애 조치"| Upstream["주 / 백업 업스트림 API"]
+    Control["데스크톱 트레이 / Android 원격 일시정지"] -.->|"일시정지 / 재개 게이트"| Gateway
+```
+
+### 한눈에 비교하기
+
+| 비교 항목 | 3개 클라이언트 설정 수동 편집 | 무거운 프록시 / [Magpie](https://github.com/yetone/magpie) | Kestrel (로컬 Rust 게이트웨이) |
+| --- | --- | --- | --- |
+| **크기 및 단일 바이너리** | 없음 (설정 파일 3곳 분산) | 다기능 프록시 스택 (모델 카탈로그, 플러그인 / MCP Hub 등) | **단일 Rust 바이너리 (`3.90 MiB`, 유휴 RAM `3.8 MiB`, v0.5.0 mock `+61–91 µs` p50)** |
+| **모델 목록 드리프트** | 클라이언트별 개별 관리 | 별도 모델 카탈로그·분류기 동기화 지연 가능 | **드리프트 제로 — 업스트림 모델 ID와 `/v1/models` 원형 전달** |
+| **OpenAI ↔ Anthropic 양방향 브리지** | 미지원 (각 클라이언트 고유 API 고정) | 카탈로그 기반 다중 공급자 라우팅 및 변환 | **무상태 양방향 Messages ↔ Chat 및 Responses → Messages (`/bridge/v1/*`, fail-closed, 키 격리)** |
+| **작업별 예산 및 루프 차단** | 없음 (무한 루프가 업스트림 직접 호출) | 프록시 플러그인 또는 별도 구성 의존 | **요청/작업별 바이트·횟수 상한 + 중복 창 차단 기본 내장 (`HTTP 400`)** |
+| **안전한 503 장애 조치** | 수동 편집 후 재시작 | 프록시 정책 기반 자동 라우팅/재시도 | **독립 키 + `--shared-idempotency` + `Idempotency-Key` 조건의 안전한 순차/크로스 프로토콜 `503` 전환** |
+| **복원 가능한 `.kestrel.bak` 연결** | 3개 파일 수동 수정, 기존 설정 분실 위험 | 수동 또는 프록시 전용 클라이언트 설정 | **원클릭 `connect` / `disconnect` (`.kestrel.bak` 자동 백업 및 바이트 단위 복원) + `kestrel doctor`** |
+| **데스크톱 트레이 + Android 원격 차단** | CLI 프로세스 수동 종료 | 웹 대시보드 / 프록시 UI | **Tauri 2 데스크톱 + 트레이 + LAN HTTPS PWA 및 정식 서명 Android APK 원격 일시정지** |
 
 ### 가장 빠른 체험 경로
 
@@ -66,8 +90,11 @@ kestrel serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream http:
 | CLI | 환경 변수 | API |
 | --- | --- | --- |
 | `--anthropic-upstream` | `KESTREL_ANTHROPIC_UPSTREAM` | /v1/messages |
-| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/chat/completions · /v1/models |
+| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/responses/* · /v1/chat/completions · /v1/models |
 | `--fallback` | `KESTREL_FALLBACK_UPSTREAMS` | URL,URL |
+| `--anthropic-api-key` | `KESTREL_ANTHROPIC_API_KEY` | Anthropic 전달 전용 독립 키 (CLI/환경 변수만 허용, `kestrel.env` 미저장) |
+| `--openai-api-key` | `KESTREL_OPENAI_API_KEY` | OpenAI 전달 전용 독립 키 (CLI/환경 변수만 허용, `kestrel.env` 미저장) |
+| `--shared-idempotency` | `KESTREL_SHARED_IDEMPOTENCY` | 비어 있지 않은 `Idempotency-Key`가 있는 POST의 안전한 장애 조치 허용 |
 
 연결 실패, 시간 초과, HTTP 429/5xx 또는 명시적 할당량 소진(402/422)에만 순서대로 전환합니다. 스트림 시작 후나 빈 HTTP 200에는 전환하지 않습니다. 시간 초과 시에도 원래 서버에서 처리했을 수 있습니다. **신뢰하는 서버만 지정하세요. 시도하는 각 서버에 원래 본문과 Authorization 또는 x-api-key가 전달됩니다. 원격 측정은 없습니다.** POST 전송 후 전환하려면 --shared-idempotency 및 신뢰하는 서버 간 Idempotency-Key 중복 제거가 필요합니다.
 

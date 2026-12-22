@@ -4,9 +4,9 @@
 
 # Kestrel
 
-**面向 Claude Code、Codex 与 OpenCode 的轻量本地 Rust 网关：OpenAI ↔ Anthropic 双向协议转换、任务预算与防循环拦截、手机远程熔断，以及可撤销一键接入。**
+**专为 Claude Code、OpenAI Codex、OpenCode 打造的超轻 Rust 本地网关 — [Magpie](https://github.com/yetone/magpie) 的轻量化单二进制替代方案。**
 
-[Magpie](https://github.com/yetone/magpie) 的轻量本机替代方案：原样转发上游模型 ID，无需额外维护第二份模型目录。
+`3.90 MiB` 单文件 · `3.8 MiB` 空闲内存 · JSON `+61 µs` / SSE `+91 µs` p50 *（v0.5.0 本机 mock 实测基线）* · 零模型清单漂移 · 零遥测
 
 [**官方网站**](https://wnzai.github.io/kestrel/) · [下载 Mac (.dmg)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg) · [Windows (.msi)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi) · [Linux (.AppImage)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage) · [Android (.apk)](https://github.com/wnzai/kestrel/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk) · [v0.6.0 发布说明](docs/releases/v0.6.0.md) · [在线暂停模拟](https://wnzai.github.io/kestrel/?lang=zh-CN#live-demo)
 
@@ -23,12 +23,36 @@
 
 </div>
 
-### 适合谁，解决什么痛点
+### 核心亮点一览
 
-适合同时使用 **Claude Code**、**Codex** 和 **OpenCode** 对接自有上游 API 或备用中转，希望在本机加上预算护栏、又不想维护重型代理层的开发者：
+专为同时使用 **Claude Code**、**OpenAI Codex**、**OpenCode** 对接自有上游或备用 API，希望在本机加上硬护栏、又不想维护重型代理栈的开发者设计：
 
-- **不再重复改三份配置：** 每次换上游或切备用地址都要分别手改 Claude Code、Codex、OpenCode 三套配置，容易改错或丢掉原设置。Kestrel 将三者统一接入 `127.0.0.1:8787`，接入前自动备份为 `.kestrel.bak`，随时可通过 `kestrel disconnect` 逐字节还原。
-- **在失控请求烧光额度前拦下：** 代理死循环、短时间重复重试和超大请求体会在本机被任务请求数/字节上限与重复窗口直接拦截，同时记录显式故障转移历史，并支持桌面托盘或局域网配对手机随时暂停转发。
+- **OpenAI ↔ Anthropic 双向协议转换：** 标准同协议路径原样透传；显式 `/bridge/v1/*` 路由支持 Anthropic Messages ↔ OpenAI Chat Completions 及无状态 OpenAI Responses → Anthropic Messages（JSON 与 SSE，fail-closed，严格隔离厂商凭据）。
+- **按任务预算与死循环重复拦截：** 按单请求体字节、`X-Kestrel-Task-Id` 累计请求数/字节与重复时间窗直接在本机拦截失控循环（返回 `HTTP 400` + `x-should-retry: false`），避免烧光额度。
+- **安全幂等 503 自动故障转移：** 支持按序备用与可选跨协议 `503` 故障转移，仅在配置独立目标 API key、启用 `--shared-idempotency` 且携带非空 `Idempotency-Key` 时触发，流开始后绝不重放。
+- **一键无损接线/还原（`.kestrel.bak`）：** 将 Claude Code、Codex、OpenCode 统一接入 `127.0.0.1:8787`，自动备份为 `.kestrel.bak`，随时通过 `kestrel disconnect` 逐字节还原。
+- **桌面托盘 + 手机远程一键熔断：** Tauri 2 桌面端与托盘常驻，配合局域网 HTTPS PWA 与离线正式签名 Android APK（`v0.6.0`），一键暂停新请求（`HTTP 503`）且不中断在途任务。
+
+### 架构一览
+
+```mermaid
+flowchart LR
+    Clients["Claude Code / OpenAI Codex / OpenCode"] -->|"127.0.0.1:8787"| Gateway["Kestrel 本地网关 (127.0.0.1:8787：预算限流 + 重复拦截 + 双向协议转换)"]
+    Gateway -->|"透传 / 桥接 / 安全 503 故障转移"| Upstream["主 / 备上游 API"]
+    Control["桌面托盘 / Android 手机远程暂停熔断"] -.->|"暂停 / 恢复门控"| Gateway
+```
+
+### 横向对比
+
+| 对比维度 | 手动分别改三套客户端配置 | 重型代理 / [Magpie](https://github.com/yetone/magpie) | Kestrel（本地 Rust 网关） |
+| --- | --- | --- | --- |
+| **体积与单二进制** | 无额外程序（散落 3 份配置） | 多功能代理栈（模型目录、插件 / MCP Hub 等） | **单 Rust 二进制（`3.90 MiB`，空闲内存 `3.8 MiB`，v0.5.0 mock 延迟 `+61–91 µs` p50）** |
+| **零模型清单漂移** | 各客户端自行管理 | 需维护独立模型目录或分类器，易失步 | **零漂移 — 原样透传上游模型 ID 与 `/v1/models`** |
+| **OpenAI ↔ Anthropic 双向桥接** | 不支持（客户端绑定各自原生 API） | 基于目录的多厂商路由与转换 | **无状态双向 Messages ↔ Chat 及 Responses → Messages（`/bridge/v1/*`，fail-closed，密钥隔离）** |
+| **任务预算与防循环** | 无（死循环直接打向上游） | 取决于代理插件或额外配置 | **内置单请求/任务字节与次数上限 + 重复窗口拦截（`HTTP 400`，`x-should-retry: false`）** |
+| **安全幂等 503 故障转移** | 手动改配置并重启客户端 | 按代理策略自动路由/重试 | **按序备用与可选跨协议 `503` 切换，受 `--shared-idempotency` + `Idempotency-Key` + 独立密钥门控** |
+| **可逆 `.kestrel.bak` 接线** | 手改 3 份文件，易覆盖原设置 | 需手动或按代理说明逐个配置 | **一键 `connect` / `disconnect`，自动 `.kestrel.bak` 备份与逐字节还原 + `kestrel doctor`** |
+| **桌面托盘 + Android 远程熔断** | 手动终止终端进程 | Web 控制台 / 代理面板 | **Tauri 2 桌面端 + 托盘 + 局域网 HTTPS PWA 与正式签名 Android APK 远程暂停** |
 
 ### 最短试用路径
 

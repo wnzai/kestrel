@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Stop editing three configs. Route Claude Code, Codex and OpenCode through one local gateway. Allowed requests go to your chosen provider.">
+<meta name="description" content="Ultra-light local Rust gateway for Claude Code, OpenAI Codex &amp; OpenCode — lightweight single-binary alternative to Magpie with OpenAI ↔ Anthropic bridges, per-task budgets, anti-loop blocking, safe 503 failover, and phone pause.">
 <link rel="icon" href="favicon.ico" sizes="16x16 32x32">
 <link rel="icon" href="logo-mark.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="logo-mark-180.png">
 <meta name="theme-color" content="#FBF7F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0F1620" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="dark light">
-<meta property="og:title" content="Kestrel v0.6.0 · One local gateway for Claude Code, Codex &amp; OpenCode">
-<meta property="og:description" content="Per-task budgets, duplicate blocking, reversible client wiring and local pause controls on 127.0.0.1:8787.">
+<meta property="og:title" content="Kestrel v0.6.0 · Ultra-light Rust gateway for Claude Code, OpenAI Codex &amp; OpenCode">
+<meta property="og:description" content="Lightweight single-binary alternative to Magpie: OpenAI ↔ Anthropic bridges, per-task budgets, anti-loop blocking, safe idempotent 503 failover, reversible .kestrel.bak wiring, and remote phone pause.">
 <meta property="og:image" content="https://wnzai.github.io/kestrel/social-preview.png?v=051-2">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<title>Kestrel v0.6.0 · Local Rust AI gateway for agent budgets</title>
+<title>Kestrel v0.6.0 · Ultra-light local Rust gateway for Claude Code, OpenAI Codex &amp; OpenCode</title>
 <style>
 :root {
   --bg: #0F1620; --panel: #17212C; --panel-soft: #121B25; --line: #2C3A49; --text: #F5E6CF; --muted: #A9B4BF;
@@ -70,10 +70,32 @@ header nav a:hover { color: var(--amber); }
 select { font: inherit; font-size: .9rem; color: var(--text); background: var(--panel); min-height: 2.5rem; padding: .35rem .65rem; border-radius: .6rem; border: 1px solid var(--line); cursor: pointer; }
 
 .hero { padding: clamp(1.5rem, 4vw, 3rem) 0 1.75rem; }
-.hero-head { text-align: center; max-width: 46rem; margin: 0 auto 1.5rem; }
+.hero-head { text-align: center; max-width: 52rem; margin: 0 auto 1.25rem; }
 .eyebrow { font: 600 .8rem var(--mono); letter-spacing: .1em; color: var(--muted); margin: 0; }
 h1 { font-size: clamp(1.85rem, 4.4vw, 3.1rem); letter-spacing: -.035em; line-height: 1.15; margin: .45rem auto .8rem; text-wrap: balance; }
-.lead { font-size: clamp(1rem, 1.8vw, 1.15rem); color: var(--muted); margin: 0 auto; max-width: 40rem; text-wrap: balance; }
+.lead { font-size: clamp(1rem, 1.8vw, 1.15rem); color: var(--muted); margin: 0 auto; max-width: 44rem; text-wrap: balance; }
+.hero-stats {
+  display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .4rem .85rem;
+  margin: 1rem auto 0; padding: .42rem .95rem; border-radius: 999px;
+  background: var(--panel-soft); border: 1px solid var(--line);
+  font: 600 .82rem/1.35 var(--mono); color: var(--text);
+}
+.hero-stats a { color: var(--amber); text-decoration: none; }
+.hero-stats a:hover { text-decoration: underline; }
+.hero-pills {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem;
+  max-width: 56rem; margin: .95rem auto 1.35rem; padding: 0; list-style: none;
+}
+.hero-pills li {
+  display: inline-flex; align-items: center; gap: .4rem;
+  padding: .34rem .78rem; border-radius: 999px;
+  background: var(--panel); border: 1px solid var(--line);
+  font-size: .86rem; font-weight: 550; color: var(--text);
+}
+.hero-pills li::before {
+  content: ""; width: .45rem; height: .45rem; border-radius: 999px;
+  background: var(--amber); flex: 0 0 auto;
+}
 
 .mode-switch {
   display: inline-flex; gap: .35rem; padding: .3rem; margin: 0 auto 1.25rem;
@@ -256,11 +278,15 @@ th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(-
 #desktop .two { align-items: center; }
 .flow { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
 .flow span { padding: .5rem .75rem; background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; }
+.flow-side { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .85rem 0 1rem; font-size: .9rem; color: var(--muted); }
+.flow-side span { padding: .38rem .72rem; background: var(--panel-soft); border: 1px dashed var(--amber); border-radius: .6rem; color: var(--text); }
 .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: .8rem; margin: 1rem 0; }
 .numbers strong { display: block; letter-spacing: -.04em; font-size: clamp(1.2rem, 2.5vw, 2rem); color: var(--amber); }
 .numbers span { color: var(--muted); font-size: .86rem; }
-#compare td, #compare th { width: 50%; padding: .95rem; overflow-wrap: anywhere; }
-#compare td + td, #compare th + th { background: var(--panel); }
+#compare table { min-width: 44rem; }
+#compare td, #compare th { padding: .8rem .85rem; overflow-wrap: anywhere; }
+#compare th:first-child, #compare td:first-child { font-weight: 650; width: 19%; color: var(--text); }
+#compare th:last-child, #compare td:last-child { background: var(--panel); border-left: 2px solid color-mix(in srgb, var(--amber) 65%, var(--line)); }
 footer { padding-block: 2rem 3rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
 footer p { margin: .25rem 0; }
 
@@ -274,7 +300,7 @@ footer p { margin: .25rem 0; }
 }
 @media (max-width: 45rem) {
   th, td { padding: .35rem; }
-  table { table-layout: fixed; font-size: .85rem; }
+  table { font-size: .85rem; }
   .flow { flex-direction: column; }
   .flow b { transform: rotate(90deg); }
 }
@@ -319,10 +345,21 @@ footer p { margin: .25rem 0; }
 <main id="main" class="wrap">
   <div class="hero" id="start">
     <div class="hero-head">
-      <p class="eyebrow">KESTREL / 0.6.0 · RUST · MIT</p>
-      <h1><span data-i18n="headline">One local gateway for Claude Code, Codex &amp; OpenCode.</span></h1>
-      <p class="lead"><span data-i18n="intro">Lightweight local Rust alternative to Magpie for Claude Code, Codex and OpenCode: bidirectional OpenAI ↔ Anthropic bridges, per-task budgets, anti-loop blocking, and remote phone pause/circuit-breaker.</span></p>
+      <p class="eyebrow">KESTREL / 0.6.0 · RUST SINGLE BINARY · MIT</p>
+      <h1><span data-i18n="headline">Ultra-light Rust gateway for Claude Code, OpenAI Codex &amp; OpenCode.</span></h1>
+      <p class="lead"><span data-i18n="intro">Lightweight single-binary Rust alternative to Magpie: OpenAI ↔ Anthropic bridges, per-task budgets, anti-loop blocking, safe idempotent 503 failover, reversible .kestrel.bak wiring, and remote phone pause.</span></p>
+      <p class="hero-stats">
+        <span>3.90 MiB</span> · <span>3.8 MiB RAM</span> · <span>+61 / +91 µs p50</span> · <a href="#verified" data-i18n="statsNote">v0.5.0 local mock ↗</a>
+      </p>
     </div>
+
+    <ul class="hero-pills" aria-label="Key capabilities">
+      <li data-i18n="pillBridge">OpenAI ↔ Anthropic bidirectional bridges</li>
+      <li data-i18n="pillBudget">Per-task budgets &amp; anti-loop blocking</li>
+      <li data-i18n="pillFailover">Safe idempotent 503 failover</li>
+      <li data-i18n="pillWiring">1-click reversible wiring (.kestrel.bak)</li>
+      <li data-i18n="pillControl">Desktop tray + phone remote pause</li>
+    </ul>
 
     <div class="mode-switch-wrap">
       <div class="mode-switch" role="tablist" aria-label="Device setup">
@@ -515,7 +552,7 @@ footer p { margin: .25rem 0; }
   </section>
 
   <section id="compare">
-    <h2>Magpie / API → Kestrel</h2>
+    <h2 data-i18n="compareTitle">How Kestrel compares</h2>
     <div class="numbers">
       <div class="card"><strong>3.90 MiB</strong><span data-i18n="binary">Binary</span></div>
       <div class="card"><strong>+91 µs</strong><span>SSE · p50</span></div>
@@ -523,16 +560,66 @@ footer p { margin: .25rem 0; }
       <div class="card"><strong>3.8 MiB</strong><span>RAM · <span data-i18n="idle">idle</span></span></div>
     </div>
     <p class="caption">macOS arm64 · v0.5.0 mock · 5.6 MiB <span data-i18n="loaded">after load</span> · <a href="https://github.com/wnzai/kestrel/blob/main/docs/releases/v0.6.0.md">v0.6.0 ↗</a></p>
-    <table><thead><tr><th>Magpie / Raw API</th><th>Kestrel</th></tr></thead><tbody>
-      <tr><td data-i18n="pain1"></td><td data-i18n="gain1"></td></tr>
-      <tr><td data-i18n="pain2"></td><td data-i18n="gain2"></td></tr>
-      <tr><td data-i18n="pain3"></td><td data-i18n="gain3"></td></tr>
-    </tbody></table>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col" data-i18n="cmpDim">Capability</th>
+            <th scope="col" data-i18n="cmpManual">Manual 3-client configs</th>
+            <th scope="col" data-i18n="cmpHeavy">Heavy proxy / Magpie</th>
+            <th scope="col" data-i18n="cmpKestrel">Kestrel (local Rust gateway)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-i18n="cmpRow1Dim">Footprint &amp; binary</td>
+            <td data-i18n="cmpRow1Manual">None (3 separate config files)</td>
+            <td data-i18n="cmpRow1Heavy">Full-featured proxy stack (catalog, plugins / MCP Hub)</td>
+            <td data-i18n="cmpRow1Kestrel">Single Rust binary (3.90 MiB, 3.8 MiB idle RAM, +61–91 µs p50 mock)</td>
+          </tr>
+          <tr>
+            <td data-i18n="cmpRow2Dim">Model catalog drift</td>
+            <td data-i18n="cmpRow2Manual">Managed per client</td>
+            <td data-i18n="cmpRow2Heavy">Separate model catalog / classifier can drift</td>
+            <td data-i18n="cmpRow2Kestrel">Zero drift — forwards upstream model IDs &amp; /v1/models unchanged</td>
+          </tr>
+          <tr>
+            <td data-i18n="cmpRow3Dim">OpenAI ↔ Anthropic bridge</td>
+            <td data-i18n="cmpRow3Manual">None (locked to native API)</td>
+            <td data-i18n="cmpRow3Heavy">Catalog-driven multi-provider translation</td>
+            <td data-i18n="cmpRow3Kestrel">Bidirectional Messages ↔ Chat &amp; stateless Responses → Messages (fail-closed, isolated keys)</td>
+          </tr>
+          <tr>
+            <td data-i18n="cmpRow4Dim">Task budgets &amp; anti-loop</td>
+            <td data-i18n="cmpRow4Manual">None (loops hit upstream directly)</td>
+            <td data-i18n="cmpRow4Heavy">Depends on proxy plugins or extra setup</td>
+            <td data-i18n="cmpRow4Kestrel">Built-in request/task caps + duplicate-window blocker (HTTP 400)</td>
+          </tr>
+          <tr>
+            <td data-i18n="cmpRow5Dim">Reversible .kestrel.bak wiring</td>
+            <td data-i18n="cmpRow5Manual">Hand-edit 3 files; easy to lose settings</td>
+            <td data-i18n="cmpRow5Heavy">Manual or proxy-specific client setup</td>
+            <td data-i18n="cmpRow5Kestrel">1-click connect/disconnect with .kestrel.bak backup &amp; byte-exact restore</td>
+          </tr>
+          <tr>
+            <td data-i18n="cmpRow6Dim">Tray &amp; remote kill-switch</td>
+            <td data-i18n="cmpRow6Manual">Stop CLI processes manually</td>
+            <td data-i18n="cmpRow6Heavy">Web dashboard / proxy UI</td>
+            <td data-i18n="cmpRow6Kestrel">Tauri 2 Desktop + tray + LAN HTTPS PWA &amp; signed Android APK pause</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 
   <section id="features">
     <h2><span data-i18n="features">Features</span></h2>
     <div class="grid">
+      <div class="card">
+        <svg class="icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M5 10h16m0 0-4-4m4 4-4 4M23 18H7m0 0 4-4m-4 4 4 4" fill="none" style="stroke:var(--amber)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <h3><span data-i18n="bridgeTitle">OpenAI ↔ Anthropic &amp; safe 503 failover</span></h3>
+        <p><span data-i18n="bridgeDesc">Same-protocol routes pass through unchanged. Explicit /bridge/v1/* routes translate Messages ↔ Chat and stateless Responses → Messages with credential isolation and idempotency-gated 503 failover.</span></p>
+      </div>
       <div class="card">
         <svg class="icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="11" width="24" height="7" rx="3.5" fill="none" style="stroke:var(--green)" stroke-width="2"/><rect x="4" y="13" width="12" height="3" rx="1.5" style="fill:var(--green)"/></svg>
         <h3><span data-i18n="budget">Budget limits</span></h3>
@@ -614,6 +701,9 @@ kestrel serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
           <tr><td><code>--anthropic-upstream</code></td><td><code>KESTREL_ANTHROPIC_UPSTREAM</code></td><td>—</td></tr>
           <tr><td><code>--openai-upstream</code></td><td><code>KESTREL_OPENAI_UPSTREAM</code></td><td>—</td></tr>
           <tr><td><code>--fallback</code></td><td><code>KESTREL_FALLBACK_UPSTREAMS</code></td><td>—</td></tr>
+          <tr><td><code>--anthropic-api-key</code></td><td><code>KESTREL_ANTHROPIC_API_KEY</code></td><td data-i18n="cliKeyOnly">unset (CLI/env only)</td></tr>
+          <tr><td><code>--openai-api-key</code></td><td><code>KESTREL_OPENAI_API_KEY</code></td><td data-i18n="cliKeyOnly">unset (CLI/env only)</td></tr>
+          <tr><td><code>--shared-idempotency</code></td><td><code>KESTREL_SHARED_IDEMPOTENCY</code></td><td><code>false</code></td></tr>
           <tr><td><code>--listen</code></td><td><code>KESTREL_LISTEN</code></td><td><code>127.0.0.1:8787</code></td></tr>
           <tr><td><code>--upstream</code></td><td><code>KESTREL_UPSTREAM</code></td><td data-i18n="required">required</td></tr>
           <tr><td><code>--max-request-bytes</code></td><td><code>KESTREL_MAX_REQUEST_BYTES</code></td><td>1,048,576</td></tr>
@@ -642,7 +732,15 @@ kestrel serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
 
   <section id="architecture">
     <h2><span data-i18n="architecture">Architecture</span></h2>
-    <div class="flow">Claude Code / Codex / OpenCode <b>→</b> <span data-i18n="budget">Budget limits</span> <b>→</b> <span data-i18n="tasks">Task budgets</span> <b>→</b> <span data-i18n="duplicates">Duplicate blocking</span> <b>→</b> <span data-i18n="upstream">Upstream</span></div>
+    <div class="flow">
+      <span>Claude Code / OpenAI Codex / OpenCode</span> <b>→</b>
+      <span data-i18n="archGateway">Kestrel (127.0.0.1:8787 · Budgets + Anti-loop + OpenAI ↔ Anthropic)</span> <b>→</b>
+      <span data-i18n="archUpstream">Primary / Backup Upstream APIs</span>
+    </div>
+    <div class="flow-side">
+      <span data-i18n="archControl">Desktop Tray / Android Companion (LAN HTTPS)</span> <b>⇢</b>
+      <code data-i18n="archGate">Pause / Resume Gate (kestrel.gate · HTTP 503)</code>
+    </div>
     <p>JSON / SSE → Kestrel → CLI · response_usage → stderr · <a href="https://github.com/wnzai/kestrel/blob/main/docs/architecture.md"><span data-i18n="architecture">Architecture</span></a></p>
     <p><span data-i18n="limits">Memory resets on restart. Maximum 4096 tasks and 4096 active digests. No built-in client authentication or load balancing.</span></p>
   </section>
