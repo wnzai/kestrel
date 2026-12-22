@@ -19,18 +19,14 @@ Magpie, stripped to the bone and forged in pure Rust: one 3.90 MiB binary that b
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.6.0/scripts/install.sh | sh -s -- v0.6.0
 ```
 
-<table><tr>
-<td width="78%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.6.0, real UI rendered with mock status data (not a live paid run): reversible client wiring, failover history, per-task budgets, and requests blocked locally." width="100%" />
-</picture></td>
-<td width="22%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
-  <img src="docs/screenshots/phone-light.png" alt="Phone breaker: pause new requests from your phone (mock.local)" width="100%" />
-</picture></td>
-</tr></table>
+<a href="https://wnzai.github.io/magpie-rust/?lang=en#live-demo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.gif" />
+  <img src="docs/screenshots/demo-light.gif" width="960" alt="Magpie-Rust interactive web console and phone breaker demo (simulated): active wiring, local 400 loop blocking, OpenAI ↔ Anthropic bridge, and instant phone PAUSE (HTTP 503)." />
+</picture>
+</a>
 
-<sub>Magpie-Rust Desktop v0.6.0, real UI rendered with mock status data (not a live paid run): reversible client wiring, failover history, per-task budgets, and requests blocked locally.</sub>
+<sub>Simulated demo of the interactive website console and phone circuit breaker (zero local connection, no paid calls) — <a href="https://wnzai.github.io/magpie-rust/?lang=en#live-demo">click to try it live in your browser ↗</a>.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg" />
@@ -250,10 +246,18 @@ See [deployment](docs/deployment.md) for release installation, containers, and h
 
 Magpie-Rust Desktop (`app/`, Tauri 2) wraps the same `kestrel` binary. It starts and stops the gateway, writes the config the way `kestrel init` does, shows copyable setup commands for Claude Code, Codex and OpenCode, and edits budgets and the duplicate window. The dashboard polls the gateway's local `GET /kestrel/status` every second: per-task budget bars, upstream reachability, p50/p99 latency, and recent requests with blocked ones in red and their reason. It follows the system light/dark theme and language (eight languages, switchable in the header).
 
-<picture>
+<table><tr>
+<td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop dashboard: upstream reachable, latency p50 and p99, three task budget bars with one full, and a request list with two blocked requests highlighted in red with their reasons." width="900" />
-</picture>
+  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.6.0, real UI rendered with mock status data (not a live paid run): reversible client wiring, failover history, per-task budgets, and requests blocked locally." width="100%" />
+</picture></td>
+<td width="22%"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
+  <img src="docs/screenshots/phone-light.png" alt="Phone breaker: pause new requests from your phone (mock.local)" width="100%" />
+</picture></td>
+</tr></table>
+
+<sub>Magpie-Rust Desktop v0.6.0, real UI rendered with mock status data (not a live paid run): reversible client wiring, failover history, per-task budgets, and requests blocked locally.</sub>
 
 [Magpie-Rust Desktop v0.6.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0) is available for macOS arm64 (`.dmg`), Windows x64 (`.msi` and setup `.exe`) and Linux x64 (`.AppImage` and `.deb`). The desktop installers are unsigned (macOS Gatekeeper and Windows SmartScreen may show warnings). The [Android Companion APK (`v0.6.0`, `versionCode=9`)](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk) is offline release-signed with a pinned certificate (see [`mobile/android/SIGNING.md`](mobile/android/SIGNING.md)). To build Desktop locally:
 
@@ -347,6 +351,87 @@ The integration tests in `tests/gateway.rs` and `tests/clients.rs` use localhost
 The static site lives in [`site/`](site/index.html): HTML with inline CSS and a local [language bundle](site/languages.js), without third-party scripts or fonts. The [Pages workflow](.github/workflows/pages.yml) publishes it with the logo, favicon, hero, demo, desktop screenshots and [`assets/social-preview.png`](assets/social-preview.png).
 
 [Image 2.5](assets) · `icon.png` · `hero-light.webp` · `hero-dark.webp` · `social-preview.png` · `desktop-demo.gif`
+
+## FAQ
+
+<details>
+<summary><strong>Will <code>kestrel connect</code> break or overwrite my Claude Code, Codex, or OpenCode config? How do I restore it?</strong></summary>
+
+No. Before editing any client config, `kestrel connect` writes a lossless `.kestrel.bak` backup alongside a `.kestrel.json` ownership marker (close clients first). Running `kestrel disconnect all` restores the exact original bytes—or deletes the file if Magpie-Rust created it from scratch. If you edited the file after connecting, Magpie-Rust warns you instead of clobbering your changes.
+
+</details>
+
+<details>
+<summary><strong>Does OpenAI ↔ Anthropic bridging or 503 failover mix or leak my API keys?</strong></summary>
+
+Never. Same-protocol routes pass your original `Authorization` or `x-api-key` straight to the matching upstream. Cross-protocol bridges (`/bridge/v1/*`) and cross-protocol `503` failover **never** forward one provider's credentials to another provider—they require an independent `--anthropic-api-key` (`KESTREL_ANTHROPIC_API_KEY`) or `--openai-api-key` (`KESTREL_OPENAI_API_KEY`) supplied via CLI/env only. Keys are never written to `kestrel.env`, `/kestrel/status`, or stderr logs.
+
+</details>
+
+<details>
+<summary><strong>Does the phone circuit breaker need a cloud server or account?</strong></summary>
+
+No. It runs strictly on your local LAN over HTTPS (`companion.py` on `:9443`) using a certificate trusted by your phone and a one-time QR code or link (24-hour `HttpOnly` session, zero provider keys on the phone). The gateway itself stays bound to `127.0.0.1:8787`, and the companion is read-only by default unless you explicitly enable `--control-dir`.
+
+</details>
+
+<details>
+<summary><strong>Why keep a smaller scope than Magpie?</strong></summary>
+
+Magpie-Rust focuses on being a `3.90 MiB` pure-Rust safety layer (`3.8 MiB` idle RAM, `+61 µs` JSON p50) that forwards upstream model IDs and `/v1/models` unchanged. It intentionally omits a drifting model catalog, plugin marketplace, MCP Hub, and automatic classifier so there is nothing extra to maintain or break.
+
+</details>
+
+<details>
+<summary><strong>Why do local rejections return HTTP 400 instead of 429, and why is the CLI still named <code>kestrel</code>?</strong></summary>
+
+Claude Code, Codex, and OpenCode treat `429` as a transient upstream rate limit and either retry in a loop or hide the reason. Returning `400` with `x-should-retry: false` stops the loop immediately and prints the exact flag to adjust. The CLI binary (`kestrel`), config directory (`~/.config/kestrel/`), and `.kestrel.bak` backup suffix keep their original name so existing scripts and backups remain compatible.
+
+</details>
+
+## Documentation
+
+| Document | What it covers |
+| --- | --- |
+| [Release notes (`v0.6.0`)](docs/releases/v0.6.0.md) | Bidirectional bridges, Responses SSE checks, safe 503 failover, and release-signed Android APK |
+| [Changelog](CHANGELOG.md) | Full version-by-version history |
+| [Architecture](docs/architecture.md) | Request flow, guardrails, bridge boundaries, and pause gate |
+| [Deployment guide](docs/deployment.md) | Prebuilt binaries, Docker Compose, health checks, and isolation flags |
+| [Support matrix](docs/support-matrix.md) | Verified platforms, client versions, and feature coverage |
+| [Android release signing](mobile/android/SIGNING.md) | Offline APK signing, pinned certificate fingerprint, and checksum verification |
+| [Security policy](SECURITY.md) | Threat model, credential boundaries, and vulnerability reporting |
+| [Contributing guide](CONTRIBUTING.md) | Development workflow, coding conventions, and PR checklist |
+
+## Contributing & Community
+
+Contributions are welcome—whether you want to add wiring adapters for more AI coding clients, strengthen cross-protocol translation and SSE edge-case tests, or improve documentation across the 8 languages.
+
+Before opening a pull request, run the local checks:
+
+```sh
+cargo fmt --check && cargo test --locked
+```
+
+- Start a conversation or share your setup in [GitHub Discussions](https://github.com/wnzai/magpie-rust/discussions).
+- Report bugs or request features via [GitHub Issues](https://github.com/wnzai/magpie-rust/issues).
+- Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for guidelines and test details.
+
+## More Projects by [@wnzai](https://github.com/wnzai)
+
+- **[UnRattle](https://github.com/wnzai/unrattle)** ([unrattle.online](https://unrattle.online/)) — Translate Anthropic Rattle (`.rt`) into idiomatic Rust Cargo projects in milliseconds (zero-install browser WASM + offline CLI).
+- **[Curtain](https://github.com/wnzai/curtain)** — See and mask what computer-use agents see on your Mac screen (local audit and redaction layer for Skydive / Claude Computer Use).
+- **[Parachute](https://github.com/wnzai/parachute)** — Automatically redact private text and screenshots locally before sending to AI, and scan web pages for hidden prompt injections.
+- **[PortaPlug](https://github.com/wnzai/portaplug)** — Convert and run OpenAI/Codex plugins seamlessly in Claude Code, Cursor, and OpenCode.
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/?repos=wnzai%2Fmagpie-rust&type=date&legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&theme=dark&legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+    <img alt="Star History Chart for wnzai/magpie-rust" src="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+  </picture>
+</a>
 
 ## License
 

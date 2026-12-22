@@ -19,18 +19,14 @@
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.6.0/scripts/install.sh | sh -s -- v0.6.0
 ```
 
-<table><tr>
-<td width="78%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust 桌面版 v0.6.0 真实界面（使用模拟状态数据渲染，并非真实付费调用）：可逆的客户端接线、故障转移记录、按任务预算与本地拦截的请求。" width="100%" />
-</picture></td>
-<td width="22%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
-  <img src="docs/screenshots/phone-light.png" alt="Phone breaker: pause new requests from your phone (mock.local)" width="100%" />
-</picture></td>
-</tr></table>
+<a href="https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.gif" />
+  <img src="docs/screenshots/demo-light.gif" width="960" alt="Magpie-Rust 官网互动控制台与手机熔断模拟演示：实时接线、本地 400 死循环拦截、OpenAI ↔ Anthropic 双向桥接与手机一键 PAUSE（HTTP 503）熔断。" />
+</picture>
+</a>
 
-<sub>Magpie-Rust 桌面版 v0.6.0 真实界面（使用模拟状态数据渲染，并非真实付费调用）：可逆的客户端接线、故障转移记录、按任务预算与本地拦截的请求。</sub>
+<sub>官网互动控制台与手机熔断的模拟演示（纯页面模拟，不连接本机，无真实付费调用）— <a href="https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo">点击在浏览器中亲自体验 ↗</a>。</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg" />
@@ -165,10 +161,18 @@ curl --fail http://127.0.0.1:8787/healthz
 
 Magpie-Rust 桌面版（`app/`，Tauri 2）包装同一个 `kestrel` 二进制：一键启动和停止网关，像 `kestrel init` 一样写配置，为 Claude Code、Codex、OpenCode 显示可复制的接入命令，并可修改预算和重复窗口。面板每秒读取网关本机的 `GET /kestrel/status`，显示各任务的预算进度条、上游连通性、p50/p99 延迟，以及最近请求（被拦下的标红并显示原因）。亮暗主题和界面语言跟随系统（支持八种语言，可在顶栏手动切换）。
 
-<picture>
+<table><tr>
+<td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-zh-dark.png" />
-  <img src="docs/screenshots/app-dashboard-zh-light.png" alt="Magpie-Rust 桌面版面板：上游可连接、p50 和 p99 延迟、三个任务预算进度条（其中一个已用满），以及请求列表，两条被拦下的请求标红并显示原因。" width="900" />
-</picture>
+  <img src="docs/screenshots/app-dashboard-zh-light.png" alt="Magpie-Rust 桌面版 v0.6.0 真实界面（使用模拟状态数据渲染，并非真实付费调用）：可逆的客户端接线、故障转移记录、按任务预算与本地拦截的请求。" width="100%" />
+</picture></td>
+<td width="22%"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
+  <img src="docs/screenshots/phone-light.png" alt="手机熔断端：从手机一键暂停新请求（mock.local）" width="100%" />
+</picture></td>
+</tr></table>
+
+<sub>Magpie-Rust 桌面版 v0.6.0 真实界面（使用模拟状态数据渲染，并非真实付费调用）：可逆的客户端接线、故障转移记录、按任务预算与本地拦截的请求。</sub>
 
 [Magpie-Rust Desktop v0.6.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`) · [Android Companion APK (`v0.6.0`, `versionCode=9`，本地离线固定密钥签名)](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk)
 
@@ -380,3 +384,88 @@ cargo test --offline --locked
 静态官网在 [`site/`](site/index.html)，使用内嵌 CSS 和[本地语言包](site/languages.js)，不加载外部字体或第三方脚本。[Pages workflow](.github/workflows/pages.yml) 会连同 logo、favicon、hero、终端演示、桌面端截图和 [`assets/social-preview.png`](assets/social-preview.png) 一起发布。
 
 [Image 2.5](assets) · `icon.png` · `hero-light.webp` · `hero-dark.webp` · `social-preview.png` · `desktop-demo.gif`
+
+## 常见问题（FAQ）
+
+<details>
+<summary><strong>接入后会改坏我的 Claude Code / Codex / OpenCode 原配置吗？如何一键无损恢复？</strong></summary>
+
+不会。`kestrel connect` 在修改任何配置文件前都会先保存无损的 `.kestrel.bak` 备份，并写入 `.kestrel.json` 标记（接入前请先关闭对应客户端）。执行 `kestrel disconnect all` 即可逐字节还原原始配置，或直接清理本次新建的文件。如果接入后你又手动改过该文件，Magpie-Rust 会主动提示而不是覆盖你的修改。
+
+</details>
+
+<details>
+<summary><strong>OpenAI ↔ Anthropic 跨协议桥接或 503 故障转移会混用、泄露 API Key 吗？</strong></summary>
+
+绝不会。同协议透传会把原始 `Authorization` 或 `x-api-key` 原样发给对应上游；而跨协议桥接（`/bridge/v1/*`）与跨协议 `503` 切换**严禁**把一家厂商的凭据转发给另一家厂商，必须通过 CLI 参数或环境变量显式提供独立的 `--anthropic-api-key`（`KESTREL_ANTHROPIC_API_KEY`）或 `--openai-api-key`（`KESTREL_OPENAI_API_KEY`）。独立密钥不会写入 `kestrel.env`，也不会出现在 `/kestrel/status` 或 stderr 日志中。
+
+</details>
+
+<details>
+<summary><strong>手机熔断开关需要云端服务器或账号吗？</strong></summary>
+
+不需要，纯局域网运行。配套的 `companion.py` 仅在本地局域网提供 HTTPS（`:9443`）服务，通过受手机信任的本地证书和 120 秒一次性二维码/链接配对（24 小时 `HttpOnly` 会话，手机端不存任何模型 API Key）。网关本体始终监听 `127.0.0.1:8787`，且手机端默认只读，仅在显式配置 `--control-dir` 时开放暂停/恢复控制。
+
+</details>
+
+<details>
+<summary><strong>和 Magpie 相比，为什么只做精简内核？</strong></summary>
+
+Magpie-Rust 专注于成为一把 `3.90 MiB` 的纯 Rust 本地护栏（空闲内存 `3.8 MiB`、JSON `+61 µs` p50），原样转发上游模型 ID 与 `/v1/models`，刻意砍掉容易失步的模型目录、插件市场、MCP Hub 和自动分类器，把复杂度压到最低，专心做好死循环拦截、任务预算、可逆接线、fail-closed 双向桥接和手机一键熔断。
+
+</details>
+
+<details>
+<summary><strong>为什么本地拦截返回 HTTP 400 而不是 429？为什么命令行还叫 <code>kestrel</code>？</strong></summary>
+
+因为 Claude Code、Codex 和 OpenCode 会把 `429` 当作上游限流而继续自动重试或隐藏报错详情；返回 `400` 附带 `x-should-retry: false` 可以让客户端立即停下并直接展示可调整的参数名。CLI 命令名（`kestrel`）、配置目录（`~/.config/kestrel/`）与 `.kestrel.bak` 备份后缀保留原名，确保老用户的脚本与备份无缝兼容。
+
+</details>
+
+## 文档导航
+
+| 文档 | 内容说明 |
+| --- | --- |
+| [发布说明（`v0.6.0`）](docs/releases/v0.6.0.md) | 双向协议桥接、Responses SSE 校验、503 安全切换与正式签名 Android APK |
+| [变更日志（CHANGELOG）](CHANGELOG.md) | 各版本完整变更记录 |
+| [架构说明](docs/architecture.md) | 请求链路、护栏机制、桥接边界与暂停门控设计 |
+| [部署指南](docs/deployment.md) | 预编译安装、Docker Compose、健康检查与隔离运行参数 |
+| [支持矩阵](docs/support-matrix.md) | 已验证平台、客户端版本与功能覆盖范围 |
+| [Android 签名说明](mobile/android/SIGNING.md) | 离线发布签名、固定证书指纹与校验和验证步骤 |
+| [安全策略](SECURITY.md) | 威胁模型、凭据边界与安全漏洞报告方式 |
+| [贡献指南](CONTRIBUTING.md) | 开发流程、代码规范与 PR 检查项 |
+
+## 欢迎贡献与社区
+
+非常欢迎提交 PR——无论是新增更多 AI 编程客户端的一键接线适配、补充跨协议转换与 SSE 边界测试，还是改进 8 国语言文档。
+
+提交 PR 前，请在本地运行验证命令：
+
+```sh
+cargo fmt --check && cargo test --locked
+```
+
+- 欢迎到 [GitHub Discussions](https://github.com/wnzai/magpie-rust/discussions) 交流配置经验与使用心得。
+- 遇到问题或有功能建议请提 [GitHub Issues](https://github.com/wnzai/magpie-rust/issues)。
+- 详细协作规范请查阅 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+
+## 更多项目（[@wnzai](https://github.com/wnzai)）
+
+- **[UnRattle](https://github.com/wnzai/unrattle)**（[unrattle.online](https://unrattle.online/)）— 把 Anthropic Rattle 语言（`.rt`）毫秒级转换为标准 Rust Cargo 工程（浏览器零安装 WASM + 离线 CLI）。
+- **[Curtain](https://github.com/wnzai/curtain)** — 看清并遮蔽计算机操控 Agent 在你 Mac 屏幕上看到的内容（Skydive / Claude Computer Use 本地审计与打码防护层）。
+- **[Parachute](https://github.com/wnzai/parachute)** — 发给 AI 前在本地给隐私文本与截图自动打码，并扫描网页隐藏指令。
+- **[PortaPlug](https://github.com/wnzai/portaplug)** — 把 OpenAI/Codex 插件无缝转换并运行到 Claude Code / Cursor / OpenCode。
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/?repos=wnzai%2Fmagpie-rust&type=date&legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&theme=dark&legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+    <img alt="Star History Chart for wnzai/magpie-rust" src="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+  </picture>
+</a>
+
+## 开源协议
+
+[MIT](LICENSE)

@@ -19,18 +19,14 @@ Tomamos Magpie, le quitamos todo lo sobrante y lo forjamos en Rust puro: un úni
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.6.0/scripts/install.sh | sh -s -- v0.6.0
 ```
 
-<table><tr>
-<td width="78%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.6.0, interfaz real renderizada con datos de estado simulados (no es una ejecución de pago): conexión reversible de clientes, historial de conmutación, presupuestos por tarea y solicitudes bloqueadas en local." width="100%" />
-</picture></td>
-<td width="22%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
-  <img src="docs/screenshots/phone-light.png" alt="Phone breaker: pause new requests from your phone (mock.local)" width="100%" />
-</picture></td>
-</tr></table>
+<a href="https://wnzai.github.io/magpie-rust/?lang=es#live-demo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.gif" />
+  <img src="docs/screenshots/demo-light.gif" width="960" alt="Demo simulada de la consola web interactiva y el corte móvil de Magpie-Rust: conexión activa, bloqueo local HTTP 400 de bucles, puente OpenAI ↔ Anthropic y pausa móvil PAUSE (HTTP 503)." />
+</picture>
+</a>
 
-<sub>Magpie-Rust Desktop v0.6.0, interfaz real renderizada con datos de estado simulados (no es una ejecución de pago): conexión reversible de clientes, historial de conmutación, presupuestos por tarea y solicitudes bloqueadas en local.</sub>
+<sub>Demo simulada de la consola interactiva de la web y el corte móvil (sin conexión local ni llamadas de pago) — <a href="https://wnzai.github.io/magpie-rust/?lang=es#live-demo">haz clic para probarla en directo en tu navegador ↗</a>.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg" />
@@ -233,10 +229,18 @@ curl --fail http://127.0.0.1:8787/healthz
 
 [`app/`](app/) — La aplicación Tauri 2 inicia y detiene el mismo binario kestrel, configura como kestrel init, permite copiar comandos y ajustar límites e intervalos de detección. Cada segundo, el panel consulta GET /kestrel/status para mostrar cuotas, conectividad, latencia p50/p99 y solicitudes recientes. Las bloqueadas aparecen en rojo con el motivo. Sigue el tema del sistema y ofrece ocho idiomas en la barra superior.
 
-<picture>
+<table><tr>
+<td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop · Panel" width="900" />
-</picture>
+  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.6.0, interfaz real renderizada con datos de estado simulados (no es una ejecución de pago): conexión reversible de clientes, historial de conmutación, presupuestos por tarea y solicitudes bloqueadas en local." width="100%" />
+</picture></td>
+<td width="22%"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
+  <img src="docs/screenshots/phone-light.png" alt="Corte móvil: pausa nuevas solicitudes desde tu teléfono (mock.local)" width="100%" />
+</picture></td>
+</tr></table>
+
+<sub>Magpie-Rust Desktop v0.6.0, interfaz real renderizada con datos de estado simulados (no es una ejecución de pago): conexión reversible de clientes, historial de conmutación, presupuestos por tarea y solicitudes bloqueadas en local.</sub>
 
 [Magpie-Rust Desktop v0.6.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
 
@@ -348,5 +352,88 @@ Sin fuentes externas, scripts de terceros ni rastreadores.
 - `python3 scripts/brand/hero.py`
 - `sh scripts/brand/export.sh` (Chrome)
 - `python3 -I scripts/brand/demo.py target/release/kestrel assets/demo.svg`
+
+## Preguntas frecuentes (FAQ)
+
+<details>
+<summary><strong>¿<code>kestrel connect</code> dañará o sobrescribirá mi configuración de Claude Code, Codex u OpenCode? ¿Cómo la restauro?</strong></summary>
+
+No. Antes de modificar cualquier archivo, `kestrel connect` guarda una copia exacta `.kestrel.bak` junto con un marcador `.kestrel.json` (cierra primero los clientes). Ejecutar `kestrel disconnect all` restaura byte a byte los archivos originales o elimina los archivos nuevos. Si editaste el archivo manualmente después de conectar, Magpie-Rust te avisará en lugar de sobrescribir tus cambios.
+
+</details>
+
+<details>
+<summary><strong>¿El puente OpenAI ↔ Anthropic o la conmutación 503 mezclan o filtran mis claves de API?</strong></summary>
+
+Nunca. Las rutas del mismo protocolo reenvían tu `Authorization` o `x-api-key` original únicamente al upstream correspondiente. Los puentes entre protocolos (`/bridge/v1/*`) y la conmutación `503` **jamás** envían las credenciales de un proveedor a otro: exigen claves independientes mediante `--anthropic-api-key` (`KESTREL_ANTHROPIC_API_KEY`) o `--openai-api-key` (`KESTREL_OPENAI_API_KEY`) solo por CLI o entorno. Ninguna clave se escribe en `kestrel.env`, `/kestrel/status` ni en los registros de stderr.
+
+</details>
+
+<details>
+<summary><strong>¿El corte móvil necesita un servidor en la nube o una cuenta?</strong></summary>
+
+No. Funciona únicamente en tu red LAN local mediante HTTPS (`companion.py` en `:9443`) con un certificado de confianza en el móvil y un código QR o enlace de un solo uso (sesión `HttpOnly` de 24 horas, sin claves de proveedores en el teléfono). La pasarela permanece en `127.0.0.1:8787` y el acompañante es de solo lectura salvo que actives explícitamente `--control-dir`.
+
+</details>
+
+<details>
+<summary><strong>¿Por qué mantener un alcance más compacto que Magpie?</strong></summary>
+
+Magpie-Rust se centra en ser una capa de seguridad local en Rust puro de `3.90 MiB` (`3.8 MiB` de RAM en reposo, `+61 µs` JSON p50) que transmite sin cambios los ID de modelo y `/v1/models`. Prescinde deliberadamente de catálogos que se desfasan, mercados de complementos, MCP Hub y clasificadores automáticos para reducir el mantenimiento y los puntos de fallo.
+
+</details>
+
+<details>
+<summary><strong>¿Por qué los bloqueos locales devuelven HTTP 400 en lugar de 429 y por qué el binario sigue llamándose <code>kestrel</code>?</strong></summary>
+
+Claude Code, Codex y OpenCode interpretan `429` como una limitación temporal del upstream y reintentan u ocultan el motivo. Devolver `400` con `x-should-retry: false` detiene el bucle al instante e indica el parámetro exacto que puedes ajustar. El binario (`kestrel`), el directorio `~/.config/kestrel/` y el sufijo `.kestrel.bak` se conservan para no romper scripts ni copias previas.
+
+</details>
+
+## Documentación
+
+| Documento | Contenido |
+| --- | --- |
+| [Notas de la versión (`v0.6.0`)](docs/releases/v0.6.0.md) | Puentes bidireccionales, validación SSE de Responses, conmutación 503 segura y APK firmado |
+| [Registro de cambios (`CHANGELOG`)](CHANGELOG.md) | Historial completo versión por versión |
+| [Arquitectura](docs/architecture.md) | Flujo de solicitudes, protecciones, límites de puente y compuerta de pausa |
+| [Guía de despliegue](docs/deployment.md) | Binarios precompilados, Docker Compose, comprobaciones de salud y aislamiento |
+| [Matriz de soporte](docs/support-matrix.md) | Plataformas verificadas, versiones de clientes y cobertura |
+| [Firma de Android](mobile/android/SIGNING.md) | Firma sin conexión del APK, huella del certificado fijado y verificación de checksum |
+| [Política de seguridad](SECURITY.md) | Modelo de amenazas, aislamiento de credenciales y reporte de vulnerabilidades |
+| [Guía de contribución](CONTRIBUTING.md) | Flujo de desarrollo, convenciones y lista de verificación para PR |
+
+## Contribución y comunidad
+
+Las contribuciones son bienvenidas: nuevos adaptadores de conexión para más clientes de programación con IA, pruebas de borde de traducción entre protocolos y SSE, o mejoras en la documentación en los 8 idiomas.
+
+Antes de abrir un pull request, ejecuta las comprobaciones locales:
+
+```sh
+cargo fmt --check && cargo test --locked
+```
+
+- Comparte tu configuración o abre un debate en [GitHub Discussions](https://github.com/wnzai/magpie-rust/discussions).
+- Reporta errores o sugiere mejoras en [GitHub Issues](https://github.com/wnzai/magpie-rust/issues).
+- Consulta [`CONTRIBUTING.md`](CONTRIBUTING.md) para ver las pautas completas.
+
+## Más proyectos de [@wnzai](https://github.com/wnzai)
+
+- **[UnRattle](https://github.com/wnzai/unrattle)** ([unrattle.online](https://unrattle.online/)) — Convierte el lenguaje Anthropic Rattle (`.rt`) en proyectos estándar de Rust Cargo en milisegundos (WASM en el navegador sin instalación + CLI sin conexión).
+- **[Curtain](https://github.com/wnzai/curtain)** — Visualiza y oculta lo que ven los agentes de uso del ordenador en tu pantalla Mac (capa local de auditoría y censura para Skydive / Claude Computer Use).
+- **[Parachute](https://github.com/wnzai/parachute)** — Censura automáticamente texto privado y capturas en local antes de enviarlos a la IA y escanea páginas web en busca de instrucciones ocultas.
+- **[PortaPlug](https://github.com/wnzai/portaplug)** — Convierte y ejecuta plugins de OpenAI/Codex sin fricción en Claude Code, Cursor y OpenCode.
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/?repos=wnzai%2Fmagpie-rust&type=date&legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&theme=dark&legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+    <img alt="Star History Chart for wnzai/magpie-rust" src="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+  </picture>
+</a>
+
+## Licencia
 
 [MIT](LICENSE)

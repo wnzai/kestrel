@@ -19,18 +19,14 @@ Magpie から無駄を削ぎ落とし、純 Rust で 3.90 MiB のシングルバ
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.6.0/scripts/install.sh | sh -s -- v0.6.0
 ```
 
-<table><tr>
-<td width="78%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.6.0 の実際の画面（モックのステータスで描画。実際の課金リクエストではありません）：可逆なクライアント接続、フェイルオーバー履歴、タスク別上限、ローカルで拒否したリクエスト。" width="100%" />
-</picture></td>
-<td width="22%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
-  <img src="docs/screenshots/phone-light.png" alt="Phone breaker: pause new requests from your phone (mock.local)" width="100%" />
-</picture></td>
-</tr></table>
+<a href="https://wnzai.github.io/magpie-rust/?lang=ja#live-demo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.gif" />
+  <img src="docs/screenshots/demo-light.gif" width="960" alt="Magpie-Rust 公式サイトのインタラクティブコンソールとスマホ遮断スイッチのシミュレーションデモ：接続状態、ローカル HTTP 400 ループ遮断、OpenAI ↔ Anthropic 双方向ブリッジ、スマホ PAUSE（HTTP 503）即停止。" />
+</picture>
+</a>
 
-<sub>Magpie-Rust Desktop v0.6.0 の実際の画面（モックのステータスで描画。実際の課金リクエストではありません）：可逆なクライアント接続、フェイルオーバー履歴、タスク別上限、ローカルで拒否したリクエスト。</sub>
+<sub>公式サイトのインタラクティブコンソールとスマホ遮断スイッチのシミュレーションデモ（ローカル接続なし・課金リクエストなし）— <a href="https://wnzai.github.io/magpie-rust/?lang=ja#live-demo">クリックしてブラウザで試す ↗</a>。</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg" />
@@ -233,10 +229,18 @@ curl --fail http://127.0.0.1:8787/healthz
 
 [`app/`](app/) — Tauri 2 から同じ kestrel を起動・停止し、kestrel init と同じ設定を書き込めます。接続コマンドのコピーや上限と重複判定期間の変更も可能です。毎秒 GET /kestrel/status でタスク別の利用状況、接続状態、p50/p99 レイテンシ、最近のリクエストを取得し、拒否したものは理由付きで赤く表示します。テーマは OS に連動し、上部で 8 言語を選べます。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop · ダッシュボード" width="900" />
-</picture>
+<table><tr>
+<td width="78%"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-ja-dark.png" />
+  <img src="docs/screenshots/app-dashboard-ja-light.png" alt="Magpie-Rust Desktop v0.6.0 の実際の画面（モックのステータスで描画。実際の課金リクエストではありません）：可逆なクライアント接続、フェイルオーバー履歴、タスク別上限、ローカルで拒否したリクエスト。" width="100%" />
+</picture></td>
+<td width="22%"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
+  <img src="docs/screenshots/phone-light.png" alt="スマホ遮断アプリ：スマホから新規リクエストを一時停止（mock.local）" width="100%" />
+</picture></td>
+</tr></table>
+
+<sub>Magpie-Rust Desktop v0.6.0 の実際の画面（モックのステータスで描画。実際の課金リクエストではありません）：可逆なクライアント接続、フェイルオーバー履歴、タスク別上限、ローカルで拒否したリクエスト。</sub>
 
 [Magpie-Rust Desktop v0.6.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
 
@@ -348,5 +352,88 @@ cargo test --offline --locked
 - `python3 scripts/brand/hero.py`
 - `sh scripts/brand/export.sh` (Chrome)
 - `python3 -I scripts/brand/demo.py target/release/kestrel assets/demo.svg`
+
+## よくある質問（FAQ）
+
+<details>
+<summary><strong><code>kestrel connect</code> で Claude Code / Codex / OpenCode の既存設定は壊れませんか？元に戻す方法は？</strong></summary>
+
+壊れません。設定を変更する前に各ファイルの無損失バックアップ `.kestrel.bak` と `.kestrel.json` マーカーを作成します（先にクライアントを終了してください）。`kestrel disconnect all` を実行すると元のバイト列をそのまま復元し、新規作成したファイルは削除します。接続後に手動編集があった場合は上書きせず警告します。
+
+</details>
+
+<details>
+<summary><strong>OpenAI ↔ Anthropic のクロスプロトコル変換や 503 フェイルオーバーで API キーが混ざることはありますか？</strong></summary>
+
+ありません。同一プロトコルのパススルーは元の `Authorization` または `x-api-key` をそのまま送信しますが、クロスプロトコル変換（`/bridge/v1/*`）や `503` 切替では他社の認証情報を転送しません。CLI／環境変数で指定する独立キー（`--anthropic-api-key` / `--openai-api-key`）のみを使用し、`kestrel.env`・`/kestrel/status`・stderr ログには一切書き出しません。
+
+</details>
+
+<details>
+<summary><strong>スマホ遮断スイッチにはクラウドサーバーやアカウントが必要ですか？</strong></summary>
+
+不要です。すべて自宅や職場のローカル LAN 内 HTTPS（`companion.py` の `:9443`）で完結します。スマホで信頼されたローカル証明書と 120 秒間有効なワンタイム QR／リンクでペアリングし（24 時間 `HttpOnly` セッション、プロバイダキーはスマホに保存しません）、ゲートウェイ自体は `127.0.0.1:8787` に留まります。既定は読み取り専用で、`--control-dir` を明示したときのみ一時停止／再開が有効になります。
+
+</details>
+
+<details>
+<summary><strong>Magpie と比べて、なぜ最小コアに絞っているのですか？</strong></summary>
+
+Magpie-Rust は `3.90 MiB` の純 Rust シングルバイナリ（待機時 RAM `3.8 MiB`、JSON `+61 µs` p50）として、上流のモデル ID と `/v1/models` を無加工で通す安全層に特化しています。陳腐化しやすいモデルカタログ、プラグイン市場、MCP Hub、自動分類器を持たないことで保守負担と障害点を最小限に抑えています。
+
+</details>
+
+<details>
+<summary><strong>ローカル拒否が 429 ではなく HTTP 400 なのはなぜですか？CLI 名が <code>kestrel</code> のままなのは？</strong></summary>
+
+Claude Code・Codex・OpenCode は `429` を上流のレート制限と見なして自動リトライしたり理由を隠したりするためです。`400` と `x-should-retry: false` を返すことで即座に停止し、調整すべきフラグを明示できます。また既存スクリプトやバックアップとの互換性を保つため、CLI バイナリ（`kestrel`）、設定ディレクトリ（`~/.config/kestrel/`）、`.kestrel.bak` 拡張子は変更していません。
+
+</details>
+
+## ドキュメント一覧
+
+| ドキュメント | 内容 |
+| --- | --- |
+| [リリースノート（`v0.6.0`）](docs/releases/v0.6.0.md) | 双方向ブリッジ、Responses SSE 検証、安全な 503 切替、署名済み Android APK |
+| [変更履歴（CHANGELOG）](CHANGELOG.md) | バージョンごとの変更一覧 |
+| [アーキテクチャ](docs/architecture.md) | リクエスト経路、ガードレール、ブリッジ境界、一時停止ゲート |
+| [デプロイガイド](docs/deployment.md) | ビルド済みバイナリ、Docker Compose、ヘルスチェック、隔離オプション |
+| [サポートマトリクス](docs/support-matrix.md) | 検証済みプラットフォーム、クライアント版本、機能カバレッジ |
+| [Android 署名手順](mobile/android/SIGNING.md) | オフライン署名、固定証明書フィンガープリント、チェックサム検証 |
+| [セキュリティポリシー](SECURITY.md) | 脅威モデル、認証情報境界、脆弱性報告窓口 |
+| [コントリビュートガイド](CONTRIBUTING.md) | 開発フロー、コード規約、PR チェックリスト |
+
+## コントリビュートとコミュニティ
+
+新しい AI コーディングクライアントの接続アダプター追加、クロスプロトコル変換や SSE 境界ケースのテスト拡充、8 言語ドキュメントの改善など、PR を歓迎しています。
+
+PR を作成する前にローカルで検証を実行してください：
+
+```sh
+cargo fmt --check && cargo test --locked
+```
+
+- 質問や運用事例の共有は [GitHub Discussions](https://github.com/wnzai/magpie-rust/discussions) へ。
+- バグ報告や機能要望は [GitHub Issues](https://github.com/wnzai/magpie-rust/issues) へ。
+- 詳しいガイドラインは [`CONTRIBUTING.md`](CONTRIBUTING.md) をご覧ください。
+
+## その他のプロジェクト（[@wnzai](https://github.com/wnzai)）
+
+- **[UnRattle](https://github.com/wnzai/unrattle)**（[unrattle.online](https://unrattle.online/)）— Anthropic の Rattle 言語（`.rt`）をミリ秒で標準 Rust Cargo プロジェクトへ変換（ブラウザ WASM ＋ オフライン CLI）。
+- **[Curtain](https://github.com/wnzai/curtain)** — コンピュータ操作エージェントが Mac 画面上で見ている内容を可視化しマスクするローカル監査・マスキング層（Skydive / Claude Computer Use 向け）。
+- **[Parachute](https://github.com/wnzai/parachute)** — AI 送信前にローカルで機密テキストやスクリーンショットを自動マスクし、Web ページの隠しプロンプトインジェクションをスキャン。
+- **[PortaPlug](https://github.com/wnzai/portaplug)** — OpenAI / Codex プラグインを Claude Code / Cursor / OpenCode 向けにシームレス変換・実行。
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/?repos=wnzai%2Fmagpie-rust&type=date&legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&theme=dark&legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+    <img alt="Star History Chart for wnzai/magpie-rust" src="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+  </picture>
+</a>
+
+## ライセンス
 
 [MIT](LICENSE)

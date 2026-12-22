@@ -19,18 +19,14 @@
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.6.0/scripts/install.sh | sh -s -- v0.6.0
 ```
 
-<table><tr>
-<td width="78%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust 桌面版 v0.6.0 真實介面（以模擬狀態資料渲染，並非真實付費呼叫）：可逆的用戶端接線、容錯移轉紀錄、依任務預算與本機攔截的請求。" width="100%" />
-</picture></td>
-<td width="22%"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
-  <img src="docs/screenshots/phone-light.png" alt="Phone breaker: pause new requests from your phone (mock.local)" width="100%" />
-</picture></td>
-</tr></table>
+<a href="https://wnzai.github.io/magpie-rust/?lang=zh-TW#live-demo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.gif" />
+  <img src="docs/screenshots/demo-light.gif" width="960" alt="Magpie-Rust 官網互動控制台與手機熔斷模擬示範：即時接線、本機 400 迴圈攔截、OpenAI ↔ Anthropic 雙向橋接與手機一鍵 PAUSE（HTTP 503）熔斷。" />
+</picture>
+</a>
 
-<sub>Magpie-Rust 桌面版 v0.6.0 真實介面（以模擬狀態資料渲染，並非真實付費呼叫）：可逆的用戶端接線、容錯移轉紀錄、依任務預算與本機攔截的請求。</sub>
+<sub>官網互動控制台與手機熔斷的模擬示範（純頁面模擬，不連線本機，無真實付費呼叫）— <a href="https://wnzai.github.io/magpie-rust/?lang=zh-TW#live-demo">點擊在瀏覽器中親自體驗 ↗</a>。</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg" />
@@ -141,10 +137,18 @@ curl --fail http://127.0.0.1:8787/healthz
 
 Magpie-Rust 桌面版（`app/`，Tauri 2）包裝同一個 `kestrel` 執行檔：一鍵啟動和停止閘道，像 `kestrel init` 一樣寫設定，為 Claude Code、Codex、OpenCode 顯示可複製的連線指令，並可修改預算和重複偵測時間範圍。儀表板每秒讀取閘道本機的 `GET /kestrel/status`，顯示各任務的預算進度條、上游連通性、p50/p99 延遲，以及最近請求（被攔下的標紅並顯示原因）。亮暗主題和介面語言跟隨系統（支援八種語言，可在頂欄手動切換）。
 
-<picture>
+<table><tr>
+<td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-zh-dark.png" />
-  <img src="docs/screenshots/app-dashboard-zh-light.png" alt="Magpie-Rust 桌面版儀表板：上游可連線、p50 和 p99 延遲、三個任務預算進度條（其中一個已用滿），以及請求列表，兩條被攔下的請求標紅並顯示原因。" width="900" />
-</picture>
+  <img src="docs/screenshots/app-dashboard-zh-light.png" alt="Magpie-Rust 桌面版 v0.6.0 真實介面（以模擬狀態資料渲染，並非真實付費呼叫）：可逆的用戶端接線、容錯移轉紀錄、依任務預算與本機攔截的請求。" width="100%" />
+</picture></td>
+<td width="22%"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
+  <img src="docs/screenshots/phone-light.png" alt="手機熔斷端：從手機一鍵暫停新請求（mock.local）" width="100%" />
+</picture></td>
+</tr></table>
+
+<sub>Magpie-Rust 桌面版 v0.6.0 真實介面（以模擬狀態資料渲染，並非真實付費呼叫）：可逆的用戶端接線、容錯移轉紀錄、依任務預算與本機攔截的請求。</sub>
 
 [Magpie-Rust Desktop v0.6.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
 
@@ -353,3 +357,88 @@ cargo test --offline --locked
 靜態官網在 [`site/`](site/index.html)，使用內嵌 CSS 和[本地語言包](site/languages.js)，不載入外部字型或第三方腳本。[Pages workflow](.github/workflows/pages.yml) 會連同 logo、favicon、hero、終端機示範、桌面端截圖和 [`assets/social-preview.png`](assets/social-preview.png) 一起釋出。
 
 [Image 2.5](assets) · `icon.png` · `hero-light.webp` · `hero-dark.webp` · `social-preview.png` · `desktop-demo.gif`
+
+## 常見問題（FAQ）
+
+<details>
+<summary><strong>接入後會改壞我的 Claude Code / Codex / OpenCode 原設定嗎？如何一鍵無損還原？</strong></summary>
+
+不會。`kestrel connect` 在修改任何設定檔前都會先寫入無損的 `.kestrel.bak` 備份，並建立 `.kestrel.json` 標記（接入前請先關閉對應的用戶端）。執行 `kestrel disconnect all` 即可逐位元組還原原始設定，或直接刪除本次新建的檔案。若接入後你又手動編輯了該檔案，Magpie-Rust 會主動提醒而不會覆寫你的修改。
+
+</details>
+
+<details>
+<summary><strong>OpenAI ↔ Anthropic 跨協定橋接或 503 容錯移轉會混用、外洩 API Key 嗎？</strong></summary>
+
+絕不會。同協定透傳會把原始 `Authorization` 或 `x-api-key` 原樣送往對應上游；跨協定橋接（`/bridge/v1/*`）與跨協定 `503` 切換**絕不**把一家廠商的憑證轉送給另一家廠商，必須透過 CLI 參數或環境變數明確提供獨立的 `--anthropic-api-key`（`KESTREL_ANTHROPIC_API_KEY`）或 `--openai-api-key`（`KESTREL_OPENAI_API_KEY`）。獨立金鑰不會寫入 `kestrel.env`，也不會出現在 `/kestrel/status` 或 stderr 日誌中。
+
+</details>
+
+<details>
+<summary><strong>手機熔斷開關需要雲端伺服器或帳號嗎？</strong></summary>
+
+不需要，完全在區域網路內運作。搭配的 `companion.py` 僅於本機區網提供 HTTPS（`:9443`）服務，透過手機信任的本機憑證與 120 秒一次性 QR 碼或連結配對（24 小時 `HttpOnly` 工作階段，手機端不儲存任何模型 API Key）。閘道本體始終監聽 `127.0.0.1:8787`，且手機端預設唯讀，只有在明確指定 `--control-dir` 時才啟用暫停與恢復控制。
+
+</details>
+
+<details>
+<summary><strong>與 Magpie 相比，為什麼只做精簡核心？</strong></summary>
+
+Magpie-Rust 專注於打造一把 `3.90 MiB` 的純 Rust 本機護欄（閒置記憶體 `3.8 MiB`、JSON `+61 µs` p50），原樣轉送上游模型 ID 與 `/v1/models`，刻意省去容易失步的模型目錄、外掛市集、MCP Hub 與自動分類器，讓維護成本降到最低，專心做好迴圈攔截、任務預算、可逆接線、fail-closed 雙向橋接與手機一鍵熔斷。
+
+</details>
+
+<details>
+<summary><strong>為什麼本機攔截回傳 HTTP 400 而不是 429？為什麼指令仍叫 <code>kestrel</code>？</strong></summary>
+
+因為 Claude Code、Codex 與 OpenCode 會將 `429` 視為上游限流而反覆重試或隱藏原因；回傳 `400` 搭配 `x-should-retry: false` 能讓用戶端立刻停止並直接顯示可調整的參數名稱。CLI 執行檔（`kestrel`）、設定目錄（`~/.config/kestrel/`）與 `.kestrel.bak` 備份副檔名沿用原名，確保既有腳本與備份完整相容。
+
+</details>
+
+## 文件導覽
+
+| 文件 | 說明 |
+| --- | --- |
+| [發行說明（`v0.6.0`）](docs/releases/v0.6.0.md) | 雙向協定橋接、Responses SSE 驗證、503 安全切換與正式簽章 Android APK |
+| [變更紀錄（CHANGELOG）](CHANGELOG.md) | 各版本完整更新歷程 |
+| [架構說明](docs/architecture.md) | 請求流程、護欄機制、橋接邊界與暫停門控設計 |
+| [部署指南](docs/deployment.md) | 預編譯安裝、Docker Compose、健康檢查與隔離參數 |
+| [支援矩陣](docs/support-matrix.md) | 已驗證平台、用戶端版本與功能涵蓋範圍 |
+| [Android 簽章說明](mobile/android/SIGNING.md) | 離線發佈簽章、固定憑證指紋與雜湊驗證步驟 |
+| [安全政策](SECURITY.md) | 威脅模型、憑證邊界與漏洞回報方式 |
+| [貢獻指南](CONTRIBUTING.md) | 開發流程、程式風格與 PR 檢查清單 |
+
+## 歡迎貢獻與社群
+
+非常歡迎提交 PR——不論是新增更多 AI 寫程式用戶端的一鍵接線支援、補齊跨協定轉換與 SSE 邊界測試，或改善 8 語文件。
+
+送出 PR 前，請先在本機執行驗證指令：
+
+```sh
+cargo fmt --check && cargo test --locked
+```
+
+- 歡迎到 [GitHub Discussions](https://github.com/wnzai/magpie-rust/discussions) 分享設定與討論使用經驗。
+- 回報問題或提出功能建議請前往 [GitHub Issues](https://github.com/wnzai/magpie-rust/issues)。
+- 詳細協作方式請參閱 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+
+## 更多專案（[@wnzai](https://github.com/wnzai)）
+
+- **[UnRattle](https://github.com/wnzai/unrattle)**（[unrattle.online](https://unrattle.online/)）— 將 Anthropic Rattle 語言（`.rt`）毫秒級轉換為標準 Rust Cargo 專案（瀏覽器免安裝 WASM + 離線 CLI）。
+- **[Curtain](https://github.com/wnzai/curtain)** — 看清並遮蔽電腦操控 Agent 在你 Mac 螢幕上看到的內容（Skydive / Claude Computer Use 本機稽核與打碼防護層）。
+- **[Parachute](https://github.com/wnzai/parachute)** — 傳給 AI 前在本機為隱私文字與截圖自動打碼，並掃描網頁隱藏指令。
+- **[PortaPlug](https://github.com/wnzai/portaplug)** — 將 OpenAI/Codex 外掛無縫轉換並執行於 Claude Code / Cursor / OpenCode。
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/?repos=wnzai%2Fmagpie-rust&type=date&legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&theme=dark&legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+    <img alt="Star History Chart for wnzai/magpie-rust" src="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
+  </picture>
+</a>
+
+## 授權條款
+
+[MIT](LICENSE)
