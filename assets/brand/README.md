@@ -1,11 +1,12 @@
 # Magpie-Rust brand mark (draft)
 
-Both marks show a left-facing magpie whose body tilts up and whose tail sweeps toward the lower right. Each has a round, compact head, a short strong beak, and a black head and breast. The white belly and the white shoulder patch are negative space. The tail is longer than the body, drawn in two layers, and ends in three thin strands fanned like a routing fork. Only the middle strand is rust orange `#F74C00`.
+The mark is a left-facing magpie in soft geometry, with its body tilted slightly up. It has a round, compact head, a short strong beak, and a black head and breast. The white belly and a small white shoulder patch at the wing root are negative space. The body narrows smoothly into a two-layer tail with no gap at the join. The upper layer is longer and narrower, and the lower layer is shorter and wider. The tail ends in three equal-length thin strands fanned 30 degrees apart, and only the middle strand is rust orange `#F74C00`. The art sits inside a 31/256 (about 12%) safe margin so macOS and Android corner masks do not clip it.
 
-**Primary: faceted magpie.** Every edge is straight, giving geometric facets.
-**Alternate (`alt/`): soft-geometry magpie.** The same pose and tail, built from a circular head and smooth arcs.
+On the dark tile the bird is white. The belly and shoulder patch stay white, and a thin `#0B0B0E` outline separates them from the body.
 
-The 16 to 32 px variants (`mark-small*.svg`) are redrawn on a 16 x 16 pixel grid. They keep only the silhouette, the white belly and one orange tail strand.
+The 16 to 32 px variant (`mark-small*.svg`) is drawn on a 16 x 16 pixel grid. It keeps the round head, the body, a white belly band on whole pixel rows and one orange tail strand, with no shoulder patch. At 16 px the bird covers 64% of the tile.
+
+`src/history/r2/` holds the round-2 soft mark. It is used only for the before/after row in `preview.png`.
 
 Tile backgrounds: light `#FFFFFF`, dark `#0B0B0E`. Ink is `#0B0B0E` on light and `#FFFFFF` on dark.
 
@@ -18,7 +19,7 @@ Tile backgrounds: light `#FFFFFF`, dark `#0B0B0E`. Ink is `#0B0B0E` on light and
 | `favicon.ico` | 16, 32 and 48 px |
 | `tray-template.png`, `tray-template@2x.png` | macOS menu bar template, 22 and 44 px, black plus alpha only |
 | `android-foreground.png/.svg`, `android-background.png` | Adaptive icon layers, 432 px (108 dp at xxxhdpi). The art fits inside the 66 dp safe zone |
-| `preview.png` | Review sheet: both marks on light and dark at 16, 32, 88 and 256 px, a README-top mock, and a browser-tab line-up next to common project favicons |
+| `preview.png` | Review sheet: the mark on light and dark at 16, 32, 88 and 256 px, a before/after comparison with round 2, a README-top mock, and a browser-tab line-up next to common project favicons |
 
 ## Rebuild
 

@@ -1,6 +1,6 @@
 import os, sys, io, cairosvg
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from marks import primary, backup, INK, WHITE, ACC
+from marks import primary, INK, WHITE, ACC
 import build_text as bt
 from PIL import Image
 
@@ -11,6 +11,13 @@ def tile(fn, dark, small, edge=None):
     # edge: preview-only hairline so the tile bounds are visible on a same-color page
     e = f'<rect x="1.5" y="1.5" width="253" height="253" rx="55" fill="none" stroke="{edge}" stroke-width="3"/>' if edge else ''
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="56" fill="{bg}"/>{fn(ink, paper, small=small)}{e}</svg>'
+HIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'history', 'r2')
+def hist_png(dark, small, s, edge=None):
+    name = f"mark{'-small' if small else ''}{'-dark' if dark else ''}.svg"
+    svg = open(os.path.join(HIST, name)).read()
+    if edge:
+        svg = svg.replace('</svg>', f'<rect x="1.5" y="1.5" width="253" height="253" rx="55" fill="none" stroke="{edge}" stroke-width="3"/></svg>')
+    return png(svg, s)
 def label(txt, size, color, weight='Inter-Medium'):
     d, w, cap = bt.text_path(txt, size, weight)
     h = int(size * 1.3)
@@ -19,30 +26,46 @@ def label(txt, size, color, weight='Inter-Medium'):
 SIZES = (16, 32, 88, 256); GAP = 40; M = 48
 panel_w = sum(SIZES) + GAP * (len(SIZES) - 1) + M * 2
 row_h = 256 + 100
+CMP_H = 36 + 2 * 212 + 30
 W = panel_w * 2
 HEAD = 70
 FAV_H = 300
-H = HEAD + 90 + row_h * 2 + 400 + FAV_H
+H = HEAD + 90 + row_h + CMP_H + 400 + FAV_H
 img = Image.new('RGBA', (W, H), '#FFFFFF')
 img.alpha_composite(Image.new('RGBA', (panel_w, H - HEAD), '#0B0B0E'), (panel_w, HEAD))
 img.alpha_composite(Image.new('RGBA', (W, HEAD), '#F2F2F4'), (0, 0))
-img.alpha_composite(label('Magpie-Rust brand mark. Primary and alternate at 16 / 32 / 88 / 256 px, README-top mock, favicon line-up.', 22, INK, 'Inter-SemiBold'), (M, 20))
+img.alpha_composite(label('Magpie-Rust mark, round 3. Sizes, before/after vs round 2, README-top mock, favicon line-up.', 22, INK, 'Inter-SemiBold'), (M, 20))
 for col, dark in enumerate((False, True)):
     fg = WHITE if dark else INK; sub = '#8A8A93' if dark else '#6B6B72'
     x0 = col * panel_w + M
     img.alpha_composite(label('On dark  #0B0B0E' if dark else 'On light  #FFFFFF', 18, sub), (x0, HEAD + 24))
-    for r, (name, fn) in enumerate((('Primary: faceted magpie, three-strand tail', primary), ('Alternate: soft-geometry magpie, same tail', backup))):
-        y0 = HEAD + 70 + r * row_h
-        img.alpha_composite(label(name, 20, fg, 'Inter-SemiBold'), (x0, y0))
-        x = x0
-        for s in SIZES:
-            im = png(tile(fn, dark, s <= 32, '#2A2A31' if dark else '#DCDCE0'), s)
-            img.alpha_composite(im, (x, y0 + 40 + 256 - s))
-            img.alpha_composite(label(f'{s}px', 16, sub), (x, y0 + 40 + 262))
-            x += s + GAP
+    edge = '#2A2A31' if dark else '#DCDCE0'
+    # row 1: refined mark at 16 / 32 / 88 / 256
+    y0 = HEAD + 70
+    img.alpha_composite(label('Round 3 (refined soft magpie)', 20, fg, 'Inter-SemiBold'), (x0, y0))
+    x = x0
+    for s in SIZES:
+        im = png(tile(primary, dark, s <= 32, edge), s)
+        img.alpha_composite(im, (x, y0 + 40 + 256 - s))
+        img.alpha_composite(label(f'{s}px', 16, sub), (x, y0 + 40 + 262))
+        x += s + GAP
+
+# Before/after: full-width grid. Columns: 16, 32, 88, 200 px; for each, round 2 then round 3.
+CMP_Y = HEAD + 70 + row_h
+CMP_SIZES = (16, 32, 88, 200)
+for col, dark in enumerate((False, True)):
+    fg = WHITE if dark else INK; sub = '#8A8A93' if dark else '#6B6B72'; edge = '#2A2A31' if dark else '#DCDCE0'
+    x0 = col * panel_w + M
+    img.alpha_composite(label('Before (round 2, top)  vs  after (round 3, bottom)', 18, fg, 'Inter-SemiBold'), (x0, CMP_Y))
+    x = x0
+    for s in CMP_SIZES:
+        for r, im in enumerate((hist_png(dark, s <= 32, s, edge), png(tile(primary, dark, s <= 32, edge), s))):
+            img.alpha_composite(im, (x, CMP_Y + 36 + r * 212 + 200 - s))
+        img.alpha_composite(label(f'{s}px', 14, sub), (x, CMP_Y + 36 + 2 * 212 - 6))
+        x += s + 30
 
 # README-top mockup, light and dark, using the primary mark
-y0 = HEAD + 70 + row_h * 2 + 10
+y0 = HEAD + 70 + row_h + CMP_H + 10
 for col, dark in enumerate((False, True)):
     fg = WHITE if dark else INK; sub = '#8A8A93' if dark else '#57606A'; link = '#4493F8' if dark else '#0969DA'
     rule = '#30363D' if dark else '#D0D7DE'
@@ -88,8 +111,8 @@ def ref_icon(path, s):
 def own_icon(fn, s, dark=False): return png(tile(fn, dark, True), s)
 y0 = H - FAV_H
 img.alpha_composite(Image.new('RGBA', (W, FAV_H), '#F2F2F4'), (0, y0))
-img.alpha_composite(label('Favicon line-up: ours (first two) next to common project favicons, browser-tab strip at 16 px (top) and 32 px (bottom)', 16, '#57606A'), (M, y0 + 14))
-items = [('Magpie-Rust', lambda s: own_icon(primary, s)), ('Alt', lambda s: own_icon(backup, s))]
+img.alpha_composite(label('Favicon line-up: ours (first) next to GitHub, Rust and other common project favicons, browser-tab strip at 16 px (top) and 32 px (bottom)', 16, '#57606A'), (M, y0 + 14))
+items = [('Magpie-Rust', lambda s: own_icon(primary, s))]
 for name, f in REFS:
     p = os.path.join(FAV_DIR, f)
     if os.path.exists(p): items.append((name, lambda s, p=p: ref_icon(p, s)))

@@ -1,96 +1,100 @@
-"""Magpie-Rust mark geometry.
+"""Magpie-Rust mark geometry (round 3, soft geometry).
 
-The magpie is drawn facing left on a free canvas, then rotated (rot) and auto-fitted
-into the 256 x 256 tile. Shared traits: round compact head, short strong beak,
-black head and breast, white belly and shoulder patch as negative space, and a
-long two-layer tail that splits into three thin fanned strands. Only the middle
-strand is rust orange. The small variant (16-32 px) keeps only the silhouette,
-the white belly and the single orange strand.
+A left-facing magpie with its body tilted slightly up: round compact head, short strong
+beak, black head and breast. The white belly and the white shoulder patch at the wing
+root are negative space. The body narrows smoothly into a two-layer tail (upper layer
+longer and narrower, lower layer shorter and wider) that ends in three equal-length
+thin strands fanned 30 degrees apart. Only the middle strand is rust orange.
+
+On the dark tile the bird is white, so the belly and shoulder patch stay white and a
+#0B0B0E ring separates them from the body.
+
+The 16-32 px variant is drawn on a 16 x 16 pixel grid: head, body, a white belly band
+on whole pixel rows and one orange tail strand; no shoulder patch.
 """
-import math, io
+import math
 INK="#0B0B0E"; ACC="#F74C00"; WHITE="#FFFFFF"
-def P(pts): return 'M'+' L'.join(f'{x:.1f} {y:.1f}' for x,y in pts)+' Z'
+def f(v): return f'{v:.1f}'
 def pt(o, ang, d): a=math.radians(ang); return (o[0]+d*math.cos(a), o[1]+d*math.sin(a))
-def wedge(a, ang, L, w0, w1):
-    b=pt(a,ang,L); n=ang+90
-    return P([pt(a,n,w0),pt(b,n,w1),pt(b,n,-w1),pt(a,n,-w0)]), b
-def strands(o, ang, lens, spread, ink, acc, w, only_mid=False):
-    s=''
-    for d,L in zip((-spread,0,spread),lens):
-        if only_mid and d: continue
-        e=pt(o,ang+d,L)
-        s+=f'<path d="M{o[0]:.1f} {o[1]:.1f} L{e[0]:.1f} {e[1]:.1f}" stroke="{acc if d==0 else ink}" stroke-width="{w}" stroke-linecap="round" fill="none"/>'
-    return s
-ROOT=(146,112); TA=30   # tail root and angle (deg, down-right)
-def tail(ink, paper, acc, small):
+def path(pts): return 'M'+' L'.join(f(x)+' '+f(y) for x,y in pts)+' Z'
+
+TA = 36            # tail angle, degrees below horizontal
+ROOT = (150, 126)  # tail root (center line), inside the body taper
+def layer(off, L, w0, w1):
+    a = pt(ROOT, TA + 90, off); b = pt(a, TA, L); n = TA + 90
+    return path([pt(a, n, -w0), pt(b, n, -w1), pt(b, n, w1), pt(a, n, w0)]), b
+
+ROT = 10   # whole bird rotated clockwise: head lifts, tail drops (slight upward body tilt)
+def big(ink, paper, acc, dark):
+    up, tip = layer(-2, 124, 13, 7)     # upper layer: longer, narrower
+    lo, lo_end = layer(10, 88, 18, 7)     # lower layer: shorter, wider, tapers to a feather tip
+    n = TA + 90
+    # points where the body outline hands off to the tail edges (inside the layers, so no gap)
+    top_join = pt(pt(pt(ROOT, n, -2), TA, 14), n, -12)
+    bot_join = pt(pt(pt(ROOT, n, 10), TA, 14), n, 16.5)
+    s = ''
+    for d, L in ((-30, 36), (0, 40), (30, 36)):
+        e = pt(tip, TA + d, L)
+        s += f'<path d="M{f(tip[0])} {f(tip[1])} L{f(e[0])} {f(e[1])}" stroke="{acc if d == 0 else ink}" stroke-width="8" stroke-linecap="round"/>'
+    # seam between the two tail layers, only outside the body
+    s1 = pt(pt(ROOT, n, 6), TA, 40); s2 = pt(pt(ROOT, n, 6), TA, 84)
+    seam = f'<path d="M{f(s1[0])} {f(s1[1])} L{f(s2[0])} {f(s2[1])}" stroke="{paper}" stroke-width="3.2" stroke-linecap="round"/>'
+    # body: nape -> back -> smooth taper into tail root -> belly -> breast
+    body = (f'<path d="M76 56 C104 56 128 72 142 94 C146 101 150 106 {f(top_join[0])} {f(top_join[1])} '
+            f'L{f(bot_join[0])} {f(bot_join[1])} C146 150 128 156 108 156 C82 156 60 142 50 120 C44 106 46 90 52 80 Z" fill="{ink}"/>')
+    head = f'<circle cx="70" cy="80" r="26" fill="{ink}"/>'
+    beak = f'<path d="M47 70 L24 83 L48 94 Z" fill="{ink}"/>'
+    belly_d = 'M60 122 C84 130 118 132 152 124 C144 140 128 148 106 148 C84 148 68 138 60 122 Z'
+    shoulder_d = 'M98 86 C114 86 128 96 136 110 C120 108 106 100 98 86 Z'
+    eye = f'<circle cx="64" cy="75" r="4.5" fill="{paper}"/>'
+    if dark:
+        # White bird on #0B0B0E: the belly and shoulder patch stay white (true magpie
+        # colouring) and a thin #0B0B0E outline separates them from the white body.
+        belly = f'<path d="{belly_d}" fill="{ink}" stroke="{paper}" stroke-width="4" stroke-linejoin="round"/>'
+        shoulder = f'<path d="{shoulder_d}" fill="{ink}" stroke="{paper}" stroke-width="3.5" stroke-linejoin="round"/>'
+    else:
+        belly = f'<path d="{belly_d}" fill="{paper}"/>'
+        shoulder = f'<path d="{shoulder_d}" fill="{paper}"/>'
+    art = f'<path d="{lo}" fill="{ink}"/><path d="{up}" fill="{ink}"/>' + seam + s + body + head + beak + belly + shoulder + eye
+    return f'<g transform="rotate({ROT} 128 128)">{art}</g>'
+
+K = 16
+def G(pts): return path([(x*K, y*K) for x, y in pts])
+def tiny(ink, paper, acc, dark):
+    # 16 x 16 pixel grid. Round head at upper left, plump body, short black tail with one
+    # orange strand, white belly band on whole pixel rows (rows 10-12) so it stays crisp.
+    head = f'<circle cx="{4.6*K}" cy="{4.8*K}" r="{2.8*K}" fill="{ink}"/>'
+    beak = f'<path d="{G([(2.2,3.6),(0.2,5.0),(2.2,6.4)])}" fill="{ink}"/>'
+    body = f'<ellipse cx="{7.2*K}" cy="{9.2*K}" rx="{4.6*K}" ry="{3.2*K}" fill="{ink}"/>'
+    tail = f'<path d="{G([(10.2,8.0),(11.6,6.8),(13.4,9.0),(12.0,10.4)])}" fill="{ink}"/>'
+    strand = f'<path d="M{12.6*K} {9.6*K} L{14.8*K} {12.0*K}" stroke="{acc}" stroke-width="{2*K}" stroke-linecap="square"/>'
+    belly_d = G([(3.4,9),(11,9),(10.4,10.4),(9,11),(5.4,11),(4,10.4)])
+    if dark:
+        belly = (f'<path d="{belly_d}" fill="{ink}"/>'
+                 f'<path d="M{3*K} {8.5*K} L{11.6*K} {8.5*K}" stroke="{paper}" stroke-width="{1*K}"/>')
+    else:
+        belly = f'<path d="{belly_d}" fill="{paper}"/>'
+    return tail + strand + body + head + beak + belly
+
+def fit_box(inner_fn, margin):
+    import io, cairosvg
+    from PIL import Image
+    probe = inner_fn('#000', '#000', '#000', False)
+    im = Image.open(io.BytesIO(cairosvg.svg2png(bytestring=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 500 500" width="1000" height="1000">{probe}</svg>'.encode()))).getchannel('A')
+    x0, y0, x1, y1 = im.getbbox()
+    x0, x1, y0, y1 = x0/2-100, x1/2-100, y0/2-100, y1/2-100
+    s = (256 - 2*margin) / max(x1 - x0, y1 - y0)
+    return s, 128 - (x0 + x1)/2*s, 128 - (y0 + y1)/2*s
+_fit = {}
+def mark(ink, paper, acc=ACC, small=False, margin=31, dark=None):
+    dark = (ink == WHITE) if dark is None else dark
     if small:
-        d,b=wedge(ROOT,TA,104,18,11)
-        return f'<path d="{d}" fill="{ink}"/>'+strands(pt(b,TA,-4),TA,(0,40,0),0,ink,acc,20,True)
-    up,b=wedge(ROOT,TA,128,13,4)
-    lo,_=wedge(pt(ROOT,TA+90,9),TA,84,11,5)
-    seam_a=pt(pt(ROOT,TA,16),TA+90,5); seam_b=pt(pt(ROOT,TA,92),TA+90,4)
-    return (f'<path d="{lo}" fill="{ink}"/><path d="{up}" fill="{ink}"/>'
-            f'<path d="M{seam_a[0]:.1f} {seam_a[1]:.1f} L{seam_b[0]:.1f} {seam_b[1]:.1f}" stroke="{paper}" stroke-width="3" stroke-linecap="round"/>'
-            + strands(pt(b,TA,-2),TA,(34,48,34),28,ink,acc,6.5))
-def soft(ink, paper, acc, small):
-    body=f'<path d="M78 50 C112 52 138 74 154 100 L156 124 C128 146 86 150 62 134 C44 122 38 104 42 90 Z" fill="{ink}"/>'
-    head=f'<circle cx="62" cy="70" r="{28 if small else 25}" fill="{ink}"/>'
-    beak=(f'<path d="M40 58 L14 72 L42 86 Z" fill="{ink}"/>' if small else f'<path d="M42 61 L20 72 L43 82 Z" fill="{ink}"/>')
-    belly=f'<path d="M60 112 C84 136 124 136 150 116 L148 102 C124 116 92 116 64 102 Z" fill="{paper}"/>' if not small else \
-          f'<path d="M64 114 C90 134 126 132 150 112 L146 98 C120 114 92 116 70 104 Z" fill="{paper}"/>'
-    if small: return tail(ink,paper,acc,True)+body+head+beak+belly, 14
-    shoulder=f'<path d="M94 74 C116 76 134 88 146 104 C124 100 106 92 94 74 Z" fill="{paper}"/>'
-    eye=f'<circle cx="58" cy="65" r="4.5" fill="{paper}"/>'
-    return tail(ink,paper,acc,False)+body+head+beak+belly+shoulder+eye, 14
-def facet(ink, paper, acc, small):
-    body=f'<path d="{P([(74,48),(116,58),(154,98),(156,124),(116,146),(70,140),(40,108),(44,80)])}" fill="{ink}"/>'
-    head=(f'<path d="{P([(50,40),(76,38),(94,54),(96,80),(84,98),(58,100),(38,86),(34,62)])}" fill="{ink}"/>' if small else
-          f'<path d="{P([(52,46),(72,44),(88,56),(92,76),(82,92),(60,96),(42,84),(38,64)])}" fill="{ink}"/>')
-    beak=(f'<path d="{P([(38,58),(12,72),(40,86)])}" fill="{ink}"/>' if small else f'<path d="{P([(41,61),(19,72),(42,82)])}" fill="{ink}"/>')
-    belly=(f'<path d="{P([(56,104),(100,110),(152,100),(152,118),(118,138),(76,134)])}" fill="{paper}"/>' if small else
-           f'<path d="{P([(60,108),(100,112),(148,104),(146,118),(116,134),(80,132)])}" fill="{paper}"/>')
-    if small: return tail(ink,paper,acc,True)+body+head+beak+belly, 14
-    shoulder=f'<path d="{P([(94,72),(124,82),(146,104),(110,94)])}" fill="{paper}"/>'
-    eye=f'<path d="{P([(54,62),(62,62),(60,70),(52,70)])}" fill="{paper}"/>'
-    return tail(ink,paper,acc,False)+body+head+beak+belly+shoulder+eye, 14
-# ---- 16-32 px variants: drawn on a 16 x 16 pixel grid (x16 = 256 tile) so edges land on pixels ----
-K=16
-def PG(pts, k=K): return 'M'+' L'.join(f'{x*k:.1f} {y*k:.1f}' for x,y in pts)+' Z'
-def _tail(ink, acc, cap):
-    # long tail on the pixel diagonal: black shaft, then one orange strand at the tip
-    return (f'<path d="{PG([(7.6,7.0),(9.0,5.6),(12.6,9.2),(11.2,10.6)])}" fill="{ink}"/>'
-            f'<path d="M{11.4*K} {9.2*K} L{14.4*K} {12.2*K}" stroke="{acc}" stroke-width="{1.9*K}" stroke-linecap="{cap}"/>')
-def tiny_facet(ink, paper, acc):
-    body=f'<path d="{PG([(3.6,2.4),(6.4,3.0),(9.0,5.6),(9.4,8.4),(7.4,10.0),(4.2,9.8),(2.0,7.8),(1.8,4.6)])}" fill="{ink}"/>'
-    head=f'<path d="{PG([(2.8,1.0),(5.0,0.8),(6.4,2.2),(6.4,4.4),(5.0,5.8),(2.8,5.8),(1.6,4.4),(1.6,2.2)])}" fill="{ink}"/>'
-    beak=f'<path d="{PG([(1.8,2.4),(0.0,3.4),(1.8,4.4)])}" fill="{ink}"/>'
-    belly=f'<path d="{PG([(3,7),(9,7),(9,8),(8,9),(4,9),(3,8)])}" fill="{paper}"/>'
-    return _tail(ink,acc,'butt')+body+head+beak+belly
-def tiny_soft(ink, paper, acc):
-    body=(f'<path d="M{3.8*K} {2.2*K} C{6.8*K} {2.2*K} {9.4*K} {4.6*K} {9.6*K} {7.8*K} '
-          f'C{9.2*K} {9.6*K} {7.6*K} {10.2*K} {5.6*K} {10*K} C{3.2*K} {9.8*K} {1.8*K} {7.8*K} {1.9*K} {5.4*K} Z" fill="{ink}"/>')
-    head=f'<circle cx="{4.0*K}" cy="{3.4*K}" r="{2.5*K}" fill="{ink}"/>'
-    beak=f'<path d="{PG([(2.0,2.4),(0.0,3.5),(2.0,4.6)])}" fill="{ink}"/>'
-    belly=(f'<path d="M{3*K} {7*K} L{9.2*K} {7*K} C{9.0*K} {8.6*K} {7.8*K} {9.2*K} {6*K} {9.2*K} '
-           f'C{4.4*K} {9.2*K} {3.2*K} {8.4*K} {3*K} {7*K} Z" fill="{paper}"/>')
-    return _tail(ink,acc,'round')+body+head+beak+belly
+        return tiny(ink, paper, acc, dark)
+    if margin not in _fit:
+        _fit[margin] = fit_box(big, margin)
+    s, tx, ty = _fit[margin]
+    return f'<g transform="translate({tx:.2f} {ty:.2f}) scale({s:.4f})">{big(ink, paper, acc, dark)}</g>'
 
-_bb={}
-def placed(fn, ink, paper, acc, small, margin=None):
-    art, rot = fn(ink, paper, acc, small)
-    k=(fn.__name__,small)
-    if k not in _bb:
-        import cairosvg; from PIL import Image
-        g=f'<g transform="translate(500 500) rotate({rot})">{fn("#000","#000","#000",small)[0]}</g>'
-        im=Image.open(io.BytesIO(cairosvg.svg2png(bytestring=f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">{g}</svg>'.encode()))).getchannel('A')
-        x0,y0,x1,y1=im.getbbox(); _bb[k]=(x0-500,y0-500,x1-500,y1-500)
-    x0,y0,x1,y1=_bb[k]; m = margin if margin is not None else (16 if small else 26)
-    s=min((256-2*m)/(x1-x0),(256-2*m)/(y1-y0)); tx=128-(x0+x1)/2*s; ty=128-(y0+y1)/2*s
-    return f'<g transform="translate({tx:.2f} {ty:.2f}) scale({s:.4f}) rotate({rot})">{art}</g>'
-def primary(ink, paper, acc=ACC, small=False, margin=None):
-    """Faceted magpie (straight-edge geometry)."""
-    return tiny_facet(ink, paper, acc) if small else placed(facet, ink, paper, acc, False, margin)
-
-def backup(ink, paper, acc=ACC, small=False, margin=None):
-    """Soft magpie (circle head, smooth arcs)."""
-    return tiny_soft(ink, paper, acc) if small else placed(soft, ink, paper, acc, False, margin)
+def primary(ink, paper, acc=ACC, small=False, margin=31):
+    """margin 31 of 256 is the ~12% safe inset for macOS and Android corner masks."""
+    return mark(ink, paper, acc, small=small, margin=margin)

@@ -1,6 +1,6 @@
 import sys, io, os, cairosvg
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from marks import primary, backup, INK, ACC, WHITE
+from marks import primary, INK, ACC, WHITE
 from PIL import Image
 import build_text
 
@@ -20,7 +20,7 @@ def tile(fn, dark, small=False, rx=56):
     return f'<rect width="256" height="256" rx="{rx}" fill="{bg}"/>' + fn(ink, paper, small=small)
 
 # --- square marks ---
-for name, fn, dir_ in (('primary', primary, OUT), ('alt', backup, os.path.join(OUT, 'alt'))):
+for name, fn, dir_ in (('primary', primary, OUT),):
     os.makedirs(dir_, exist_ok=True)
     for dark in (False, True):
         sfx = '-dark' if dark else ''
