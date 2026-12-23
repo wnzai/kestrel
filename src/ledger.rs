@@ -31,6 +31,10 @@ pub struct Bucket {
     pub output_tokens: u64,
     pub estimated_input_tokens: u64,
     pub estimated_output_tokens: u64,
+    #[serde(default)]
+    pub estimated_requests: u64,
+    #[serde(default)]
+    pub estimated: bool,
     pub input_bytes: u64,
     pub output_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +66,10 @@ impl Bucket {
         self.estimated_output_tokens = self
             .estimated_output_tokens
             .saturating_add(ev.estimated_output_tokens);
+        if ev.estimated || ev.estimated_input_tokens > 0 || ev.estimated_output_tokens > 0 {
+            self.estimated_requests = self.estimated_requests.saturating_add(1);
+            self.estimated = true;
+        }
         self.input_bytes = self.input_bytes.saturating_add(ev.input_bytes);
         self.output_bytes = self.output_bytes.saturating_add(ev.output_bytes);
         self.last_seen_unix_ms = Some(ev.time_unix_ms);
@@ -119,6 +127,8 @@ pub struct UsageEvent {
     pub output_tokens: u64,
     pub estimated_input_tokens: u64,
     pub estimated_output_tokens: u64,
+    #[serde(default)]
+    pub estimated: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +186,7 @@ impl UsageLedger {
             output_tokens: 0,
             estimated_input_tokens: 0,
             estimated_output_tokens: 0,
+            estimated: false,
         };
         self.record_event(ev);
     }
@@ -189,20 +200,24 @@ impl UsageLedger {
         reported_input: Option<u64>,
         reported_output: Option<u64>,
     ) {
+        let should_estimate = (200..300).contains(&status) && !failed;
         let (input_tokens, estimated_input_tokens) = match reported_input {
             Some(n) => (n, 0),
-            None => {
+            None if should_estimate => {
                 let est = estimate_tokens(ctx.input_bytes);
                 (est, est)
             }
+            None => (0, 0),
         };
         let (output_tokens, estimated_output_tokens) = match reported_output {
             Some(n) => (n, 0),
-            None => {
+            None if should_estimate => {
                 let est = estimate_tokens(output_bytes);
                 (est, est)
             }
+            None => (0, 0),
         };
+        let estimated = estimated_input_tokens > 0 || estimated_output_tokens > 0;
         let ev = UsageEvent {
             time_unix_ms: now_ms(),
             provider: ctx.provider.clone(),
@@ -219,6 +234,7 @@ impl UsageLedger {
             output_tokens,
             estimated_input_tokens,
             estimated_output_tokens,
+            estimated,
         };
         self.record_event(ev);
     }
@@ -340,16 +356,31 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
     let print_section = |title: &str, rows: Vec<(&str, &Bucket)>| {
         println!("{title}");
         println!(
-            "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>10} {:>10}",
-            "NAME", "REQ", "OK", "ERR", "429", "503", "FAILOVER", "IN TOK", "OUT TOK"
+            "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>11} {:>11} {:>6}",
+            "NAME", "REQ", "OK", "ERR", "429", "503", "FAILOVER", "IN TOK", "OUT TOK", "EST"
         );
         if rows.is_empty() {
             println!("  (no traffic recorded)");
             return;
         }
         for (name, b) in rows {
+            let in_tok = if b.estimated_input_tokens > 0 {
+                format!("{}~", b.input_tokens)
+            } else {
+                b.input_tokens.to_string()
+            };
+            let out_tok = if b.estimated_output_tokens > 0 {
+                format!("{}~", b.output_tokens)
+            } else {
+                b.output_tokens.to_string()
+            };
+            let est_label = if b.estimated || b.estimated_requests > 0 {
+                format!("{}", b.estimated_requests.max(1))
+            } else {
+                "-".to_owned()
+            };
             println!(
-                "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>10} {:>10}",
+                "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>11} {:>11} {:>6}",
                 name,
                 b.requests,
                 b.success,
@@ -357,8 +388,9 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
                 b.status_429,
                 b.status_503,
                 b.failovers,
-                b.input_tokens,
-                b.output_tokens
+                in_tok,
+                out_tok,
+                est_label
             );
         }
     };
@@ -382,6 +414,10 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
         "By Agent:",
         snap.by_agent.iter().map(|(k, v)| (k.as_str(), v)).collect(),
     );
+    if snap.totals.estimated || snap.totals.estimated_requests > 0 {
+        println!();
+        println!("Note: ~ indicates bytes/4 estimated tokens where upstream omitted usage.");
+    }
     Ok(())
 }
 

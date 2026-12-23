@@ -170,6 +170,55 @@ impl ResponsesState {
                 }
                 Ok(())
             }
+            "response.reasoning_summary_part.added"
+            | "response.reasoning_summary_part.done"
+            | "response.reasoning_summary_text.delta"
+            | "response.reasoning_summary_text.done" => {
+                if !self.created {
+                    return Err("responses_lifecycle_error");
+                }
+                let idx = chunk["output_index"]
+                    .as_u64()
+                    .ok_or("invalid_responses_sse")?;
+                let open = self
+                    .open_items
+                    .get(&idx)
+                    .ok_or("responses_lifecycle_error")?;
+                if open.kind != "reasoning" {
+                    return Err("responses_lifecycle_error");
+                }
+                if let (Some(expected), Some(actual)) =
+                    (open.id.as_deref(), chunk["item_id"].as_str())
+                    && expected != actual
+                {
+                    return Err("responses_lifecycle_error");
+                }
+                Ok(())
+            }
+            "response.web_search_call.in_progress"
+            | "response.web_search_call.searching"
+            | "response.web_search_call.completed" => {
+                if !self.created {
+                    return Err("responses_lifecycle_error");
+                }
+                let idx = chunk["output_index"]
+                    .as_u64()
+                    .ok_or("invalid_responses_sse")?;
+                let open = self
+                    .open_items
+                    .get(&idx)
+                    .ok_or("responses_lifecycle_error")?;
+                if open.kind != "web_search_call" {
+                    return Err("responses_lifecycle_error");
+                }
+                if let (Some(expected), Some(actual)) =
+                    (open.id.as_deref(), chunk["item_id"].as_str())
+                    && expected != actual
+                {
+                    return Err("responses_lifecycle_error");
+                }
+                Ok(())
+            }
             "response.output_item.done" => {
                 if !self.created {
                     return Err("responses_lifecycle_error");
@@ -351,9 +400,16 @@ fn finish_event(
             report_error(reason);
             return Err(io::Error::other(reason));
         }
+        let completed_response = matches!(
+            chunk.get("type").and_then(Value::as_str),
+            Some("response.completed" | "response.incomplete")
+        )
+        .then(|| chunk.get("response").cloned())
+        .flatten();
         return Ok(Chunk {
             bytes: event,
             tokens: Tokens::from_json(&chunk),
+            completed_response,
         });
     }
     let Ok(chunk) = serde_json::from_slice::<Value>(&data) else {
@@ -388,6 +444,7 @@ fn finish_event(
     Ok(Chunk {
         bytes: event,
         tokens: Tokens::from_json(&chunk),
+        completed_response: None,
     })
 }
 

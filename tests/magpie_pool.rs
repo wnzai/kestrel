@@ -1636,35 +1636,40 @@ async fn claude_code_and_codex_0179_cross_protocol_sse_failover_and_skip_diagnos
         let sse = resp.text().await.unwrap();
         assert!(sse.contains("event: response.created"), "{sse}");
         assert!(
-            sse.contains("\"output_index\":0"),
-            "thinking block must not shift output_index: {sse}"
+            sse.contains("response.reasoning_summary_text.delta")
+                && sse.contains("\"delta\":\"pondering...\""),
+            "thinking block must map to Responses reasoning summary item: {sse}"
+        );
+        assert!(
+            sse.contains("\"output_index\":0") && sse.contains("\"output_index\":1"),
+            "reasoning (0) and message (1) must use contiguous output_index: {sse}"
         );
         assert!(sse.contains("hello from anthropic"), "{sse}");
         assert!(sse.contains("event: response.completed"), "{sse}");
     }
     assert_eq!(ant_backup_hits.load(Ordering::SeqCst), 2);
 
-    // Non-silent skip diagnostics: an Anthropic request with an image block cannot bridge to OpenAI Chat.
+    // Non-silent skip diagnostics: an Anthropic request with an audio block has no Chat equivalent.
     // Primary returns 429; response MUST expose x-magpie-skipped-targets and x-magpie-failover-skipped.
-    let r_img = client
+    let r_audio = client
         .post(gw.url("/v1/messages?beta=true"))
         .header("x-api-key", "sk-client-cc")
         .header("x-test-429", "1")
         .json(&json!({
             "model": "group/cc-cross",
             "max_tokens": 64,
-            "messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}}]}]
+            "messages": [{"role": "user", "content": [{"type": "audio", "source": {"type": "base64", "media_type": "audio/wav", "data": "AA=="}}]}]
         }))
         .send()
         .await
         .unwrap();
-    assert_eq!(r_img.status(), 429);
+    assert_eq!(r_audio.status(), 429);
     assert_eq!(
-        r_img.headers()["x-magpie-skipped-targets"],
+        r_audio.headers()["x-magpie-skipped-targets"],
         "oa-backup:unsupported_messages_content"
     );
     assert!(
-        r_img.headers()["x-magpie-failover-skipped"]
+        r_audio.headers()["x-magpie-failover-skipped"]
             .to_str()
             .unwrap()
             .contains("oa-backup:unsupported_messages_content")
@@ -1869,4 +1874,471 @@ async fn group_5xx_failover_requires_idempotency_or_explicit_opt_in() {
 
     primary_task.abort();
     backup_task.abort();
+}
+
+#[tokio::test]
+async fn v071_media_strict_web_search_stateful_sessions_and_real_usage_quota() {
+    let home = tempfile::tempdir().unwrap();
+    let claude_first = load_client_fixture("claude_code_first.json");
+    let codex_first = load_client_fixture("codex_first.json");
+
+    // Mock OpenAI Responses primary:
+    // - Turn 1 (no previous_response_id) returns 200 SSE with response id "resp_turn1" + real usage
+    // - Turn 2 (with previous_response_id == "resp_turn1") returns 429 to force cross-protocol failover to Anthropic!
+    // - Requests with model "gpt-5.5-m2r" (Anthropic -> OpenAI Responses) return reasoning + text (JSON & SSE)
+    let oa_resp_hits = Arc::new(AtomicUsize::new(0));
+    let oa_resp_hits_c = Arc::clone(&oa_resp_hits);
+    let oa_resp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let oa_resp_url = format!("http://{}", oa_resp_listener.local_addr().unwrap());
+    let oa_resp_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| {
+            let hits = Arc::clone(&oa_resp_hits_c);
+            async move {
+                assert_eq!(req.uri().path(), "/v1/responses");
+                let body: Value =
+                    serde_json::from_slice(&to_bytes(req.into_body(), 4 << 20).await.unwrap())
+                        .unwrap();
+                hits.fetch_add(1, Ordering::SeqCst);
+
+                if body["model"] == "gpt-5.5-m2r" {
+                    // Verify image + PDF + web_search_preview bridged from Claude Code!
+                    assert_eq!(body["tools"][0]["type"], "web_search_preview");
+                    assert_eq!(body["input"][0]["content"][1]["type"], "input_image");
+                    assert_eq!(body["input"][0]["content"][2]["type"], "input_file");
+                    if body["stream"] == true {
+                        let sse = concat!(
+                            "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_m2r_sse\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-5.5-m2r\",\"output\":[]}}\n\n",
+                            "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\",\"status\":\"in_progress\",\"summary\":[]}}\n\n",
+                            "event: response.reasoning_summary_part.added\ndata: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n",
+                            "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"delta\":\"inspecting image\"}\n\n",
+                            "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\",\"status\":\"completed\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"inspecting image\"}]}}\n\n",
+                            "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"message\",\"id\":\"msg_r1\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+                            "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_r1\",\"output_index\":1,\"content_index\":0,\"delta\":\"saw png and pdf\"}\n\n",
+                            "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"message\",\"id\":\"msg_r1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"saw png and pdf\",\"annotations\":[]}]}}\n\n",
+                            "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_m2r_sse\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.5-m2r\",\"output\":[{\"type\":\"reasoning\",\"id\":\"rs_1\",\"status\":\"completed\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"inspecting image\"}]},{\"type\":\"message\",\"id\":\"msg_r1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"saw png and pdf\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":55,\"output_tokens\":19,\"total_tokens\":74}}}\n\n",
+                        );
+                        return (
+                            [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                            sse,
+                        )
+                            .into_response();
+                    }
+                    return Json(json!({
+                        "id": "resp_m2r_json",
+                        "object": "response",
+                        "status": "completed",
+                        "model": "gpt-5.5-m2r",
+                        "output": [
+                            {"type": "reasoning", "id": "rs_j1", "status": "completed", "summary": [{"type": "summary_text", "text": "json thought"}]},
+                            {"type": "message", "id": "msg_j1", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "json reply", "annotations": []}]}
+                        ],
+                        "usage": {"input_tokens": 33, "output_tokens": 11, "total_tokens": 44}
+                    }))
+                    .into_response();
+                }
+
+                // Stateful Turn 2 fails with 429 so gateway expands previous_response_id and fails over to Anthropic!
+                if body.get("previous_response_id").is_some()
+                    || body.get("conversation").is_some()
+                    || body.get("background").and_then(Value::as_bool) == Some(true)
+                    || body["tools"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|t| t["type"] == "file_search"))
+                {
+                    return (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        Json(json!({"error": {"message": "rate limited"}})),
+                    )
+                        .into_response();
+                }
+
+                // Turn 1 succeeds on OpenAI Responses SSE and gets recorded in SessionStore!
+                let sse = concat!(
+                    "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_turn1\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-5.5\",\"output\":[]}}\n\n",
+                    "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_t1\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+                    "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_t1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Secret 7788 stored.\"}\n\n",
+                    "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_t1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Secret 7788 stored.\",\"annotations\":[]}]}}\n\n",
+                    "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_turn1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.5\",\"output\":[{\"type\":\"message\",\"id\":\"msg_t1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Secret 7788 stored.\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":14,\"output_tokens\":6,\"total_tokens\":20}}}\n\n",
+                );
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    sse,
+                )
+                    .into_response()
+            }
+        });
+        axum::serve(oa_resp_listener, app).await.unwrap();
+    });
+
+    // Mock OpenAI Chat server: checks auto-injected stream_options.include_usage and image/PDF translation.
+    let oa_chat_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let oa_chat_url = format!("http://{}", oa_chat_listener.local_addr().unwrap());
+    let oa_chat_task = tokio::spawn(async move {
+        let app = Router::new().fallback(|req: Request| async move {
+            assert_eq!(req.uri().path(), "/v1/chat/completions");
+            let body: Value =
+                serde_json::from_slice(&to_bytes(req.into_body(), 4 << 20).await.unwrap()).unwrap();
+            if body["model"] == "chat-no-usage" {
+                // Omit usage intentionally to verify bytes/4 fallback + estimated=true marker!
+                return Json(json!({
+                    "id": "chat_est",
+                    "object": "chat.completion",
+                    "model": "chat-no-usage",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "estimated reply"}, "finish_reason": "stop"}]
+                }))
+                .into_response();
+            }
+            // Pool streaming Chat request without client stream_options MUST have include_usage=true injected!
+            if body["stream"] == true {
+                assert_eq!(body["stream_options"]["include_usage"], true);
+                let sse = concat!(
+                    "data: {\"id\":\"chat_inc\",\"model\":\"gpt-chat\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"hmm\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: {\"id\":\"chat_inc\",\"model\":\"gpt-chat\",\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":9,\"total_tokens\":30}}\n\n",
+                    "data: [DONE]\n\n",
+                );
+                return (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    sse,
+                )
+                    .into_response();
+            }
+            // Anthropic image + PDF bridged to Chat JSON
+            let parts = body["messages"][0]["content"].as_array().unwrap();
+            assert!(parts.iter().any(|p| p["type"] == "image_url"));
+            assert!(parts.iter().any(|p| p["type"] == "file"));
+            Json(json!({
+                "id": "chat_media",
+                "object": "chat.completion",
+                "model": "gpt-chat",
+                "choices": [{"index": 0, "message": {"role": "assistant", "reasoning_content": "chat think", "content": "chat media ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 40, "completion_tokens": 12, "total_tokens": 52}
+            }))
+            .into_response()
+        });
+        axum::serve(oa_chat_listener, app).await.unwrap();
+    });
+
+    // Mock Anthropic backup: verifies expanded previous_response_id history, strict/json_schema system constraint,
+    // web_search_20250305, input_image/input_file, and emits thinking + server_tool_use + text with real usage!
+    let ant_seen_bodies = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let ant_seen_c = Arc::clone(&ant_seen_bodies);
+    let ant_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ant_url = format!("http://{}", ant_listener.local_addr().unwrap());
+    let ant_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| {
+            let seen = Arc::clone(&ant_seen_c);
+            async move {
+                assert_eq!(req.uri().path(), "/v1/messages");
+                let body: Value =
+                    serde_json::from_slice(&to_bytes(req.into_body(), 4 << 20).await.unwrap())
+                        .unwrap();
+                seen.lock().unwrap().push(body.clone());
+                if body["stream"] == true {
+                    let sse = concat!(
+                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ant_chain\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-6\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":60,\"output_tokens\":1}}}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"checking history\"}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srv_ws1\",\"name\":\"web_search\",\"input\":{\"query\":\"magpie\"}}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_ws1\",\"content\":[]}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"code\\\":7788}\"}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3}\n\n",
+                        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":17}}\n\n",
+                        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                    );
+                    return (
+                        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                        sse,
+                    )
+                        .into_response();
+                }
+                Json(json!({
+                    "id": "msg_ant_json",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-opus-4-6",
+                    "content": [
+                        {"type": "thinking", "thinking": "brief plan"},
+                        {"type": "text", "text": "{\"ok\":true}"}
+                    ],
+                    "stop_reason": "end_turn",
+                    "stop_sequence": null,
+                    "usage": {"input_tokens": 28, "output_tokens": 12}
+                }))
+                .into_response()
+            }
+        });
+        axum::serve(ant_listener, app).await.unwrap();
+    });
+
+    for args in [
+        vec![
+            "provider",
+            "add",
+            "oa-resp",
+            "--protocol",
+            "openai-responses",
+            "--base-url",
+            &oa_resp_url,
+            "--api-key",
+            "sk-oa-r",
+        ],
+        vec![
+            "provider",
+            "add",
+            "oa-chat",
+            "--protocol",
+            "openai",
+            "--base-url",
+            &oa_chat_url,
+            "--api-key",
+            "sk-oa-c",
+        ],
+        vec![
+            "provider",
+            "add",
+            "ant",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &ant_url,
+            "--api-key",
+            "sk-ant-b",
+        ],
+        vec![
+            "group",
+            "add",
+            "codex-chain",
+            "models=oa-resp/gpt-5.5,ant/claude-opus-4-6",
+            "routing=failover",
+        ],
+    ] {
+        run_ok(home.path(), &args, &[]);
+    }
+
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--duplicate-window-ms", "0", "--persist-sessions"],
+        &[],
+    )
+    .await;
+    let client = http_client();
+
+    // A) Codex 0.179.0 Turn 1 on OpenAI Responses (store: true) -> recorded in local SessionStore!
+    let mut t1 = codex_first["body"].clone();
+    t1["model"] = json!("group/codex-chain");
+    t1["store"] = json!(true);
+    t1["input"] = json!([{
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "Remember secret code 7788"}]
+    }]);
+    let r_t1 = client
+        .post(gw.url("/v1/responses"))
+        .header("authorization", "Bearer sk-client")
+        .json(&t1)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_t1.status(), 200);
+    assert_eq!(r_t1.headers()["x-magpie-provider"], "oa-resp");
+    let t1_sse = r_t1.text().await.unwrap();
+    assert!(t1_sse.contains("resp_turn1"), "{t1_sse}");
+
+    // B) Codex 0.179.0 Turn 2 with previous_response_id="resp_turn1" + image + PDF + strict=true +
+    //    text.format json_schema + web_search_preview -> OpenAI 429 -> seamless failover to Anthropic!
+    let mut t2 = codex_first["body"].clone();
+    t2["model"] = json!("group/codex-chain");
+    t2["store"] = json!(true);
+    t2["previous_response_id"] = json!("resp_turn1");
+    t2["text"] = json!({
+        "verbosity": "low",
+        "format": {
+            "type": "json_schema",
+            "name": "secret_code",
+            "strict": true,
+            "schema": {"type": "object", "properties": {"code": {"type": "integer"}}, "required": ["code"]}
+        }
+    });
+    t2["tools"] = json!([
+        {"type": "web_search_preview"},
+        {"type": "function", "name": "exec_command", "strict": true, "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"]}}
+    ]);
+    t2["input"] = json!([{
+        "type": "message",
+        "role": "user",
+        "content": [
+            {"type": "input_text", "text": "What was the secret code?"},
+            {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="},
+            {"type": "input_file", "filename": "note.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQ="}
+        ]
+    }]);
+    let r_t2 = client
+        .post(gw.url("/v1/responses"))
+        .header("authorization", "Bearer sk-client")
+        .json(&t2)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_t2.status(), 200);
+    assert_eq!(r_t2.headers()["x-magpie-provider"], "ant");
+    let t2_sse = r_t2.text().await.unwrap();
+    assert!(
+        t2_sse.contains("response.reasoning_summary_text.delta"),
+        "{t2_sse}"
+    );
+    assert!(
+        t2_sse.contains("response.web_search_call.completed"),
+        "{t2_sse}"
+    );
+    assert!(t2_sse.contains("7788"), "{t2_sse}");
+    assert!(t2_sse.contains("event: response.completed"), "{t2_sse}");
+
+    // Verify Anthropic received the expanded 3-message history + media + strict/schema + web_search_20250305!
+    {
+        let seen = ant_seen_bodies.lock().unwrap();
+        let req = &seen[0];
+        let msgs = req["messages"].as_array().unwrap();
+        assert_eq!(
+            msgs.len(),
+            3,
+            "must expand turn1 user + turn1 assistant + turn2 user: {req}"
+        );
+        assert_eq!(msgs[0]["content"][0]["text"], "Remember secret code 7788");
+        assert_eq!(msgs[1]["content"][0]["text"], "Secret 7788 stored.");
+        assert_eq!(msgs[2]["content"][1]["type"], "image");
+        assert_eq!(msgs[2]["content"][2]["type"], "document");
+        assert_eq!(req["tools"][0]["type"], "web_search_20250305");
+        assert!(req["system"].as_str().unwrap().contains("secret_code"));
+        assert!(
+            req["system"]
+                .as_str()
+                .unwrap()
+                .contains("Tool Schema Constraint")
+        );
+    }
+
+    // C) Non-equivalent server tool (file_search) & background=true stay visibly skipped!
+    for (req_body, expected_skip) in [
+        (
+            json!({"model": "group/codex-chain", "input": "hi", "background": true}),
+            "ant:unsupported_stateful_responses",
+        ),
+        (
+            json!({"model": "group/codex-chain", "input": "hi", "tools": [{"type": "file_search"}]}),
+            "ant:unsupported_responses_tool",
+        ),
+    ] {
+        let r = client
+            .post(gw.url("/v1/responses"))
+            .header("authorization", "Bearer sk-client")
+            .json(&req_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 429);
+        assert_eq!(r.headers()["x-magpie-skipped-targets"], expected_skip);
+    }
+
+    // D) Claude Code -> OpenAI Responses (image + PDF + web_search_20250305, SSE & JSON) with reverse reasoning -> thinking!
+    let mut cc = claude_first["body"].clone();
+    cc["model"] = json!("oa-resp/gpt-5.5-m2r");
+    cc["tools"] = json!([{"type": "web_search_20250305", "name": "web_search"}]);
+    cc["messages"] = json!([{
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "describe"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}},
+            {"type": "document", "title": "doc", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQ="}}
+        ]
+    }]);
+    let r_m2r = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("x-api-key", "sk-cc")
+        .json(&cc)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_m2r.status(), 200);
+    let m2r_sse = r_m2r.text().await.unwrap();
+    assert!(m2r_sse.contains("\"type\":\"thinking_delta\""), "{m2r_sse}");
+    assert!(m2r_sse.contains("inspecting image"), "{m2r_sse}");
+    assert!(m2r_sse.contains("saw png and pdf"), "{m2r_sse}");
+
+    // E) Pool Chat SSE without stream_options -> gateway injects include_usage=true & records REAL usage (estimated=false)!
+    let r_chat_sse = client
+        .post(gw.url("/v1/chat/completions"))
+        .json(&json!({
+            "model": "oa-chat/gpt-chat",
+            "stream": true,
+            "messages": [{"role": "user", "content": "ping"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_chat_sse.status(), 200);
+    let _ = r_chat_sse.text().await.unwrap();
+
+    // F) Chat JSON omitting usage -> falls back to bytes/4 and marks estimated=true!
+    let r_est = client
+        .post(gw.url("/v1/chat/completions"))
+        .json(&json!({
+            "model": "oa-chat/chat-no-usage",
+            "messages": [{"role": "user", "content": "estimate me"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_est.status(), 200);
+    let _ = r_est.text().await.unwrap();
+
+    // Verify persisted session store file exists and /api/status reports safe session counts.
+    assert!(
+        home.path()
+            .join(".config/kestrel/responses-sessions.json")
+            .is_file()
+    );
+    let status: Value = client
+        .get(gw.url("/api/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(status["sessions"]["responses"].as_u64().unwrap() >= 2);
+    assert_eq!(status["sessions"]["persisted"], true);
+
+    // Verify quota ledger: real usage on ant (60 in, 17 out, estimated=false) and oa-resp (14+55=69 in, 6+19=25 out, estimated=false),
+    // while oa-chat has 1 real (21/9) + 1 estimated (estimated=true, estimated_requests=1).
+    let quota_json: Value =
+        serde_json::from_str(&run_ok(home.path(), &["quota", "--json"], &[])).unwrap();
+    assert_eq!(quota_json["by_provider"]["ant"]["input_tokens"], 60);
+    assert_eq!(quota_json["by_provider"]["ant"]["output_tokens"], 17);
+    assert_eq!(quota_json["by_provider"]["ant"]["estimated"], false);
+    assert_eq!(quota_json["by_provider"]["oa-resp"]["input_tokens"], 69);
+    assert_eq!(quota_json["by_provider"]["oa-resp"]["output_tokens"], 25);
+    assert_eq!(quota_json["by_provider"]["oa-resp"]["estimated"], false);
+    assert_eq!(quota_json["by_provider"]["oa-chat"]["estimated"], true);
+    assert_eq!(
+        quota_json["by_provider"]["oa-chat"]["estimated_requests"],
+        1
+    );
+    assert!(
+        quota_json["by_provider"]["oa-chat"]["input_tokens"]
+            .as_u64()
+            .unwrap()
+            > 21
+    );
+
+    let quota_table = run_ok(home.path(), &["quota"], &[]);
+    assert!(quota_table.contains("EST"), "{quota_table}");
+    assert!(quota_table.contains("~"), "{quota_table}");
+
+    oa_resp_task.abort();
+    oa_chat_task.abort();
+    ant_task.abort();
 }

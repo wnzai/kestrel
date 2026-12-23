@@ -36,6 +36,10 @@ pub const KEYS: &[&str] = &[
     "KESTREL_FAILOVER_ON_5XX",
     "KESTREL_MAX_ATTEMPTS",
     "KESTREL_RETRIES",
+    "KESTREL_SESSION_TTL_SECS",
+    "KESTREL_SESSION_MAX_ENTRIES",
+    "KESTREL_PERSIST_SESSIONS",
+    "KESTREL_SESSION_STORE_PATH",
 ];
 
 pub use crate::paths::config_path;

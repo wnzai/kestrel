@@ -8,10 +8,11 @@ use serde_json::{Value, json};
 
 use crate::{
     ledger::{RecordContext, UsageLedger},
+    sessions::{PendingTurn, SessionStore},
     task::{Ledger, Ticket},
 };
 
-const MAX_JSON_SAMPLE_BYTES: usize = 1024 * 1024;
+const MAX_JSON_SAMPLE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default)]
 pub struct Tokens {
@@ -32,14 +33,32 @@ impl Tokens {
         .into_iter()
         .find(|usage| !usage.is_null())
         .unwrap_or(&Value::Null);
+        let base_input = usage["input_tokens"]
+            .as_u64()
+            .or_else(|| usage["prompt_tokens"].as_u64());
+        let cache_create = usage["cache_creation_input_tokens"].as_u64();
+        let cache_read = usage["cache_read_input_tokens"].as_u64();
+        let input = match (base_input, cache_create, cache_read) {
+            (None, None, None) => None,
+            (b, c, r) => Some(
+                b.unwrap_or(0)
+                    .saturating_add(c.unwrap_or(0))
+                    .saturating_add(r.unwrap_or(0)),
+            ),
+        };
+        let output = usage["output_tokens"]
+            .as_u64()
+            .or_else(|| usage["completion_tokens"].as_u64());
+        let total = usage["total_tokens"].as_u64();
+        let (input, output) = match (input, output, total) {
+            (Some(i), None, Some(t)) => (Some(i), Some(t.saturating_sub(i))),
+            (None, Some(o), Some(t)) => (Some(t.saturating_sub(o)), Some(o)),
+            (i, o, _) => (i, o),
+        };
         Self {
-            input: usage["input_tokens"]
-                .as_u64()
-                .or_else(|| usage["prompt_tokens"].as_u64()),
-            output: usage["output_tokens"]
-                .as_u64()
-                .or_else(|| usage["completion_tokens"].as_u64()),
-            total: usage["total_tokens"].as_u64(),
+            input,
+            output,
+            total,
         }
     }
 
@@ -93,6 +112,7 @@ impl Tokens {
 pub struct Chunk {
     pub bytes: Bytes,
     pub tokens: Tokens,
+    pub completed_response: Option<Value>,
 }
 
 impl From<Bytes> for Chunk {
@@ -100,6 +120,7 @@ impl From<Bytes> for Chunk {
         Self {
             bytes,
             tokens: Tokens::default(),
+            completed_response: None,
         }
     }
 }
@@ -109,6 +130,8 @@ pub struct Report {
     status: StatusCode,
     task: Option<(Arc<Ledger>, Ticket)>,
     usage_ledger: Option<(Arc<UsageLedger>, RecordContext)>,
+    session_capture: Option<(Arc<SessionStore>, PendingTurn)>,
+    completed_response: Option<Value>,
     expected_bytes: Option<u64>,
     output_bytes: u64,
     tokens: Tokens,
@@ -130,6 +153,8 @@ impl Report {
             status,
             task,
             usage_ledger: None,
+            session_capture: None,
+            completed_response: None,
             expected_bytes,
             output_bytes: 0,
             tokens: Tokens::default(),
@@ -150,9 +175,17 @@ impl Report {
         self
     }
 
+    pub fn with_session_capture(mut self, store: Arc<SessionStore>, turn: PendingTurn) -> Self {
+        self.session_capture = Some((store, turn));
+        self
+    }
+
     pub fn observe(&mut self, chunk: &Chunk) {
         self.output_bytes = self.output_bytes.saturating_add(chunk.bytes.len() as u64);
         self.tokens.update(chunk.tokens);
+        if let Some(resp) = &chunk.completed_response {
+            self.completed_response = Some(resp.clone());
+        }
         if let Some(sample) = &mut self.json_sample {
             if sample.len() + chunk.bytes.len() <= MAX_JSON_SAMPLE_BYTES {
                 sample.extend_from_slice(&chunk.bytes);
@@ -174,11 +207,26 @@ impl Report {
 impl Drop for Report {
     fn drop(&mut self) {
         let complete = !self.failed && (self.eof || self.expected_bytes == Some(self.output_bytes));
+        let mut parsed_json: Option<Value> = None;
         if complete
             && let Some(sample) = &self.json_sample
             && let Ok(body) = serde_json::from_slice::<Value>(sample)
         {
             self.tokens.update(Tokens::from_json(&body));
+            parsed_json = Some(body);
+        }
+
+        if complete
+            && self.status.is_success()
+            && let Some((store, turn)) = &self.session_capture
+        {
+            if let Some(resp) = &self.completed_response {
+                store.record_response(turn, resp);
+            } else if let Some(body) = &parsed_json
+                && body.get("object").and_then(Value::as_str) == Some("response")
+            {
+                store.record_response(turn, body);
+            }
         }
 
         if let Some((usage_ledger, ctx)) = &self.usage_ledger {

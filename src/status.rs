@@ -249,6 +249,7 @@ pub async fn handler(
         "active_profile": registry.active_profile,
         "agent_routes": registry.agent_routes,
         "usage_ledger": state.usage_ledger.status_json(),
+        "sessions": state.sessions.stats_json(),
     });
     ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }

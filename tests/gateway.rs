@@ -1989,12 +1989,12 @@ async fn cross_protocol_503_failover_enforces_credentials_replay_and_responses_b
     assert_eq!(resp_no_key.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(ant_hits.load(Ordering::SeqCst), ant_before);
 
-    // 4d. Stateful or non-equivalent /v1/responses on 503 must NOT cross-protocol fail over
+    // 4d. Unresolvable stateful or non-equivalent /v1/responses on 503 must NOT cross-protocol fail over
     for (idx, stateful) in [
         json!({"model": "claude-fo", "input": "fail", "previous_response_id": "resp_prev"}),
-        json!({"model": "claude-fo", "input": "fail", "store": true}),
-        json!({"model": "claude-fo", "input": "fail", "text": {"format": {"type": "json_object"}}}),
-        json!({"model": "claude-fo", "input": "fail", "tools": [{"type": "web_search_preview"}]}),
+        json!({"model": "claude-fo", "input": "fail", "background": true}),
+        json!({"model": "claude-fo", "input": "fail", "truncation": "auto"}),
+        json!({"model": "claude-fo", "input": "fail", "tools": [{"type": "file_search"}]}),
     ]
     .into_iter()
     .enumerate()
@@ -2364,15 +2364,11 @@ async fn responses_bridge_maps_stateless_multi_tools_stream_and_rejects_stateful
     }
     assert!(saw_incomplete, "expected complete=false response_usage");
 
-    // 6. Explicit rejection of stateful operations & unsupported fields (zero upstream hits)
+    // 6. Explicit rejection of unsupported stateful operations & non-equivalent fields (zero upstream hits)
     let before_reject = hits.load(Ordering::SeqCst);
     for (req_body, expected_code) in [
         (
-            json!({"model": "claude-mock", "input": "hi", "previous_response_id": "resp_1"}),
-            "unsupported_stateful_responses",
-        ),
-        (
-            json!({"model": "claude-mock", "input": "hi", "store": true}),
+            json!({"model": "claude-mock", "input": "hi", "previous_response_id": "resp_unknown_1"}),
             "unsupported_stateful_responses",
         ),
         (
@@ -2380,20 +2376,20 @@ async fn responses_bridge_maps_stateless_multi_tools_stream_and_rejects_stateful
             "unsupported_stateful_responses",
         ),
         (
-            json!({"model": "claude-mock", "input": "hi", "conversation": "conv_1"}),
-            "unsupported_stateful_responses",
-        ),
-        (
             json!({"model": "claude-mock", "input": [{"type": "item_reference", "id": "i1"}]}),
             "unsupported_stateful_responses",
         ),
         (
-            json!({"model": "claude-mock", "input": "hi", "tools": [{"type": "web_search_preview"}]}),
+            json!({"model": "claude-mock", "input": "hi", "tools": [{"type": "file_search"}]}),
             "unsupported_responses_tool",
         ),
         (
-            json!({"model": "claude-mock", "input": "hi", "text": {"format": {"type": "json_object"}}}),
+            json!({"model": "claude-mock", "input": "hi", "truncation": "auto"}),
             "unsupported_responses_field",
+        ),
+        (
+            json!({"model": "claude-mock", "input": [{"type": "message", "role": "user", "content": [{"type": "input_audio", "input_audio": {"data": "AA==", "format": "wav"}}]}]}),
+            "unsupported_responses_item",
         ),
     ] {
         let r = client()

@@ -6,6 +6,7 @@ mod ledger;
 mod paths;
 mod registry;
 mod routes;
+mod sessions;
 mod setup;
 mod sse;
 mod status;
@@ -188,6 +189,18 @@ struct Config {
     /// Independent API key used only when forwarding to an OpenAI upstream.
     #[arg(long, env = "KESTREL_OPENAI_API_KEY", hide_env_values = true)]
     openai_api_key: Option<String>,
+    /// TTL in seconds for local Responses API session chaining (`previous_response_id`, `conversation`).
+    #[arg(long, env = "KESTREL_SESSION_TTL_SECS", default_value_t = 3_600)]
+    session_ttl_secs: u64,
+    /// Maximum stored Responses sessions / conversations kept in memory (LRU eviction).
+    #[arg(long, env = "KESTREL_SESSION_MAX_ENTRIES", default_value_t = 1_024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
+    session_max_entries: u32,
+    /// Persist local Responses sessions to disk (`responses-sessions.json` in config dir).
+    #[arg(long, env = "KESTREL_PERSIST_SESSIONS")]
+    persist_sessions: bool,
+    /// Explicit file path for persisting local Responses sessions (implies persistence).
+    #[arg(long, env = "KESTREL_SESSION_STORE_PATH")]
+    session_store_path: Option<std::path::PathBuf>,
 }
 
 fn upstream_url(input: &str) -> Result<Url, String> {
@@ -226,6 +239,7 @@ struct Gateway {
     history: Mutex<routes::History>,
     registry: Arc<registry::RegistryStore>,
     usage_ledger: Arc<ledger::UsageLedger>,
+    sessions: Arc<sessions::SessionStore>,
 }
 
 pub fn run_cli(bin_name: &'static str) -> ExitCode {
@@ -420,6 +434,17 @@ async fn serve(
     let address = listener.local_addr()?;
     let registry = Arc::new(registry::RegistryStore::open(registry::registry_path()));
     let usage_ledger = Arc::new(ledger::UsageLedger::open(ledger::ledger_dir()));
+    let persist_path = config.session_store_path.clone().or_else(|| {
+        config
+            .persist_sessions
+            .then(|| ledger::ledger_dir().map(|d| d.join("responses-sessions.json")))
+            .flatten()
+    });
+    let sessions = Arc::new(sessions::SessionStore::open(sessions::SessionConfig {
+        ttl: Duration::from_secs(config.session_ttl_secs),
+        max_entries: config.session_max_entries as usize,
+        persist_path,
+    }));
     let state = Arc::new(Gateway {
         gate: config.control_dir.as_deref().map(gate::watch),
         health: config
@@ -437,6 +462,7 @@ async fn serve(
         history: Mutex::default(),
         registry,
         usage_ledger,
+        sessions,
     });
     eprintln!(
         "{}",
@@ -830,10 +856,16 @@ fn is_safe_unprocessed_failover(reason: &str) -> bool {
     matches!(reason, "http_429" | "quota_exhausted")
 }
 
-fn rewrite_model(body: &Bytes, new_model: &str) -> Option<Bytes> {
+fn rewrite_model(body: &Bytes, new_model: &str, ensure_chat_stream_usage: bool) -> Option<Bytes> {
     let mut v: Value = serde_json::from_slice(body).ok()?;
     let obj = v.as_object_mut()?;
     obj.insert("model".into(), json!(new_model));
+    if ensure_chat_stream_usage
+        && obj.get("stream").and_then(Value::as_bool) == Some(true)
+        && obj.get("stream_options").is_none_or(Value::is_null)
+    {
+        obj.insert("stream_options".into(), json!({"include_usage": true}));
+    }
     Some(v.to_string().into())
 }
 
@@ -844,9 +876,16 @@ fn prepare_candidate(
     client_headers: &HeaderMap,
     idem: Option<&HeaderValue>,
     cand: &registry::Candidate,
+    sessions: &sessions::SessionStore,
 ) -> Result<PreparedCandidate, PrepError> {
     let target = cand.provider.parsed_url().ok_or(PrepError::Translate)?;
-    let rewritten = rewrite_model(original_body, &cand.model).ok_or(PrepError::Translate)?;
+    let ensure_chat_stream_usage = route == "/v1/chat/completions"
+        && matches!(
+            cand.provider.protocol,
+            registry::Protocol::Openai | registry::Protocol::OpenaiResponses
+        );
+    let rewritten = rewrite_model(original_body, &cand.model, ensure_chat_stream_usage)
+        .ok_or(PrepError::Translate)?;
     let provider_key = cand.provider.resolve_api_key();
 
     match (route, cand.provider.protocol) {
@@ -920,7 +959,7 @@ fn prepare_candidate(
                 include_usage: false,
             })
         }
-        ("/v1/messages", registry::Protocol::Openai | registry::Protocol::OpenaiResponses) => {
+        ("/v1/messages", registry::Protocol::Openai) => {
             // Cross-protocol: never forward Anthropic x-api-key to an OpenAI provider.
             let h = if let Some(key) = provider_key {
                 openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
@@ -944,12 +983,36 @@ fn prepare_candidate(
                 include_usage: false,
             })
         }
+        ("/v1/messages", registry::Protocol::OpenaiResponses) => {
+            // Cross-protocol: never forward Anthropic x-api-key to an OpenAI Responses provider.
+            let h = if let Some(key) = provider_key {
+                openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
+            } else if cand.provider.is_loopback() {
+                openai_noauth_headers(idem)
+            } else {
+                return Err(PrepError::Auth("missing_provider_credential"));
+            };
+            let (translated, streaming) = bridge::messages_to_responses_request(&rewritten)
+                .map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
+            Ok(PreparedCandidate {
+                provider_name: cand.provider.name.clone(),
+                group_name: cand.group.clone(),
+                model: cand.model.clone(),
+                target,
+                path: "/v1/responses".to_owned(),
+                mode: Some(bridge::Mode::MessagesToResponses),
+                body: translated,
+                headers: h,
+                streaming,
+                include_usage: false,
+            })
+        }
         ("/v1/chat/completions", registry::Protocol::Anthropic) => {
             // Cross-protocol: never forward OpenAI Authorization to Anthropic.
             let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
             let h = anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?;
             let (translated, streaming, include_usage) =
-                bridge::chat_request(&rewritten).ok_or(PrepError::Translate)?;
+                bridge::chat_request(&rewritten).map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
             Ok(PreparedCandidate {
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
@@ -964,11 +1027,12 @@ fn prepare_candidate(
             })
         }
         ("/v1/responses", registry::Protocol::Anthropic) => {
-            // Cross-protocol: never forward OpenAI Authorization to Anthropic; fail closed on stateful requests.
+            // Cross-protocol: never forward OpenAI Authorization to Anthropic; expand local sessions if present.
             let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
             let h = anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?;
-            let (translated, streaming) = bridge::responses_request(&rewritten)
-                .map_err(|(r, d)| PrepError::ResponsesReject(r, d))?;
+            let (translated, streaming) =
+                bridge::responses_request_with_sessions(&rewritten, Some(sessions))
+                    .map_err(|(r, d)| PrepError::ResponsesReject(r, d))?;
             Ok(PreparedCandidate {
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
@@ -1108,6 +1172,13 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     let request_model = serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|v| v["model"].as_str().map(str::to_owned));
+    let pending_responses_turn = if parts.method == Method::POST
+        && matches!(route, "/v1/responses" | "/bridge/v1/responses")
+    {
+        sessions::capture_request_turn(&body)
+    } else {
+        None
+    };
 
     let replay = matches!(parts.method, Method::GET | Method::HEAD)
         || state.config.shared_idempotency
@@ -1171,7 +1242,15 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     let mut skipped_targets = Vec::new();
                     let mut first_err: Option<PrepError> = None;
                     for cand in &candidates {
-                        match prepare_candidate(route, path, &body, &headers, idem.as_ref(), cand) {
+                        match prepare_candidate(
+                            route,
+                            path,
+                            &body,
+                            &headers,
+                            idem.as_ref(),
+                            cand,
+                            &state.sessions,
+                        ) {
                             Ok(p) => prepared.push(p),
                             Err(e) => {
                                 let (code, detail) = e.describe();
@@ -1511,7 +1590,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     if parts.method != Method::POST || parts.uri.query().is_some() {
                         return bridge::chat_error(REJECTED);
                     }
-                    let Some((converted, streaming, include_usage)) = bridge::chat_request(&body)
+                    let Ok((converted, streaming, include_usage)) = bridge::chat_request(&body)
                     else {
                         return bridge::chat_error(REJECTED);
                     };
@@ -1557,16 +1636,18 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         log(route, REJECTED, estimate, 0, Some(reason));
                         return bridge::responses_reject(
                             reason,
-                            "only stateless POST /bridge/v1/responses without query parameters is supported",
+                            "only POST /bridge/v1/responses without query parameters is supported",
                         );
                     }
-                    let (converted, streaming) = match bridge::responses_request(&body) {
-                        Ok(parsed) => parsed,
-                        Err((reason, detail)) => {
-                            log(route, REJECTED, estimate, 0, Some(reason));
-                            return bridge::responses_reject(reason, detail);
-                        }
-                    };
+                    let (converted, streaming) =
+                        match bridge::responses_request_with_sessions(&body, Some(&state.sessions))
+                        {
+                            Ok(parsed) => parsed,
+                            Err((reason, detail)) => {
+                                log(route, REJECTED, estimate, 0, Some(reason));
+                                return bridge::responses_reject(reason, detail);
+                            }
+                        };
                     let bridge_headers =
                         if let Some(key) = configured_key(&state.config.anthropic_api_key) {
                             let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
@@ -1603,6 +1684,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         false,
                     )
                 }
+                Some(bridge::Mode::MessagesToResponses) => unreachable!(),
                 None => (None, path, body, headers, false, false),
             };
             let targets = state.config.targets(Some(if explicit_mode.is_some() {
@@ -1610,76 +1692,80 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             } else {
                 route
             }));
-            let cross_plan: Option<CrossPlan<'_>> =
-                if explicit_mode.is_none() && parts.method == Method::POST {
-                    match route {
-                        "/v1/chat/completions" if parts.uri.query().is_none() => state
-                            .config
-                            .routes
-                            .anthropic_upstream
-                            .as_ref()
-                            .filter(|url| !targets.contains(url))
-                            .and_then(|url| {
-                                let key = configured_key(&state.config.anthropic_api_key)?;
-                                let ant_headers = anthropic_bridge_headers(key, idem.as_ref())?;
-                                let (translated, streaming, include_usage) =
-                                    bridge::chat_request(&req_body)?;
-                                Some(CrossPlan {
-                                    target: url,
-                                    path: "/v1/messages",
-                                    mode: bridge::Mode::ChatToMessages,
-                                    body: translated,
-                                    headers: ant_headers,
-                                    streaming,
-                                    include_usage,
-                                })
-                            }),
-                        "/v1/messages" => state
-                            .config
-                            .routes
-                            .openai_upstream
-                            .as_ref()
-                            .filter(|url| !targets.contains(url))
-                            .and_then(|url| {
-                                let key = configured_key(&state.config.openai_api_key)?;
-                                let oa_headers = openai_bridge_headers(key, idem.as_ref())?;
-                                let (translated, streaming) = bridge::request(&req_body).ok()?;
-                                Some(CrossPlan {
-                                    target: url,
-                                    path: "/v1/chat/completions",
-                                    mode: bridge::Mode::MessagesToChat,
-                                    body: translated,
-                                    headers: oa_headers,
-                                    streaming,
-                                    include_usage: false,
-                                })
-                            }),
-                        "/v1/responses" if parts.uri.query().is_none() => state
-                            .config
-                            .routes
-                            .anthropic_upstream
-                            .as_ref()
-                            .filter(|url| !targets.contains(url))
-                            .and_then(|url| {
-                                let key = configured_key(&state.config.anthropic_api_key)?;
-                                let ant_headers = anthropic_bridge_headers(key, idem.as_ref())?;
-                                let (translated, streaming) =
-                                    bridge::responses_request(&req_body).ok()?;
-                                Some(CrossPlan {
-                                    target: url,
-                                    path: "/v1/messages",
-                                    mode: bridge::Mode::ResponsesToMessages,
-                                    body: translated,
-                                    headers: ant_headers,
-                                    streaming,
-                                    include_usage: false,
-                                })
-                            }),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
+            let cross_plan: Option<CrossPlan<'_>> = if explicit_mode.is_none()
+                && parts.method == Method::POST
+            {
+                match route {
+                    "/v1/chat/completions" if parts.uri.query().is_none() => state
+                        .config
+                        .routes
+                        .anthropic_upstream
+                        .as_ref()
+                        .filter(|url| !targets.contains(url))
+                        .and_then(|url| {
+                            let key = configured_key(&state.config.anthropic_api_key)?;
+                            let ant_headers = anthropic_bridge_headers(key, idem.as_ref())?;
+                            let (translated, streaming, include_usage) =
+                                bridge::chat_request(&req_body).ok()?;
+                            Some(CrossPlan {
+                                target: url,
+                                path: "/v1/messages",
+                                mode: bridge::Mode::ChatToMessages,
+                                body: translated,
+                                headers: ant_headers,
+                                streaming,
+                                include_usage,
+                            })
+                        }),
+                    "/v1/messages" => state
+                        .config
+                        .routes
+                        .openai_upstream
+                        .as_ref()
+                        .filter(|url| !targets.contains(url))
+                        .and_then(|url| {
+                            let key = configured_key(&state.config.openai_api_key)?;
+                            let oa_headers = openai_bridge_headers(key, idem.as_ref())?;
+                            let (translated, streaming) = bridge::request(&req_body).ok()?;
+                            Some(CrossPlan {
+                                target: url,
+                                path: "/v1/chat/completions",
+                                mode: bridge::Mode::MessagesToChat,
+                                body: translated,
+                                headers: oa_headers,
+                                streaming,
+                                include_usage: false,
+                            })
+                        }),
+                    "/v1/responses" if parts.uri.query().is_none() => state
+                        .config
+                        .routes
+                        .anthropic_upstream
+                        .as_ref()
+                        .filter(|url| !targets.contains(url))
+                        .and_then(|url| {
+                            let key = configured_key(&state.config.anthropic_api_key)?;
+                            let ant_headers = anthropic_bridge_headers(key, idem.as_ref())?;
+                            let (translated, streaming) = bridge::responses_request_with_sessions(
+                                &req_body,
+                                Some(&state.sessions),
+                            )
+                            .ok()?;
+                            Some(CrossPlan {
+                                target: url,
+                                path: "/v1/messages",
+                                mode: bridge::Mode::ResponsesToMessages,
+                                body: translated,
+                                headers: ant_headers,
+                                streaming,
+                                include_usage: false,
+                            })
+                        }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let mut index = 0;
             let mut used_cross = false;
             let mut local_attempts = 0;
@@ -1976,7 +2062,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     };
     let inspect_json =
         !no_body && identity && (media_type == "application/json" || media_type.ends_with("+json"));
-    let report = usage::Report::new(
+    let mut report = usage::Report::new(
         route,
         status,
         ticket.map(|ticket| (Arc::clone(&state.tasks), ticket)),
@@ -1984,14 +2070,18 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         inspect_json || (translating && !is_sse),
     )
     .with_usage_ledger(Arc::clone(&state.usage_ledger), ledger_ctx, header_tokens);
+    if let Some(turn) = pending_responses_turn {
+        report = report.with_session_capture(Arc::clone(&state.sessions), turn);
+    }
     let original_route = route;
     let route_owned = public_path(route).to_owned();
     let report_error = move |reason| log(&route_owned, status, estimate, attempts, Some(reason));
     let body = if is_sse && !no_body {
         // Invalid SSE terminates the response body after the original status and headers.
         headers.remove(header::CONTENT_LENGTH);
-        let sse_mode = if active_mode.is_none()
-            && (original_route == "/v1/responses" || original_route.starts_with("/v1/responses/"))
+        let sse_mode = if (active_mode.is_none()
+            && (original_route == "/v1/responses" || original_route.starts_with("/v1/responses/")))
+            || active_mode == Some(bridge::Mode::MessagesToResponses)
         {
             sse::Mode::Responses
         } else {
@@ -2000,6 +2090,9 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         let events = sse::validated(upstream.bytes_stream(), sse_mode, report_error);
         match active_mode {
             Some(bridge::Mode::MessagesToChat) => response_stream(bridge::stream(events), report),
+            Some(bridge::Mode::MessagesToResponses) => {
+                response_stream(bridge::messages_from_responses_stream(events), report)
+            }
             Some(bridge::Mode::ChatToMessages) => {
                 response_stream(bridge::chat_stream(events, active_include_usage), report)
             }
@@ -2011,6 +2104,9 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     } else if let Some(mode) = active_mode {
         let translated = match mode {
             bridge::Mode::MessagesToChat => bridge::json_body(upstream).await,
+            bridge::Mode::MessagesToResponses => {
+                bridge::messages_from_responses_json_body(upstream).await
+            }
             bridge::Mode::ChatToMessages => bridge::chat_json_body(upstream).await,
             bridge::Mode::ResponsesToMessages => bridge::responses_json_body(upstream).await,
         };
