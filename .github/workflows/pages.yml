@@ -27,12 +27,16 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site
-          cp site/index.html site/languages.js _site/
+          cp site/index.html site/languages.js site/site.webmanifest _site/
           cp docs/screenshots/phone-*.png _site/
           cp docs/screenshots/app-dashboard*.png docs/screenshots/app-wizard-light.png docs/screenshots/demo-*.gif _site/
-          cp assets/social-preview.png assets/favicon.ico assets/logo-mark.svg \
-            assets/logo-mark-180.png assets/logo-mark-192.png assets/logo-mark-512.png \
+          cp assets/social-preview.png assets/favicon.ico \
+            assets/brand/mark.svg assets/brand/mark-dark.svg \
+            assets/brand/mark-small.svg assets/brand/mark-small-dark.svg \
             assets/showcase-light.svg assets/showcase-dark.svg _site/
+          cp assets/brand/mark-180.png _site/apple-touch-icon.png
+          cp assets/brand/mark-192.png _site/icon-192.png
+          cp assets/brand/mark-512.png _site/icon-512.png
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

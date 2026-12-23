@@ -1,6 +1,10 @@
 name: Release
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag whose Android APK should be verified (e.g. v0.8.1). Leave empty for a dry build.
+        required: false
   push:
     tags:
       - 'v[0-9]*'
@@ -14,10 +18,12 @@ concurrency:
 
 jobs:
   desktop:
+    if: inputs.tag == ''
     uses: ./.github/workflows/desktop.yml
 
   build:
     name: Build and test ${{ matrix.target }}
+    if: inputs.tag == ''
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -243,3 +249,66 @@ jobs:
             git commit -m "Update magpie-rust to v${ver}"
             git push origin main
           fi
+
+  # The signed Companion APK is built offline (the release key never goes to CI) and attached
+  # with scripts/release-apk.sh after this tag's Release exists. On a tag push this job waits
+  # up to 30 minutes for it and fails the release if it never arrives. To re-check later, run
+  # this workflow manually with the tag input: it then skips the builds and checks at once.
+  android-apk:
+    needs: publish
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || inputs.tag != '') && (startsWith(github.ref, 'refs/tags/v') || inputs.tag != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
+          sparse-checkout: mobile/android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Wait for the signed APK and verify it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          WAIT_SECONDS: ${{ inputs.tag == '' && '1800' || '0' }}
+        run: |
+          set -euo pipefail
+          manifest=mobile/android/AndroidManifest.xml
+          code=$(sed -n 's/.*android:versionCode="\([0-9][0-9]*\)".*/\1/p' "$manifest" | head -n 1)
+          name=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$manifest" | head -n 1)
+          if [[ "v$name" != "$TAG" ]]; then
+            echo "::error::AndroidManifest.xml versionName $name does not match $TAG"
+            exit 1
+          fi
+          apk="magpie-rust-android-$TAG-vc$code-release.apk"
+          deadline=$(( $(date +%s) + WAIT_SECONDS ))
+          while :; do
+            assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+            if grep -qxF "$apk" <<<"$assets" && grep -qxF "$apk.sha256" <<<"$assets"; then
+              break
+            fi
+            if (( $(date +%s) >= deadline )); then
+              echo "::error::$apk and $apk.sha256 are missing from release $TAG. Run scripts/release-apk.sh $TAG on the signing machine, then run this workflow with tag=$TAG."
+              exit 1
+            fi
+            echo "Waiting for $apk on $TAG; run scripts/release-apk.sh $TAG on the signing machine."
+            sleep 60
+          done
+          mkdir apk
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir apk --pattern "$apk" --pattern "$apk.sha256"
+          (cd apk && sha256sum --strict --check "$apk.sha256")
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [[ ! -x "$signer" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0' >/dev/null
+          fi
+          actual=$("$signer" verify --print-certs "apk/$apk" | sed -n 's/.*Signer #1 certificate SHA-256 digest: \([0-9a-fA-F]\{64\}\).*/\1/p' | head -n 1 | tr 'A-F' 'a-f')
+          expected=$(tr -d '[:space:]' < mobile/android/release-cert.sha256 | tr 'A-F' 'a-f')
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::$apk is signed by $actual, expected $expected (release-cert.sha256)"
+            exit 1
+          fi
+          echo "Verified $apk: checksum and pinned release certificate $actual"

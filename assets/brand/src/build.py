@@ -88,3 +88,85 @@ for dark in (False, True):
     svg, W, H = lockup(dark)
     open(f'{OUT}/wordmark{"-dark" if dark else ""}.svg', 'w').write(svg)
 print('built')
+
+# --- derived assets wired into the product (only when building into the repo) ---
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+if os.path.abspath(OUT) == os.path.join(REPO, 'assets', 'brand'):
+    import shutil, subprocess, tempfile
+
+    def light(s, rx=56):
+        return png(svg_doc(tile(primary, False, s <= 32, rx), '0 0 256 256', TITLE), s)
+
+    # Desktop (Tauri): app icons use the light tile; macOS gets a squircle-friendly inset tile.
+    icons = os.path.join(REPO, 'app', 'src-tauri', 'icons')
+    for name, s in (('32x32.png', 32), ('64x64.png', 64), ('128x128.png', 128), ('128x128@2x.png', 256), ('icon.png', 512),
+                    ('Square30x30Logo.png', 30), ('Square44x44Logo.png', 44), ('Square71x71Logo.png', 71),
+                    ('Square89x89Logo.png', 89), ('Square107x107Logo.png', 107), ('Square142x142Logo.png', 142),
+                    ('Square150x150Logo.png', 150), ('Square284x284Logo.png', 284), ('Square310x310Logo.png', 310),
+                    ('StoreLogo.png', 50)):
+        light(s).save(os.path.join(icons, name), optimize=True)
+    win = [light(s) for s in (16, 24, 32, 48, 64, 128, 256)]
+    win[-1].save(os.path.join(icons, 'icon.ico'), format='ICO', sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)], append_images=win[:-1])
+    if shutil.which('iconutil'):
+        # macOS app icon: Apple grid puts the tile at 824/1024 with transparent padding.
+        def mac(s):
+            inner = round(s * 824 / 1024); im = Image.new('RGBA', (s, s), (0, 0, 0, 0))
+            im.alpha_composite(light(inner, rx=56), ((s - inner) // 2, (s - inner) // 2)); return im
+        with tempfile.TemporaryDirectory() as tmp:
+            iset = os.path.join(tmp, 'icon.iconset'); os.makedirs(iset)
+            for s in (16, 32, 128, 256, 512):
+                mac(s).save(os.path.join(iset, f'icon_{s}x{s}.png')); mac(s * 2).save(os.path.join(iset, f'icon_{s}x{s}@2x.png'))
+            subprocess.run(['iconutil', '-c', 'icns', iset, '-o', os.path.join(icons, 'icon.icns')], check=True)
+    for n in ('tray-template.png', 'tray-template@2x.png'):
+        shutil.copyfile(os.path.join(OUT, n), os.path.join(icons, n))
+
+    # Desktop UI header mark (light and dark).
+    ui = os.path.join(REPO, 'app', 'ui', 'public')
+    shutil.copyfile(os.path.join(OUT, 'mark.svg'), os.path.join(ui, 'mark.svg'))
+    shutil.copyfile(os.path.join(OUT, 'mark-dark.svg'), os.path.join(ui, 'mark-dark.svg'))
+    light(64).save(os.path.join(ui, 'icon.png'), optimize=True)
+
+    # Android launcher: adaptive icon (API 26+, matches minSdk) with legacy fallbacks.
+    res = os.path.join(REPO, 'mobile', 'android', 'res')
+    for dpi, k in (('mdpi', 1), ('hdpi', 1.5), ('xhdpi', 2), ('xxhdpi', 3), ('xxxhdpi', 4)):
+        d = os.path.join(res, f'mipmap-{dpi}'); os.makedirs(d, exist_ok=True)
+        s = round(108 * k)
+        Image.open(os.path.join(OUT, 'android-foreground.png')).resize((s, s), Image.LANCZOS).save(os.path.join(d, 'ic_launcher_foreground.png'), optimize=True)
+        Image.new('RGBA', (s, s), WHITE).save(os.path.join(d, 'ic_launcher_background.png'), optimize=True)
+        light(round(48 * k), rx=56).save(os.path.join(d, 'ic_launcher.png'), optimize=True)
+    d = os.path.join(res, 'mipmap-anydpi-v26'); os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, 'ic_launcher.xml'), 'w').write(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '  <background android:drawable="@mipmap/ic_launcher_background"/>\n'
+        '  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+        '</adaptive-icon>\n')
+
+    # Companion PWA icons.
+    web = os.path.join(REPO, 'mobile', 'web')
+    for s in (192, 512):
+        light(s).save(os.path.join(web, f'icon-{s}.png'), optimize=True)
+
+    # Social preview 1280x640: centred mark + wordmark lockup on white, tagline below.
+    def social():
+        d, tw, cap = build_text.text_path('Magpie-Rust', 96, 'InterDisplay-SemiBold')
+        t1, w1, _ = build_text.text_path('The 4.7 MiB seatbelt for API-key coding agents.', 34, 'Inter-SemiBold')
+        t2, w2, _ = build_text.text_path('429 auto-failover · OpenAI ↔ Anthropic bridge · anti-loop budgets · phone kill-switch', 22, 'Inter-Medium')
+        t3, w3, _ = build_text.text_path('github.com/wnzai/magpie-rust', 20, 'Inter-Medium')
+        mark_px = 176; gap = 36; total = mark_px + gap + tw; x0 = (1280 - total) / 2; my = 150
+        base = my + mark_px / 2 + cap / 2
+        inner = (f'<rect width="1280" height="640" fill="#FFFFFF"/>'
+                 f'<g transform="translate({x0:.1f} {my}) scale({mark_px / 256:.4f})">{primary(INK, WHITE, margin=0)}</g>'
+                 f'<path transform="translate({x0 + mark_px + gap:.1f} {base:.1f})" d="{d}" fill="{INK}"/>'
+                 f'<path transform="translate({(1280 - w1) / 2:.1f} 432)" d="{t1}" fill="{INK}"/>'
+                 f'<path transform="translate({(1280 - w2) / 2:.1f} 478)" d="{t2}" fill="#5B5B66"/>'
+                 f'<rect x="{(1280 - 40) / 2}" y="528" width="40" height="4" rx="2" fill="{ACC}"/>'
+                 f'<path transform="translate({(1280 - w3) / 2:.1f} 580)" d="{t3}" fill="#5B5B66"/>')
+        return svg_doc(inner, '0 0 1280 640', 'Magpie-Rust — the 4.7 MiB seatbelt for API-key coding agents', 1280, 640)
+    sp = social()
+    open(os.path.join(REPO, 'assets', 'social-preview.svg'), 'w').write(sp)
+    png(sp, 1280, 640).convert('RGB').save(os.path.join(REPO, 'assets', 'social-preview.png'), optimize=True)
+
+    # Root-level shortcuts used by the site and README.
+    shutil.copyfile(os.path.join(OUT, 'favicon.ico'), os.path.join(REPO, 'assets', 'favicon.ico'))
+    print('wired product assets')

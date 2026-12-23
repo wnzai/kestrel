@@ -95,9 +95,16 @@ pub fn run() {
                 .separator()
                 .text("quit", "Quit / 退出")
                 .build()?;
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().ok_or("missing icon")?.clone())
-                .tooltip("Magpie-Rust")
+            // Monochrome template icon on macOS so AppKit tints it for light/dark menu bars.
+            #[cfg(target_os = "macos")]
+            let tray = TrayIconBuilder::new().icon_templated(tauri::image::Image::from_bytes(
+                include_bytes!("../icons/tray-template@2x.png"),
+            )?);
+            #[cfg(not(target_os = "macos"))]
+            let tray = TrayIconBuilder::new().icon(tauri::image::Image::from_bytes(
+                include_bytes!("../icons/32x32.png"),
+            )?);
+            tray.tooltip("Magpie-Rust")
                 .menu(&menu)
                 .on_menu_event(|app, event| {
                     let id = event.id().as_ref();

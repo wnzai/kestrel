@@ -1,5 +1,5 @@
-const cacheName = "magpie-rust-shell-3";
-const assets = ["/", "/app.css", "/app.js", "/stats.wasm", "/manifest.webmanifest", "/logo-mark-192.png", "/logo-mark-512.png"];
+const cacheName = "magpie-rust-shell-4";
+const assets = ["/", "/app.css", "/app.js", "/stats.wasm", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(cacheName).then(c => c.addAll(assets))));
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);

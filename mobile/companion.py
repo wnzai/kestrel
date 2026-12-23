@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 WEB = Path(__file__).with_name("web")
 TYPES = {"stats.wasm": "application/wasm", "index.html": "text/html", "app.js": "text/javascript", "sw.js": "text/javascript",
          "manifest.webmanifest": "application/manifest+json", "app.css": "text/css",
-         "logo-mark-192.png": "image/png", "logo-mark-512.png": "image/png"}
+         "icon-192.png": "image/png", "icon-512.png": "image/png"}
 
 
 def local(address):

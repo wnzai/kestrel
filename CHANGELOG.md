@@ -5,6 +5,23 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-24
+
+### Changed
+
+- **New Magpie-Rust mark** (`assets/brand/`): a flat, left-facing magpie whose tail ends in three routing strands, middle strand rust orange `#F74C00`. Applied to the 8-language README tops (language bar → 88 px mark → title → tagline), website navigation, hero badge, favicon, Apple touch icon, web manifest and social preview, README banners and showcase, Desktop hero, Tauri icons, and the Companion PWA icons.
+- **macOS menu-bar icon** is now a monochrome template image.
+- **Android Companion** gets an adaptive launcher icon (foreground + background). Package ID `io.kestrel.companion` and the release key are unchanged; `versionCode` 15 → 16.
+- Bumped Cargo, Desktop, Companion (`versionName=0.8.1`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.8.1`.
+
+### Fixed
+
+- **Missing Android APK in releases**: v0.8.0 had no APK because the release workflow never produced one. Added `scripts/release-apk.sh` (offline build, sign, pinned-certificate check, upload, round-trip verify) and an `android-apk` job in `release.yml` that fails the release when the APK or its `.sha256` is missing. Attached the v0.8.0 APK to its release.
+
+### Removed
+
+- Previous bronze kestrel and orange-tile bird artwork (`assets/logo*`, `assets/icon.png`, `mobile/web/logo-mark-*.png`) and `scripts/brand/export.sh`.
+
 ## [0.8.0] - 2026-12-24
 
 ### Changed
