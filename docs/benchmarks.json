@@ -1,0 +1,28 @@
+{
+  "version": "0.9.1",
+  "cli_binary_bytes": 5727360,
+  "cli_binary_mib": "5.5",
+  "idle_ram_kib": 4752,
+  "idle_ram_mib": "4.6",
+  "loaded_ram_mib": "5.6",
+  "dmg_bytes": 6346162,
+  "dmg_mib": "6.1",
+  "p50_json_us": 61,
+  "p50_sse_us": 91,
+  "yetone_magpie_version": "v0.1.7254",
+  "yetone_cli_bytes": 116520098,
+  "yetone_cli_mib": "111.1",
+  "yetone_dmg_bytes": 46675653,
+  "yetone_dmg_mib": "44.5",
+  "cli_size_ratio": "20",
+  "dmg_size_ratio": "7.4",
+  "allowed_non_benchmark_mib": [
+    "1",
+    "2.0",
+    "3.0",
+    "4.0",
+    "8",
+    "8.0",
+    "64"
+  ]
+}

@@ -11,7 +11,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -97,6 +97,8 @@ pub struct LedgerSnapshot {
     pub by_agent: BTreeMap<String, Bucket>,
     #[serde(default)]
     pub by_target: BTreeMap<String, Bucket>,
+    #[serde(default)]
+    pub by_caller: BTreeMap<String, Bucket>,
 }
 
 impl LedgerSnapshot {
@@ -127,6 +129,12 @@ impl LedgerSnapshot {
                 .or_default()
                 .apply_event(ev);
         }
+        if let Some(caller) = ev.caller.as_deref().filter(|s| !s.is_empty()) {
+            self.by_caller
+                .entry(caller.to_owned())
+                .or_default()
+                .apply_event(ev);
+        }
     }
 }
 
@@ -137,6 +145,8 @@ pub struct UsageEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub route: String,
@@ -162,6 +172,7 @@ pub struct RecordContext {
     pub provider: String,
     pub group: Option<String>,
     pub agent: String,
+    pub caller: Option<String>,
     pub model: Option<String>,
     pub route: String,
     pub input_bytes: u64,
@@ -173,10 +184,20 @@ pub fn estimate_tokens(bytes: u64) -> u64 {
     if bytes == 0 { 0 } else { bytes.div_ceil(4) }
 }
 
+#[derive(Debug, Clone)]
+struct WindowRecord {
+    time_unix_ms: u128,
+    provider: String,
+    caller: Option<String>,
+    tokens: u64,
+    cost_usd: f64,
+}
+
 pub struct UsageLedger {
     jsonl_path: Option<PathBuf>,
     state_path: Option<PathBuf>,
     inner: Mutex<LedgerSnapshot>,
+    window_events: Mutex<Vec<WindowRecord>>,
 }
 
 impl UsageLedger {
@@ -189,10 +210,12 @@ impl UsageLedger {
             _ => (None, None),
         };
         let snapshot = load_snapshot(state_path.as_deref(), jsonl_path.as_deref());
+        let window_events = load_window_events(jsonl_path.as_deref());
         Self {
             jsonl_path,
             state_path,
             inner: Mutex::new(snapshot),
+            window_events: Mutex::new(window_events),
         }
     }
 
@@ -202,6 +225,7 @@ impl UsageLedger {
             provider: ctx.provider.clone(),
             group: ctx.group.clone(),
             agent: ctx.agent.clone(),
+            caller: ctx.caller.clone(),
             model: ctx.model.clone(),
             route: ctx.route.clone(),
             status,
@@ -260,6 +284,7 @@ impl UsageLedger {
             provider: ctx.provider.clone(),
             group: ctx.group.clone(),
             agent: ctx.agent.clone(),
+            caller: ctx.caller.clone(),
             model: ctx.model.clone(),
             route: ctx.route.clone(),
             status,
@@ -288,7 +313,46 @@ impl UsageLedger {
         (0, 0)
     }
 
+    /// Returns total tokens consumed by `provider` since `window_start_ms` (used by `pace` routing).
+    pub fn provider_window_usage(&self, provider: &str, window_start_ms: u128) -> u64 {
+        let events = self.window_events.lock().expect("window events poisoned");
+        events
+            .iter()
+            .filter(|e| e.time_unix_ms >= window_start_ms && e.provider == provider)
+            .fold(0u64, |acc, e| acc.saturating_add(e.tokens))
+    }
+
+    /// Returns `(total_tokens, total_cost_usd)` consumed by `caller` since `window_start_ms`.
+    pub fn caller_window_usage(&self, caller: &str, window_start_ms: u128) -> (u64, f64) {
+        let events = self.window_events.lock().expect("window events poisoned");
+        let mut tokens = 0u64;
+        let mut cost = 0.0f64;
+        for e in events.iter() {
+            if e.time_unix_ms >= window_start_ms && e.caller.as_deref() == Some(caller) {
+                tokens = tokens.saturating_add(e.tokens);
+                cost += e.cost_usd;
+            }
+        }
+        (tokens, cost)
+    }
+
     fn record_event(&self, ev: UsageEvent) {
+        let tokens = ev.input_tokens.saturating_add(ev.output_tokens);
+        if tokens > 0 || ev.cost_usd > 0.0 {
+            let mut w = self.window_events.lock().expect("window events poisoned");
+            // Retain current month + 7-day buffer so weekly/monthly queries stay exact.
+            let cutoff = ev.time_unix_ms.saturating_sub(35 * 86_400 * 1_000);
+            if w.len() > 8_192 {
+                w.retain(|rec| rec.time_unix_ms >= cutoff);
+            }
+            w.push(WindowRecord {
+                time_unix_ms: ev.time_unix_ms,
+                provider: ev.provider.clone(),
+                caller: ev.caller.clone(),
+                tokens,
+                cost_usd: ev.cost_usd,
+            });
+        }
         let mut guard = self.inner.lock().expect("usage ledger poisoned");
         guard.apply(&ev);
         if let Some(jsonl) = &self.jsonl_path
@@ -314,6 +378,7 @@ impl UsageLedger {
             "by_group": snap.by_group,
             "by_agent": snap.by_agent,
             "by_target": snap.by_target,
+            "by_caller": snap.by_caller,
             "jsonl_path": self.jsonl_path.as_ref().map(|p| p.display().to_string()),
             "state_path": self.state_path.as_ref().map(|p| p.display().to_string()),
         })
@@ -326,9 +391,13 @@ pub fn query_live_privacy() -> Option<Value> {
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()
         .ok()?;
-    if !addr.ip().is_loopback() {
+    let probe_addr = if addr.ip().is_unspecified() {
+        SocketAddr::from(([127, 0, 0, 1], addr.port()))
+    } else if addr.ip().is_loopback() {
+        addr
+    } else {
         return None;
-    }
+    };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -341,7 +410,7 @@ pub fn query_live_privacy() -> Option<Value> {
         .ok()?;
     rt.block_on(async {
         let resp = client
-            .get(format!("http://{addr}/api/status"))
+            .get(format!("http://{probe_addr}/api/status"))
             .send()
             .await
             .ok()?
@@ -403,11 +472,32 @@ fn write_snapshot(path: &Path, snap: &LedgerSnapshot) -> io::Result<()> {
     Ok(())
 }
 
+fn load_window_events(jsonl_path: Option<&Path>) -> Vec<WindowRecord> {
+    let mut out = Vec::new();
+    let cutoff = now_ms().saturating_sub(35 * 86_400 * 1_000);
+    if let Some(path) = jsonl_path
+        && let Ok(text) = fs::read_to_string(path)
+    {
+        for line in text.lines() {
+            if let Ok(ev) = serde_json::from_str::<UsageEvent>(line) {
+                let tokens = ev.input_tokens.saturating_add(ev.output_tokens);
+                if ev.time_unix_ms >= cutoff && (tokens > 0 || ev.cost_usd > 0.0) {
+                    out.push(WindowRecord {
+                        time_unix_ms: ev.time_unix_ms,
+                        provider: ev.provider,
+                        caller: ev.caller,
+                        tokens,
+                        cost_usd: ev.cost_usd,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 fn now_ms() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
+    crate::share::now_unix_ms()
 }
 
 pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
@@ -441,6 +531,7 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
             "by_group": snap.by_group,
             "by_agent": snap.by_agent,
             "by_target": snap.by_target,
+            "by_caller": snap.by_caller,
             "privacy": privacy_json,
             "jsonl_path": jsonl.as_ref().map(|p| p.display().to_string()),
             "state_path": state.as_ref().map(|p| p.display().to_string()),
@@ -531,6 +622,16 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
         "By Agent:",
         snap.by_agent.iter().map(|(k, v)| (k.as_str(), v)).collect(),
     );
+    if !snap.by_caller.is_empty() {
+        println!();
+        print_section(
+            "By Caller:",
+            snap.by_caller
+                .iter()
+                .map(|(k, v)| (k.as_str(), v))
+                .collect(),
+        );
+    }
     println!();
     let priv_enabled = privacy_json["enabled"].as_bool().unwrap_or(false);
     let priv_redacted = privacy_json["redacted_count"].as_u64().unwrap_or(0);
@@ -569,6 +670,7 @@ mod tests {
             provider: "anthropic".into(),
             group: Some("opus-pool".into()),
             agent: "claude".into(),
+            caller: Some("alice".into()),
             model: Some("claude-opus-5-5".into()),
             route: "/v1/messages".into(),
             input_bytes: 120,
@@ -580,6 +682,7 @@ mod tests {
             provider: "openai".into(),
             group: Some("opus-pool".into()),
             agent: "claude".into(),
+            caller: Some("alice".into()),
             model: Some("gpt-5.2".into()),
             route: "/v1/messages".into(),
             input_bytes: 120,

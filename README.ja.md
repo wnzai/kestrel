@@ -11,26 +11,26 @@
 
 <h1>Magpie-Rust</h1>
 
-**API キー利用者向けの 4.7 MiB シートベルト。**
+**API キー利用者向けの 5.5 MiB シートベルト。**
 
 <a href="https://wnzai.github.io/magpie-rust/?lang=ja">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
-  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — API キー利用者向けの 4.7 MiB シートベルト：22倍軽量・3.8 MiB RAM・+61 µs p50・429 自動切替・スマホ緊急停止" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — API キー利用者向けの 5.5 MiB シートベルト：20倍軽量・4.6 MiB RAM・+61 µs p50・429 自動切替・スマホ緊急停止" />
 </picture>
 </a>
 
 ### **深夜 2 時に Claude Code が `429` で止まる、あるいは暴走エージェントが一晩で API 請求を焼き尽くす。**
 
-**Magpie-Rust は API キー利用者向けの `5.3 MiB` 純 Rust シートベルト**（**20倍軽量**、`4.6 MiB` アイドル RAM、`+61 µs` p50）です。`magpie-rust setup` だけで Claude Code / Codex / OpenCode / Gemini CLI を配線し、`429`・`usage` ルーティング、メモリ内プライバシー保護、コスト集計、`5xx` 二重課金防止、スマホ緊急停止を有効化できます。
+**Magpie-Rust は API キー利用者向けの `5.5 MiB` 純 Rust シートベルト**（**20倍軽量**、`4.6 MiB` アイドル RAM、`+61 µs` p50）です。`magpie-rust setup` だけで Claude Code / Codex / OpenCode / Gemini CLI を配線し、`429`・`usage` ルーティング、メモリ内プライバシー保護、コスト集計、`5xx` 二重課金防止、スマホ緊急停止を有効化できます。
 
-[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.9.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-5.3%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.9.0.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.9.1) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-5.5%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.9.1.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
-**[🌐 公式サイト](https://wnzai.github.io/magpie-rust/?lang=ja)** · **[🕹️ ライブデモ](https://wnzai.github.io/magpie-rust/?lang=ja#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-android-v0.9.0-vc17-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
+**[🌐 公式サイト](https://wnzai.github.io/magpie-rust/?lang=ja)** · **[🕹️ ライブデモ](https://wnzai.github.io/magpie-rust/?lang=ja#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-android-v0.9.1-vc18-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
 ```sh
 brew install wnzai/tap/magpie-rust
-# または: curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.0/scripts/install.sh | sh -s -- v0.9.0
+# または: curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.1/scripts/install.sh | sh -s -- v0.9.1
 ```
 
 ```sh
@@ -57,12 +57,12 @@ magpie-rust quota          # tokens, USD cost, 429/503, failovers & redactions
 
 ### Magpie-Rust を選ぶ理由
 
-| 比較項目 | 🦀 **Magpie-Rust（`v0.9.0`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7170`）** | 😵 **直接接続 / 手動キー管理** |
+| 比較項目 | 🦀 **Magpie-Rust（`v0.9.1`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7254`）** | 😵 **直接接続 / 手動キー管理** |
 | :--- | :--- | :--- | :--- |
 | **サブスクログイン（ChatGPT Pro / Claude Max）** | ◐ サブスク透過（同一エージェント自身のサブスクに安全ベルト＋`429` キー切替を追加；規約遵守のためクロスエージェント共有なし） | ✅ クロスエージェント共有 | ❌ |
-| **CLI バイナリ（macOS arm64）** | **`4.7 MiB`** 純 Rust（**22倍軽量**） | `104.3 MiB` Go バイナリ | — |
-| **デスクトップ DMG（macOS）** | **`8.8 MiB`** Tauri 2 DMG（**4.8倍軽量**） | `41.9 MiB` DMG | — |
-| **アイドル / 負荷後 RAM** | **`3.8 MiB`** アイドル · **`5.6 MiB`** 負荷後 | Go ランタイム + GUI | — |
+| **CLI バイナリ（macOS arm64）** | **`5.5 MiB`** 純 Rust（**20倍軽量**） | `111.1 MiB` Go バイナリ | — |
+| **デスクトップ DMG（macOS）** | **`6.1 MiB`** Tauri 2 DMG（**7.4倍軽量**） | `44.5 MiB` DMG | — |
+| **アイドル / 負荷後 RAM** | **`4.6 MiB`** アイドル · **`5.6 MiB`** 負荷後 | Go ランタイム + GUI | — |
 | **追加 p50 レイテンシ** | **`+61 µs`** JSON · **`+91 µs`** SSE（Apple M5） | ローカル Go プロキシ | `0 µs` |
 | **Magpie 風 CLI コマンド** | ✅ `claude`/`codex`/`opencode`/`gemini`・`group`・`save`/`use`・`quota` | ✅ ネイティブ | ❌ 設定を手動編集 |
 | **実機 Claude Code & Codex 0.179.0** | ✅ [`tests/clients.rs`](tests/clients.rs) で検証済み | ✅ ネイティブ | ネイティブ API のみ |
@@ -74,9 +74,11 @@ magpie-rust quota          # tokens, USD cost, 429/503, failovers & redactions
 | **プライバシー保護（脱敏）** | ✅ `magpie-rust privacy on`（安定プレースホルダ、JSON/SSE/異プロトコル復元、メモリ限定） | ✅ 標準搭載 | ❌ 機密を平文送信 |
 | **コスト統計** | ✅ 内蔵料金表 + `price set` 上書き、`quota` に USD コスト列 | ✅ 標準搭載 | ❌ 請求画面で確認 |
 | **`usage` ルーティング** | ✅ `failover` / `round-robin` / `usage`（使用量最少を優先） | ✅ 標準搭載 | ❌ 手動切替 |
+| **LAN 共有 + 呼び出し元別上限** | ✅ `magpie-rust share on` + `key add`（SHA-256 ハッシュ、日次トークン/月次 USD 上限 → `429`、`/api/status` 認証） | ✅ 内蔵 | ❌ 生の API キーを共有 |
+| **`pace` ルーティング** | ✅ `routing=pace`（`残枠 / リセットまでの時間` で優先、`--quota-limit` / `--quota-reset` 連動） | ✅ 内蔵 | ❌ 手動切替 |
 | **向いている人（Who it's for）** | API キー・コーディングプラン（GLM / Kimi / DeepSeek）・ローカルモデルで 429 停止と暴走課金を防ぎたい開発者 | ログイン済み ChatGPT Pro / Claude Max / Copilot サブスクを束ねたい人 | 単一キーの手動利用 |
 
-<sub>**再現可能な出典：** バイナリおよび DMG サイズは `gh release view v0.9.0` と `gh api repos/yetone/magpie/releases/latest`（`v0.1.7170`）より取得。レイテンシと RSS は Apple M5 の `v0.5.0` ローカル mock 計測（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
+<sub>**再現可能な出典：** バイナリおよび DMG サイズは `gh release view v0.9.1` と `gh api repos/yetone/magpie/releases/latest`（`v0.1.7254`）より取得。レイテンシと RSS は Apple M5 の `v0.5.0` ローカル mock 計測（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
 
 > **対象範囲とサブスク透過：** API キー、キー型コーディングプラン（GLM・Kimi・DeepSeek など）、ローカルモデル向けに設計されており、**同一エージェントのサブスク透過**（`magpie-rust claude passthrough`：自身のサブスクにループ防止予算・スマホ緊急停止・任意の `429` API キー切替を追加）にも対応します。規約遵守のためクロスエージェントの OAuth 共有は行いません（複数エージェントでのサブスク共有には [yetone/magpie](https://github.com/yetone/magpie) をご利用ください）。
 
@@ -105,17 +107,17 @@ macOS arm64 / Linux x86_64 対応。スクリプトが `.sha256` を検証し、
 
 > github.com/wnzai/magpie-rust から magpie-rust をインストールし（`brew install wnzai/tap/magpie-rust` またはチェックサム検証スクリプト）、`magpie-rust provider add` でプロバイダーを追加、フェイルオーバーグループを作成、`magpie-rust claude group/<name>` でエージェントを割り当て、`magpie-rust up` と `magpie-rust doctor` を実行し、有料リクエストを送らずに `magpie-rust quota` を表示してください。
 
-### ダウンロード（v0.9.0）
+### ダウンロード（v0.9.1）
 
 | macOS | Windows | Linux | Android 遮断端末 |
 | :---: | :---: | :---: | :---: |
-| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-android-v0.9.0-vc17-release.apk) |
-| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.0/SHA256SUMS.txt) |
+| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-android-v0.9.1-vc18-release.apk) |
+| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.1/SHA256SUMS.txt) |
 
 > [!TIP]
 > **macOS 検疫なし 1 行インストール（ダブルクリックですぐ起動）：** `curl` 経由は quarantine 属性が付きません：
 > ```sh
-> curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.0/scripts/install.sh | sh -s -- --desktop v0.9.0
+> curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.1/scripts/install.sh | sh -s -- --desktop v0.9.1
 > ```
 > ブラウザで `.dmg` をダウンロードした場合（ad-hoc 署名済、`codesign --verify --deep --strict` 通過）：**右クリック → 開く**、または以下を実行：
 > ```sh
@@ -151,7 +153,7 @@ magpie-rust serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream h
 
 接続失敗、タイムアウト、HTTP 429/5xx、明示的な枠の超過（402/422）の場合のみ順に切り替えます。配信開始後や空の HTTP 200 では切り替えません。タイムアウト時も元のサーバーで処理済みの可能性があります。 **信頼できる転送先のみ指定してください。各転送先に元の本文と Authorization または x-api-key が送られます。テレメトリはありません。** POST 送信後の切替には --shared-idempotency と信頼済み接続先で共有する Idempotency-Key が必要です。
 
-`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.9.0 リリースノート](docs/releases/v0.9.0.md)（双方向 Chat ↔ Messages とステートレス Responses 変換、SSE 検証、503 安全切替、正式署名 Android APK）
+`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.9.1 リリースノート](docs/releases/v0.9.1.md)（双方向 Chat ↔ Messages とステートレス Responses 変換、SSE 検証、503 安全切替、正式署名 Android APK）
 
 
 - **利用上限** — 本文のバイト数をリクエストごとに、合計バイト数と回数を X-Magpie-Task-Id ごとに制限します。HTTP 400 の error.message に変更すべき引数を示し、reason、estimate、limit を返します。
@@ -175,7 +177,7 @@ curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/inst
 magpie-rust --version
 ```
 
-必要に応じて表示された `export PATH=...` で `~/.local/bin` を追加してください。バージョン指定は `... | sh -s -- v0.9.0`
+必要に応じて表示された `export PATH=...` で `~/.local/bin` を追加してください。バージョン指定は `... | sh -s -- v0.9.1`
 
 Windows x86_64 — ZIP と .sha256 をダウンロードし、Get-FileHash で検証します。 [デプロイ手順](docs/deployment.md#install-a-github-release)
 
@@ -290,7 +292,7 @@ curl --fail http://127.0.0.1:8787/healthz
 <table><tr>
 <td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-ja-dark.png" />
-  <img src="docs/screenshots/app-dashboard-ja-light.png" alt="Magpie-Rust Desktop v0.9.0 の実際の画面（モックのステータスで描画。実際の課金リクエストではありません）：可逆なクライアント接続、フェイルオーバー履歴、タスク別上限、ローカルで拒否したリクエスト。" width="100%" />
+  <img src="docs/screenshots/app-dashboard-ja-light.png" alt="Magpie-Rust Desktop v0.9.1 の実際の画面（モックのステータスで描画。実際の課金リクエストではありません）：可逆なクライアント接続、フェイルオーバー履歴、タスク別上限、ローカルで拒否したリクエスト。" width="100%" />
 </picture></td>
 <td width="22%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
@@ -298,9 +300,9 @@ curl --fail http://127.0.0.1:8787/healthz
 </picture></td>
 </tr></table>
 
-<sub>Magpie-Rust Desktop v0.9.0 の実際の画面（モックのステータスで描画。実際の課金リクエストではありません）：可逆なクライアント接続、フェイルオーバー履歴、タスク別上限、ローカルで拒否したリクエスト。</sub>
+<sub>Magpie-Rust Desktop v0.9.1 の実際の画面（モックのステータスで描画。実際の課金リクエストではありません）：可逆なクライアント接続、フェイルオーバー履歴、タスク別上限、ローカルで拒否したリクエスト。</sub>
 
-[Magpie-Rust Desktop v0.9.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.9.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
+[Magpie-Rust Desktop v0.9.1](https://github.com/wnzai/magpie-rust/releases/tag/v0.9.1) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
 
 インストーラーは未署名のため、macOS Gatekeeper や Windows SmartScreen で警告が表示される場合があります。
 
@@ -351,7 +353,7 @@ Apple M5 で即時応答するローカルモックを使用。モデル処理�
 
 Apple M5 (10 コア) · macOS 26.5 · 4 KiB + `x-api-key` · 22 × Anthropic SSE
 
-**v0.4.x · 2026-12-22** · [v0.9.0 ↗](docs/releases/v0.9.0.md#local-verification)
+**v0.4.x · 2026-12-22** · [v0.9.1 ↗](docs/releases/v0.9.1.md#local-verification)
 
 | API | p50 直結 | p50 Magpie-Rust | p99 直結 | p99 Magpie-Rust | スループット (直結) | スループット (Magpie-Rust) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -360,7 +362,7 @@ Apple M5 (10 コア) · macOS 26.5 · 4 KiB + `x-api-key` · 22 × Anthropic SSE
 
 既定値で 200 回の予熱後に 2000 回逐次測定。スループットは 32 並列で 5 秒間測定します。既定では 2 秒に 4096 種類（約 2000 件/秒）を超えると拒否されるため重複判定を無効にします。 `--duplicate-window-ms 0` · `duplicate_tracker_capacity`
 
-v0.4.x · JSON +51 µs p50 · SSE +82 µs p50 · 15.3k / 7.4k req/s · RSS 3.6 → 5.8 MiB
+v0.4.x · JSON +51 µs p50 · SSE +82 µs p50 · 15.3k / 7.4k req/s · RSS 3.6 → 5.6 MiB
 
 ```sh
 cargo build --release --locked
@@ -438,7 +440,7 @@ cargo test --offline --locked
 <details>
 <summary><strong>Magpie と比べて、なぜ最小コアに絞っているのですか？</strong></summary>
 
-Magpie-Rust は `4.7 MiB` の純 Rust シングルバイナリ（待機時 RAM `3.8 MiB`、JSON `+61 µs` p50）として、上流のモデル ID と `/v1/models` を無加工で通す安全層に特化しています。陳腐化しやすいモデルカタログ、プラグイン市場、MCP Hub、自動分類器を持たないことで保守負担と障害点を最小限に抑えています。
+Magpie-Rust は `5.5 MiB` の純 Rust シングルバイナリ（待機時 RAM `4.6 MiB`、JSON `+61 µs` p50）として、上流のモデル ID と `/v1/models` を無加工で通す安全層に特化しています。陳腐化しやすいモデルカタログ、プラグイン市場、MCP Hub、自動分類器を持たないことで保守負担と障害点を最小限に抑えています。
 
 </details>
 
@@ -453,7 +455,7 @@ Claude Code・Codex・OpenCode は `429` を上流のレート制限と見なし
 
 | ドキュメント | 内容 |
 | --- | --- |
-| [リリースノート（`v0.9.0`）](docs/releases/v0.9.0.md) | 双方向ブリッジ、Responses SSE 検証、安全な 503 切替、署名済み Android APK |
+| [リリースノート（`v0.9.1`）](docs/releases/v0.9.1.md) | 双方向ブリッジ、Responses SSE 検証、安全な 503 切替、署名済み Android APK |
 | [変更履歴（CHANGELOG）](CHANGELOG.md) | バージョンごとの変更一覧 |
 | [アーキテクチャ](docs/architecture.md) | リクエスト経路、ガードレール、ブリッジ境界、一時停止ゲート |
 | [デプロイガイド](docs/deployment.md) | ビルド済みバイナリ、Docker Compose、ヘルスチェック、隔離オプション |
@@ -478,7 +480,7 @@ cargo fmt --check && cargo test --locked
 
 ## 関連プロジェクトと謝辞
 
-> **アップストリームへの謝辞：** 統合プランプール体験を切り開いた [@yetone](https://github.com/yetone) と 5.1万スターの **[yetone/magpie](https://github.com/yetone/magpie)** に深く感謝します。Magpie-Rust は独立した純 Rust 書き直しであり、22倍小型の `4.7 MiB` バイナリ、`5xx` 二重課金防止、タスク別ループ予算、スマホ緊急停止を提供します。
+> **アップストリームへの謝辞：** 統合プランプール体験を切り開いた [@yetone](https://github.com/yetone) と 5.1万スターの **[yetone/magpie](https://github.com/yetone/magpie)** に深く感謝します。Magpie-Rust は独立した純 Rust 書き直しであり、20倍小型の `5.5 MiB` バイナリ、`5xx` 二重課金防止、タスク別ループ予算、スマホ緊急停止を提供します。
 
 [@wnzai](https://github.com/wnzai) によるその他のツール：
 

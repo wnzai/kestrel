@@ -5,6 +5,24 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-24
+
+### Added
+
+- **LAN sharing & per-caller API keys/quotas (`magpie-rust share`, `magpie-rust key`)**:
+  - `magpie-rust share on [--listen 0.0.0.0:8787] [--require-key-local]`, `share off`, `share status` (off by default; prints detected LAN address on enable).
+  - `magpie-rust key add <name> [--daily-tokens N] [--monthly-usd X] [--models a,b]`, `key list`, `key remove`. Raw caller keys (`mgp_...`) are printed once on creation and stored strictly as SHA-256 hashes; verified with constant-time comparison and never written to logs.
+  - Non-loopback requests require a valid caller key (`401` if missing/invalid; loopback `127.0.0.1` is exempt unless `--require-key-local` is set). Exceeding daily token or monthly USD caps returns `429` with `limit_name`, `reset_at`, `reset_in_seconds`, and `Retry-After`. `quota` and `quota --json` add a **By Caller** summary.
+  - When LAN sharing is enabled, `GET /api/status` also requires a valid caller key for non-loopback requests (and locally if `--require-key-local` is set) and never exposes keys or hashes. The phone kill-switch keeps its separate LAN HTTPS pairing auth (`companion.py` on `:9443`).
+- **`pace` routing strategy (`routing=pace`)**: orders enabled group targets by `remaining_quota / seconds_until_reset` (highest first) using each provider's `--quota-limit <tokens>` and `--quota-reset daily|weekly|monthly` together with windowed usage from `UsageLedger`, burning accounts with more headroom or nearer reset first (distinct from `usage`, which ranks by lowest cumulative tokens).
+- **Published metrics CI guard (`docs/benchmarks.json` + `scripts/check-metrics.py`)**: validates Cargo version, arithmetic consistency, and every `MiB` and `×`/`倍`/`배` benchmark figure across all 8 READMEs, `site/index.html`, `site/languages.js`, and SVG banners in CI.
+
+### Changed
+
+- **Unified all published benchmark figures across 8 languages, banners, social preview, and website**: aligned on actual v0.9.1 macOS arm64 binary (`5.5 MiB`, `20×` smaller vs `yetone/magpie` `v0.1.7254` `111.1 MiB`), idle RSS (`4.6 MiB`), post-load RSS (`5.6 MiB`), and Desktop DMG (`6.1 MiB`, `7.4×` smaller vs `44.5 MiB`).
+- **Website & comparison table updates**: added **LAN sharing + per-caller quotas** and **`pace` routing** rows across all 8 READMEs and website, plus a localized **Privacy & Sharing** section in `site/index.html` and `site/languages.js`.
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 17 → 18, `versionName=0.9.1`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.9.1`.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added
