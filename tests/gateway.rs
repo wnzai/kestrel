@@ -818,7 +818,7 @@ fn first_run_errors_say_what_to_do() {
 
     let help = run_cli(&home, &["--help"]);
     let stdout = String::from_utf8_lossy(&help.stdout);
-    for text in ["init", "Quick start", "ANTHROPIC_BASE_URL"] {
+    for text in ["setup", "Start:", "Routing:", "Observe:", "Quick start"] {
         assert!(stdout.contains(text), "{stdout}");
     }
 

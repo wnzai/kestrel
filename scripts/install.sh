@@ -61,10 +61,10 @@ if [ -z "$tag" ]; then
     esac
 fi
 case "$tag" in
-    *[!v0-9.]*) fail "expected a stable release tag such as v0.8.1" ;;
+    *[!v0-9.]*) fail "expected a stable release tag such as v0.9.0" ;;
 esac
 printf '%s\n' "$tag" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+' ||
-    fail "expected a stable release tag such as v0.8.1"
+    fail "expected a stable release tag such as v0.9.0"
 
 work_dir=$(mktemp -d)
 pending=
@@ -152,4 +152,4 @@ case ":${PATH-}:" in
     *) printf '%s is not on your PATH. Add it, for example:\n  echo '\''export PATH="%s:$PATH"'\'' >> ~/.profile && export PATH="%s:$PATH"\n' \
         "$destination" "$destination" "$destination" ;;
 esac
-printf 'Next: magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY && magpie-rust claude deepseek/deepseek-chat && magpie-rust up\nSee `magpie-rust --help` (or `magpie-rust init --upstream <URL>` for single-upstream mode).\n'
+printf 'Next: magpie-rust setup\nSee `magpie-rust --help` for routing, privacy, pricing, and quota commands.\n'

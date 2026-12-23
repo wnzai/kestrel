@@ -6,6 +6,8 @@ mod gemini;
 mod ledger;
 mod legacy;
 mod paths;
+mod pricing;
+mod privacy;
 mod registry;
 mod routes;
 mod sessions;
@@ -14,6 +16,7 @@ mod sse;
 mod status;
 mod task;
 mod usage;
+mod wizard;
 
 use std::{
     collections::HashMap,
@@ -41,23 +44,49 @@ use sha2::{Digest, Sha256};
 
 const QUICK_START: &str = "\
 Quick start:
+  magpie-rust setup
   magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY
-  magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
   magpie-rust group add opus-pool models=anthropic/claude-opus-5-5,deepseek/deepseek-v4 routing=failover
   magpie-rust claude group/opus-pool
   magpie-rust up && magpie-rust doctor && magpie-rust quota
 
-Single-upstream mode:
-  magpie-rust init --upstream http://127.0.0.1:8080 && magpie-rust serve
-  ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
-
 Settings come from flags, then MAGPIE_RUST_* environment variables, then
 the config file (MAGPIE_RUST_CONFIG, default ~/.config/magpie-rust/magpie-rust.env).";
 
+const MAIN_HELP_TEMPLATE: &str = "\
+{about-with-newline}
+Usage: {usage}
+
+Start:
+  setup       Interactive first-run wizard (provider, agent, start, smoke test)
+  up          Start the configured gateway in the background
+  down        Stop the managed gateway
+
+Routing:
+  provider    Manage named upstream providers and multi-account pools
+  group       Manage failover, round-robin, and usage routing groups
+  claude      Bind Claude Code to <provider/model | group/name | passthrough>
+  codex       Bind Codex CLI to <provider/model | group/name | passthrough>
+  opencode    Bind OpenCode to <provider/model | group/name | passthrough>
+  gemini      Bind Gemini CLI to <provider/model | group/name | passthrough>
+  use         Bind an agent (`use <agent> <target>`) or activate a saved profile
+  save        Save current agent routes as a named scene profile
+  privacy     Toggle in-memory secret redaction (`on` / `off` / `status`)
+  price       View or override model pricing ($/M tokens) for quota costs
+
+Observe:
+  status      Show gateway status, privacy redactions, and connected clients
+  doctor      Diagnose port, config, upstream reachability, and client wiring
+  quota       Show tokens, USD cost, 429/503 counts, failovers, and redactions
+
+Options:
+{options}
+{after-help}";
+
 /// Pure-Rust multi-provider AI gateway for Claude Code, Codex, OpenCode, and Gemini CLI:
-/// provider pools, failover groups, cross-protocol bridges, request budgets, and usage ledger.
+/// provider pools, failover/usage groups, cross-protocol bridges, privacy redaction, and cost ledger.
 #[derive(Parser)]
-#[command(version, after_help = QUICK_START)]
+#[command(version, help_template = MAIN_HELP_TEMPLATE, after_help = QUICK_START)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -68,8 +97,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Interactive first-run setup wizard (also supports `--yes` for scripts and CI).
+    Setup(wizard::SetupArgs),
     /// Run the gateway in the foreground.
-    #[command(after_help = QUICK_START)]
+    #[command(hide = true, after_help = QUICK_START)]
     Serve(Config),
     /// Start the configured gateway in the background.
     Up,
@@ -81,10 +112,13 @@ enum Command {
         json: bool,
     },
     /// Write a config file plus Codex and OpenCode snippets that point at the gateway.
+    #[command(hide = true)]
     Init(setup::Init),
     /// Back up client files and set local API endpoints.
+    #[command(hide = true)]
     Connect(clients::Client),
     /// Restore client files if they have not changed since connect.
+    #[command(hide = true)]
     Disconnect(clients::Client),
     /// Diagnose client wiring, configuration, port and TCP reachability.
     Doctor {
@@ -102,6 +136,7 @@ enum Command {
         routes: routes::Routes,
     },
     /// Replace only the routing section of an existing configuration.
+    #[command(hide = true)]
     Configure {
         #[arg(long,value_parser=upstream_url)]
         upstream: Url,
@@ -113,7 +148,7 @@ enum Command {
         #[command(subcommand)]
         command: registry::ProviderCmd,
     },
-    /// Manage named failover / round-robin routing groups (`group/<name>`).
+    /// Manage named failover / round-robin / usage routing groups (`group/<name>`).
     Group {
         #[command(subcommand)]
         command: registry::GroupCmd,
@@ -131,11 +166,22 @@ enum Command {
     /// Shortcut: bind Gemini CLI to `<provider/model | group/name>` and wire losslessly.
     Gemini(registry::AgentShortcutArgs),
     /// Save, list, or switch full-stack agent routing scene profiles (`work`, `budget`, `local`, ...).
+    #[command(hide = true)]
     Profile {
         #[command(subcommand)]
         command: registry::ProfileCmd,
     },
-    /// Show real persisted usage, 429/503 counts, failovers, and tokens by provider, group, and agent.
+    /// Toggle in-memory privacy redaction (`on` / `off` / `status`).
+    Privacy {
+        #[command(subcommand)]
+        command: registry::PrivacyCmd,
+    },
+    /// View built-in model pricing or override rates (`price set <provider/model> --input $/M --output $/M`).
+    Price {
+        #[command(subcommand)]
+        command: pricing::PriceCmd,
+    },
+    /// Show real persisted usage, USD cost, 429/503 counts, failovers, tokens, and session redactions.
     Quota {
         #[arg(long)]
         json: bool,
@@ -205,6 +251,9 @@ struct Config {
     /// Explicit file path for persisting local Responses sessions (implies persistence).
     #[arg(long, env = "MAGPIE_RUST_SESSION_STORE_PATH")]
     session_store_path: Option<std::path::PathBuf>,
+    /// Enable in-memory privacy redaction (also controlled by `magpie-rust privacy on|off`).
+    #[arg(long, env = "MAGPIE_RUST_PRIVACY")]
+    privacy: bool,
 }
 
 fn upstream_url(input: &str) -> Result<Url, String> {
@@ -244,6 +293,13 @@ struct Gateway {
     registry: Arc<registry::RegistryStore>,
     usage_ledger: Arc<ledger::UsageLedger>,
     sessions: Arc<sessions::SessionStore>,
+    privacy: Arc<privacy::PrivacyVault>,
+}
+
+impl Gateway {
+    pub fn privacy_enabled(&self, reg: &registry::Registry) -> bool {
+        self.config.privacy || reg.privacy_enabled
+    }
 }
 
 pub fn run_cli(bin_name: &'static str) -> ExitCode {
@@ -356,8 +412,9 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             return fatal(
                 bin_name,
                 &format!(
-                    "no upstream configured. Run `{bin_name} init --upstream <URL>` to write {place}, \
-                     or add a provider with `{bin_name} provider add <name> ...`, \
+                    "no upstream configured. Run `{bin_name} setup` for interactive onboarding, \
+                     or `{bin_name} provider add <name> ...`, \
+                     or `{bin_name} init --upstream <URL>` to write {place}, \
                      or pass --upstream <URL>, or set MAGPIE_RUST_UPSTREAM."
                 ),
             );
@@ -373,10 +430,14 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Err(e) => fatal(bin_name, &e),
     };
     match cli.command {
+        Command::Setup(args) => done(wizard::run(args, cli.home)),
         Command::Up | Command::Down | Command::Status { .. } => {
             done(background::run(cli.command, cli.home).map_err(|e| e.to_string()))
         }
         Command::Connect(c) => {
+            eprintln!(
+                "Tip: use `{bin_name} <claude|codex|opencode|gemini> <target>` or `{bin_name} setup` instead of `connect`."
+            );
             let json = c.json;
             done(clients::run(cli.home, Some((c, true)), false, json))
         }
@@ -403,11 +464,21 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             }
             done(clients::run(cli.home, None, clients_only, json))
         }
-        Command::Configure { upstream, routes } => done(setup::configure(upstream, routes)),
-        Command::Init(args) => match setup::init(args) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => fatal(bin_name, &err),
-        },
+        Command::Configure { upstream, routes } => {
+            eprintln!(
+                "Tip: use `{bin_name} provider add` and `{bin_name} group add` (or `{bin_name} setup`) instead of `configure`."
+            );
+            done(setup::configure(upstream, routes))
+        }
+        Command::Init(args) => {
+            eprintln!(
+                "Tip: use `{bin_name} setup` (interactive) or `{bin_name} provider add` instead of `init`."
+            );
+            match setup::init(args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => fatal(bin_name, &err),
+            }
+        }
         Command::Provider { command } => done(registry::run_provider(command)),
         Command::Group { command } => done(registry::run_group(command)),
         Command::Use(args) => done(registry::run_use(args, cli.home)),
@@ -416,7 +487,14 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Command::Codex(args) => done(registry::run_agent_shortcut("codex", args, cli.home)),
         Command::Opencode(args) => done(registry::run_agent_shortcut("opencode", args, cli.home)),
         Command::Gemini(args) => done(registry::run_agent_shortcut("gemini", args, cli.home)),
-        Command::Profile { command } => done(registry::run_profile(command, cli.home)),
+        Command::Profile { command } => {
+            eprintln!(
+                "Tip: use `{bin_name} save <name>` and `{bin_name} use <name>` as shortcuts for `profile`."
+            );
+            done(registry::run_profile(command, cli.home))
+        }
+        Command::Privacy { command } => done(registry::run_privacy(command)),
+        Command::Price { command } => done(pricing::run_price(command)),
         Command::Quota { json, reset } => done(ledger::run_quota(json, reset)),
         Command::Serve(config) => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -446,12 +524,18 @@ async fn serve(
         Ok(listener) => listener,
         Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
             return Err(format!(
-                "{} is already in use, probably by another magpie-rust. Stop it, or pick a free port with --listen 127.0.0.1:<port> (or MAGPIE_RUST_LISTEN).",
+                "{} is already in use, probably by another magpie-rust. Run `magpie-rust down` to stop it, or pick a free port with `--listen 127.0.0.1:<port>` (or MAGPIE_RUST_LISTEN).",
                 config.listen
             )
             .into());
         }
-        Err(err) => return Err(format!("cannot listen on {}: {err}", config.listen).into()),
+        Err(err) => {
+            return Err(format!(
+                "cannot listen on {}: {err}. Try `--listen 127.0.0.1:8788` or run `magpie-rust doctor`.",
+                config.listen
+            )
+            .into());
+        }
     };
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -490,6 +574,7 @@ async fn serve(
         registry,
         usage_ledger,
         sessions,
+        privacy: Arc::new(privacy::PrivacyVault::new()),
     });
     eprintln!(
         "{}",
@@ -596,18 +681,18 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
             "already tracking {limit} tasks. Restart magpie-rust to clear task budgets, or send requests without X-Magpie-Task-Id."
         ),
         "upstream_connect_failed" => format!(
-            "could not connect to the upstream after {estimate} attempt(s). Check that --upstream is correct and the upstream is running."
+            "could not connect to the upstream after {estimate} attempt(s). Check --upstream or run `magpie-rust doctor` to verify reachability."
         ),
-        "upstream_request_failed" => "the upstream request failed before a response arrived. Check the upstream and the --upstream URL.".to_owned(),
-        "request_body_error" => "the request body could not be read.".to_owned(),
+        "upstream_request_failed" => "the upstream request failed before a response arrived. Run `magpie-rust doctor` to check upstream status and URLs.".to_owned(),
+        "request_body_error" => "the request body could not be read. Retry the request or check `magpie-rust status`.".to_owned(),
         "invalid_task_id" => "X-Magpie-Task-Id must be sent once, as 1-64 characters of A-Z, a-z, 0-9, '.', '_' or '-'.".to_owned(),
         "unsupported_sse_encoding" => "the upstream compressed an SSE stream, which Magpie-Rust cannot inspect. Disable compression on the upstream.".to_owned(),
-        "unknown_route_group" => "unknown routing group. Create it with `magpie-rust group add <name> --models ...`.".to_owned(),
-        "empty_route_group" => "routing group has no enabled provider targets.".to_owned(),
-        "provider_disabled" => "selected provider is disabled.".to_owned(),
-        "missing_provider_credential" => "cross-protocol target provider has no API key configured (use --api-key-env or --api-key on `provider add`).".to_owned(),
-        "passthrough_cross_protocol_blocked" => "passthrough providers only forward a client's own credentials to their matching same-protocol endpoint; never cross-protocol.".to_owned(),
-        "bridge_translation_failed" => "request could not be translated for the target provider protocol.".to_owned(),
+        "unknown_route_group" => "unknown routing group. Create it with `magpie-rust group add <name> --models ...` or inspect `magpie-rust group list`.".to_owned(),
+        "empty_route_group" => "routing group has no enabled provider targets. Check `magpie-rust group list` and `magpie-rust provider list`.".to_owned(),
+        "provider_disabled" => "selected provider is disabled. Re-enable it with `magpie-rust provider add <name> ...`.".to_owned(),
+        "missing_provider_credential" => "cross-protocol target provider has no API key configured. Run `magpie-rust provider add <name> --api-key-env <ENV>` or `magpie-rust setup`.".to_owned(),
+        "passthrough_cross_protocol_blocked" => "passthrough providers only forward a client's own credentials to their matching same-protocol endpoint; never cross-protocol. Configure an API-key provider with `magpie-rust provider add <name> --api-key-env <ENV>`.".to_owned(),
+        "bridge_translation_failed" => "request could not be translated for the target provider protocol. Check `magpie-rust provider list` and `magpie-rust doctor`.".to_owned(),
         other => other.to_owned(),
     };
     format!("Magpie-Rust: {text}")
@@ -1481,6 +1566,15 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         None
     };
 
+    let reg_snap = state.registry.snapshot();
+    let privacy_on = state.privacy_enabled(&reg_snap);
+    let body = if privacy_on && parts.method == Method::POST {
+        let (redacted, _n) = state.privacy.redact_request_json(&body);
+        redacted
+    } else {
+        body
+    };
+
     let replay = matches!(parts.method, Method::GET | Method::HEAD)
         || state.config.shared_idempotency
             && idem
@@ -1500,7 +1594,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             "/v1/messages" | "/v1/chat/completions" | "/v1/responses"
         ) || gemini_route.is_some())
     {
-        let reg = state.registry.snapshot();
+        let reg = &reg_snap;
         let normalized_model = request_model.as_deref().map(|m| {
             m.strip_prefix("magpie-rust/")
                 .or_else(|| m.strip_prefix("magpie/"))
@@ -1534,7 +1628,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         };
 
         if let Some(spec) = target_spec {
-            match state.registry.resolve(&spec) {
+            match state
+                .registry
+                .resolve_with_usage(&spec, Some(&state.usage_ledger))
+            {
                 Err(reason) => {
                     log(route, REJECTED, estimate, 0, Some(reason));
                     return failure(REJECTED, reason, 0, 0, "routes");
@@ -1644,6 +1741,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     model: Some(cand.model.clone()),
                     route: public_path(route).to_owned(),
                     input_bytes: estimate,
+                    price: pricing::resolve_price(
+                        &reg_snap.pricing_overrides,
+                        &cand.provider_name,
+                        Some(cand.model.as_str()),
+                    ),
                 };
                 attempts += 1;
                 local_attempts += 1;
@@ -2112,6 +2214,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 model: request_model.clone(),
                                 route: public_path(route).to_owned(),
                                 input_bytes: estimate,
+                                price: None,
                             };
                             state.usage_ledger.record_failover(&ctx, 504);
                             state
@@ -2168,6 +2271,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 model: request_model.clone(),
                                 route: public_path(route).to_owned(),
                                 input_bytes: estimate,
+                                price: None,
                             };
                             state.usage_ledger.record_failover(&ctx, status_code);
                             state.history.lock().unwrap().change(target, next, reason);
@@ -2200,6 +2304,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 model: request_model.clone(),
                                 route: public_path(route).to_owned(),
                                 input_bytes: estimate,
+                                price: None,
                             };
                             state.usage_ledger.record_failover(&ctx, 502);
                             state.history.lock().unwrap().change(
@@ -2253,6 +2358,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     }
                 }
             };
+            let price = pricing::resolve_price(
+                &reg_snap.pricing_overrides,
+                &final_target,
+                request_model.as_deref(),
+            );
             let ctx = ledger::RecordContext {
                 provider: final_target,
                 group: None,
@@ -2260,6 +2370,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 model: request_model.clone(),
                 route: public_path(route).to_owned(),
                 input_bytes: estimate,
+                price,
             };
             (
                 resp,
@@ -2359,15 +2470,16 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
 
     let no_body = parts.method == Method::HEAD
         || matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
+    let restore_privacy = privacy_on && state.privacy.has_entries();
+    let inspect_json =
+        !no_body && identity && (media_type == "application/json" || media_type.ends_with("+json"));
     let expected_bytes = if no_body {
         Some(0)
-    } else if is_sse || translating {
+    } else if is_sse || translating || (restore_privacy && inspect_json) {
         None
     } else {
         upstream.content_length()
     };
-    let inspect_json =
-        !no_body && identity && (media_type == "application/json" || media_type.ends_with("+json"));
     let mut report = usage::Report::new(
         route,
         status,
@@ -2394,24 +2506,34 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             sse::Mode::Default
         };
         let events = sse::validated(upstream.bytes_stream(), sse_mode, report_error);
+        let vault = restore_privacy.then(|| Arc::clone(&state.privacy));
+        macro_rules! finish_sse {
+            ($stream:expr) => {
+                if let Some(v) = vault {
+                    response_stream(privacy::restore_sse_stream($stream, v), report)
+                } else {
+                    response_stream($stream, report)
+                }
+            };
+        }
         match active_mode {
-            Some(bridge::Mode::MessagesToChat) => response_stream(bridge::stream(events), report),
+            Some(bridge::Mode::MessagesToChat) => finish_sse!(bridge::stream(events)),
             Some(bridge::Mode::MessagesToResponses) => {
-                response_stream(bridge::messages_from_responses_stream(events), report)
+                finish_sse!(bridge::messages_from_responses_stream(events))
             }
             Some(bridge::Mode::ChatToMessages) => {
-                response_stream(bridge::chat_stream(events, active_include_usage), report)
+                finish_sse!(bridge::chat_stream(events, active_include_usage))
             }
             Some(bridge::Mode::ResponsesToMessages) => {
-                response_stream(bridge::responses_stream(events), report)
+                finish_sse!(bridge::responses_stream(events))
             }
             Some(bridge::Mode::GeminiToMessages) => {
-                response_stream(gemini::from_anthropic_stream(events), report)
+                finish_sse!(gemini::from_anthropic_stream(events))
             }
             Some(bridge::Mode::GeminiToChat) => {
-                response_stream(gemini::from_openai_chat_stream(events), report)
+                finish_sse!(gemini::from_openai_chat_stream(events))
             }
-            None => response_stream(events, report),
+            None => finish_sse!(events),
         }
     } else if let Some(mode) = active_mode {
         let translated = match mode {
@@ -2434,10 +2556,33 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             );
             return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
         };
+        let bytes = if restore_privacy {
+            state.privacy.restore_json_bytes(&bytes)
+        } else {
+            bytes
+        };
         response_stream(
             futures_util::stream::iter([Ok::<_, std::io::Error>(usage::Chunk::from(bytes))]),
             report,
         )
+    } else if restore_privacy && inspect_json {
+        headers.remove(header::CONTENT_LENGTH);
+        match privacy::restore_json_response(upstream, Arc::clone(&state.privacy)).await {
+            Ok(bytes) => response_stream(
+                futures_util::stream::iter([Ok::<_, std::io::Error>(usage::Chunk::from(bytes))]),
+                report,
+            ),
+            Err(_) => {
+                report_error("upstream_body_error");
+                return failure(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_request_failed",
+                    attempts.into(),
+                    attempts.into(),
+                    "attempts",
+                );
+            }
+        }
     } else {
         response_stream(
             upstream.bytes_stream().map(move |result| {

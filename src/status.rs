@@ -250,6 +250,7 @@ pub async fn handler(
         "agent_routes": registry.agent_routes,
         "usage_ledger": state.usage_ledger.status_json(),
         "sessions": state.sessions.stats_json(),
+        "privacy": state.privacy.stats_json(state.privacy_enabled(&registry)),
     });
     ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }

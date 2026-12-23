@@ -8,16 +8,17 @@ use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
     io::{self, Write},
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 
-use crate::setup;
+use crate::{pricing, setup};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Bucket {
@@ -37,6 +38,10 @@ pub struct Bucket {
     pub estimated: bool,
     pub input_bytes: u64,
     pub output_bytes: u64,
+    #[serde(default)]
+    pub cost_usd: f64,
+    #[serde(default)]
+    pub unpriced_requests: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_unix_ms: Option<u128>,
 }
@@ -72,6 +77,14 @@ impl Bucket {
         }
         self.input_bytes = self.input_bytes.saturating_add(ev.input_bytes);
         self.output_bytes = self.output_bytes.saturating_add(ev.output_bytes);
+        self.cost_usd += ev.cost_usd;
+        if !ev.priced
+            && (200..300).contains(&ev.status)
+            && !ev.failed
+            && (ev.input_tokens > 0 || ev.output_tokens > 0)
+        {
+            self.unpriced_requests = self.unpriced_requests.saturating_add(1);
+        }
         self.last_seen_unix_ms = Some(ev.time_unix_ms);
     }
 }
@@ -82,6 +95,8 @@ pub struct LedgerSnapshot {
     pub by_provider: BTreeMap<String, Bucket>,
     pub by_group: BTreeMap<String, Bucket>,
     pub by_agent: BTreeMap<String, Bucket>,
+    #[serde(default)]
+    pub by_target: BTreeMap<String, Bucket>,
 }
 
 impl LedgerSnapshot {
@@ -92,6 +107,13 @@ impl LedgerSnapshot {
                 .entry(ev.provider.clone())
                 .or_default()
                 .apply_event(ev);
+            if let Some(model) = ev.model.as_deref().filter(|s| !s.is_empty()) {
+                let target_key = format!("{}/{model}", ev.provider);
+                self.by_target
+                    .entry(target_key)
+                    .or_default()
+                    .apply_event(ev);
+            }
         }
         if let Some(group) = ev.group.as_deref().filter(|s| !s.is_empty()) {
             self.by_group
@@ -129,6 +151,10 @@ pub struct UsageEvent {
     pub estimated_output_tokens: u64,
     #[serde(default)]
     pub estimated: bool,
+    #[serde(default)]
+    pub cost_usd: f64,
+    #[serde(default)]
+    pub priced: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +165,7 @@ pub struct RecordContext {
     pub model: Option<String>,
     pub route: String,
     pub input_bytes: u64,
+    pub price: Option<pricing::ModelPrice>,
 }
 
 /// Estimates tokens from byte length (~4 bytes per token) when upstream omits usage.
@@ -187,6 +214,8 @@ impl UsageLedger {
             estimated_input_tokens: 0,
             estimated_output_tokens: 0,
             estimated: false,
+            cost_usd: 0.0,
+            priced: true,
         };
         self.record_event(ev);
     }
@@ -218,6 +247,14 @@ impl UsageLedger {
             None => (0, 0),
         };
         let estimated = estimated_input_tokens > 0 || estimated_output_tokens > 0;
+        let (cost_usd, priced) = if should_estimate && (input_tokens > 0 || output_tokens > 0) {
+            match ctx.price {
+                Some(p) => (p.cost_usd(input_tokens, output_tokens), true),
+                None => (0.0, false),
+            }
+        } else {
+            (0.0, true)
+        };
         let ev = UsageEvent {
             time_unix_ms: now_ms(),
             provider: ctx.provider.clone(),
@@ -235,8 +272,20 @@ impl UsageLedger {
             estimated_input_tokens,
             estimated_output_tokens,
             estimated,
+            cost_usd,
+            priced,
         };
         self.record_event(ev);
+    }
+
+    /// Returns `(total_tokens, total_requests)` for `<provider>/<model>` (used by `usage` routing).
+    pub fn target_usage(&self, provider: &str, model: &str) -> (u64, u64) {
+        let guard = self.inner.lock().expect("usage ledger poisoned");
+        let key = format!("{provider}/{model}");
+        if let Some(b) = guard.by_target.get(&key) {
+            return (b.input_tokens.saturating_add(b.output_tokens), b.requests);
+        }
+        (0, 0)
     }
 
     fn record_event(&self, ev: UsageEvent) {
@@ -264,10 +313,48 @@ impl UsageLedger {
             "by_provider": snap.by_provider,
             "by_group": snap.by_group,
             "by_agent": snap.by_agent,
+            "by_target": snap.by_target,
             "jsonl_path": self.jsonl_path.as_ref().map(|p| p.display().to_string()),
             "state_path": self.state_path.as_ref().map(|p| p.display().to_string()),
         })
     }
+}
+
+/// Best-effort probe of running gateway's `/api/status` to read in-memory privacy stats.
+pub fn query_live_privacy() -> Option<Value> {
+    let addr: SocketAddr = std::env::var("MAGPIE_RUST_LISTEN")
+        .unwrap_or_else(|_| "127.0.0.1:8787".into())
+        .parse()
+        .ok()?;
+    if !addr.ip().is_loopback() {
+        return None;
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_millis(250))
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        let resp = client
+            .get(format!("http://{addr}/api/status"))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let data: Value = serde_json::from_slice(&resp.bytes().await.ok()?).ok()?;
+        let privacy = data.get("privacy")?.clone();
+        if privacy.is_object() {
+            Some(privacy)
+        } else {
+            None
+        }
+    })
 }
 
 pub fn ledger_dir() -> Option<PathBuf> {
@@ -324,7 +411,7 @@ fn now_ms() -> u128 {
 }
 
 pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
-    crate::registry::load()?;
+    let reg = crate::registry::load()?;
     let dir = ledger_dir();
     let jsonl = dir.as_ref().map(|d| d.join("usage.jsonl"));
     let state = dir.as_ref().map(|d| d.join("usage-state.json"));
@@ -338,12 +425,23 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
         return Ok(());
     }
     let snap = load_snapshot(state.as_deref(), jsonl.as_deref());
+    let live_privacy = query_live_privacy();
+    let privacy_json = live_privacy.clone().unwrap_or_else(|| {
+        json!({
+            "enabled": reg.privacy_enabled,
+            "redacted_count": 0,
+            "restored_count": 0,
+            "unique_values": 0,
+        })
+    });
     if as_json {
         let out = json!({
             "totals": snap.totals,
             "by_provider": snap.by_provider,
             "by_group": snap.by_group,
             "by_agent": snap.by_agent,
+            "by_target": snap.by_target,
+            "privacy": privacy_json,
             "jsonl_path": jsonl.as_ref().map(|p| p.display().to_string()),
             "state_path": state.as_ref().map(|p| p.display().to_string()),
         });
@@ -357,8 +455,18 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
     let print_section = |title: &str, rows: Vec<(&str, &Bucket)>| {
         println!("{title}");
         println!(
-            "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>11} {:>11} {:>6}",
-            "NAME", "REQ", "OK", "ERR", "429", "503", "FAILOVER", "IN TOK", "OUT TOK", "EST"
+            "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>11} {:>11} {:>11} {:>5}",
+            "NAME",
+            "REQ",
+            "OK",
+            "ERR",
+            "429",
+            "503",
+            "FAILOVER",
+            "IN TOK",
+            "OUT TOK",
+            "COST",
+            "EST"
         );
         if rows.is_empty() {
             println!("  (no traffic recorded)");
@@ -375,13 +483,20 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
             } else {
                 b.output_tokens.to_string()
             };
+            let cost_str = if b.unpriced_requests > 0 && b.cost_usd == 0.0 {
+                "-".to_owned()
+            } else if b.unpriced_requests > 0 {
+                format!("{}*", pricing::format_usd(b.cost_usd))
+            } else {
+                pricing::format_usd(b.cost_usd)
+            };
             let est_label = if b.estimated || b.estimated_requests > 0 {
                 format!("{}", b.estimated_requests.max(1))
             } else {
                 "-".to_owned()
             };
             println!(
-                "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>11} {:>11} {:>6}",
+                "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>11} {:>11} {:>11} {:>5}",
                 name,
                 b.requests,
                 b.success,
@@ -391,6 +506,7 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
                 b.failovers,
                 in_tok,
                 out_tok,
+                cost_str,
                 est_label
             );
         }
@@ -415,9 +531,28 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
         "By Agent:",
         snap.by_agent.iter().map(|(k, v)| (k.as_str(), v)).collect(),
     );
+    println!();
+    let priv_enabled = privacy_json["enabled"].as_bool().unwrap_or(false);
+    let priv_redacted = privacy_json["redacted_count"].as_u64().unwrap_or(0);
+    let priv_restored = privacy_json["restored_count"].as_u64().unwrap_or(0);
+    if priv_enabled {
+        if live_privacy.is_some() {
+            println!(
+                "Privacy (this session): ON  ({priv_redacted} redacted, {priv_restored} restored; in-memory only)"
+            );
+        } else {
+            println!("Privacy (this session): ON  (gateway stopped — start with `magpie-rust up`)");
+        }
+    } else {
+        println!("Privacy (this session): OFF (enable with `magpie-rust privacy on`)");
+    }
     if snap.totals.estimated || snap.totals.estimated_requests > 0 {
-        println!();
         println!("Note: ~ indicates bytes/4 estimated tokens where upstream omitted usage.");
+    }
+    if snap.totals.unpriced_requests > 0 {
+        println!(
+            "Note: * or - includes unpriced models. Override rates with `magpie-rust price set <provider/model> --input $/M --output $/M`."
+        );
     }
     Ok(())
 }
@@ -437,6 +572,7 @@ mod tests {
             model: Some("claude-opus-5-5".into()),
             route: "/v1/messages".into(),
             input_bytes: 120,
+            price: pricing::resolve_price(&BTreeMap::new(), "anthropic", Some("claude-opus-5-5")),
         };
         ledger.record_failover(&fail_ctx, 429);
 
@@ -447,6 +583,7 @@ mod tests {
             model: Some("gpt-5.2".into()),
             route: "/v1/messages".into(),
             input_bytes: 120,
+            price: pricing::resolve_price(&BTreeMap::new(), "openai", Some("gpt-5.2")),
         };
         ledger.record_completion(&ok_ctx, 200, false, 400, Some(50), Some(120));
 

@@ -181,6 +181,7 @@ impl Provider {
 pub enum GroupStrategy {
     Failover,
     RoundRobin,
+    Usage,
 }
 
 impl GroupStrategy {
@@ -188,6 +189,7 @@ impl GroupStrategy {
         match self {
             Self::Failover => "failover",
             Self::RoundRobin => "round-robin",
+            Self::Usage => "usage",
         }
     }
 }
@@ -280,6 +282,10 @@ pub struct Registry {
     pub profiles: BTreeMap<String, Profile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_profile: Option<String>,
+    #[serde(default)]
+    pub privacy_enabled: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pricing_overrides: BTreeMap<String, crate::pricing::ModelPrice>,
 }
 
 impl Default for Registry {
@@ -291,6 +297,8 @@ impl Default for Registry {
             agent_routes: BTreeMap::new(),
             profiles: BTreeMap::new(),
             active_profile: None,
+            privacy_enabled: false,
+            pricing_overrides: BTreeMap::new(),
         }
     }
 }
@@ -424,10 +432,18 @@ impl RegistryStore {
     }
 
     /// Resolves a `group/<name>` or `<provider>/<model>` spec into ordered candidates.
-    /// Returns `Ok(Some((candidates, is_group)))` when matched in the registry,
-    /// `Ok(None)` when the spec doesn't match any configured provider/group (passthrough),
-    /// or `Err(reason)` when an explicit `group/<name>` does not exist or has no enabled targets.
+    #[cfg(test)]
     pub fn resolve(&self, spec: &str) -> Result<Option<(Vec<Candidate>, bool)>, &'static str> {
+        self.resolve_with_usage(spec, None)
+    }
+
+    /// Resolves a `group/<name>` or `<provider>/<model>` spec into ordered candidates,
+    /// using the live usage ledger when the group strategy is `usage` (least-used first).
+    pub fn resolve_with_usage(
+        &self,
+        spec: &str,
+        usage: Option<&crate::ledger::UsageLedger>,
+    ) -> Result<Option<(Vec<Candidate>, bool)>, &'static str> {
         let reg = self.snapshot();
         if let Some(group_name) = spec.strip_prefix("group/") {
             let Some(group) = reg.groups.get(group_name) else {
@@ -468,6 +484,22 @@ impl RegistryStore {
                     (0..len)
                         .map(|offset| enabled_targets[(start + offset) % len])
                         .collect()
+                }
+                GroupStrategy::Usage => {
+                    // Order least-used target first (lowest total tokens, tie-broken by
+                    // lowest request count, then configured declaration order).
+                    let mut indexed: Vec<(usize, u64, u64, &GroupTarget)> = enabled_targets
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, target)| {
+                            let (tokens, reqs) = usage
+                                .map(|u| u.target_usage(&target.provider, &target.model))
+                                .unwrap_or((0, 0));
+                            (i, tokens, reqs, target)
+                        })
+                        .collect();
+                    indexed.sort_by_key(|&(idx, tokens, reqs, _)| (tokens, reqs, idx));
+                    indexed.into_iter().map(|(_, _, _, t)| t).collect()
                 }
             };
             let candidates = ordered
@@ -607,9 +639,100 @@ pub fn validate_agent(agent: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "unknown agent '{agent}': expected one of {}",
+            "unknown agent '{agent}': expected one of {}. Example: `magpie-rust claude <provider/model>`",
             AGENTS.join(", ")
         ))
+    }
+}
+
+#[derive(Subcommand)]
+pub enum PrivacyCmd {
+    /// Enable in-memory privacy redaction for outgoing requests and restoration for replies.
+    On,
+    /// Disable privacy redaction.
+    Off,
+    /// Show whether privacy redaction is enabled and how many values were redacted this session.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub fn run_privacy(cmd: PrivacyCmd) -> Result<(), String> {
+    match cmd {
+        PrivacyCmd::On => {
+            let mut reg = load()?;
+            reg.privacy_enabled = true;
+            save(&reg)?;
+            println!(
+                "Privacy redaction enabled (in-memory only; original values never touch disk)."
+            );
+            println!(
+                "Next: check `magpie-rust status` or `magpie-rust quota` to see redaction counts."
+            );
+            Ok(())
+        }
+        PrivacyCmd::Off => {
+            let mut reg = load()?;
+            reg.privacy_enabled = false;
+            save(&reg)?;
+            println!("Privacy redaction disabled.");
+            Ok(())
+        }
+        PrivacyCmd::Status { json: as_json } => {
+            let reg = load()?;
+            let live = crate::ledger::query_live_privacy();
+            let env_forced = std::env::var("MAGPIE_RUST_PRIVACY").ok().is_some_and(|v| {
+                matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "on" | "yes"
+                )
+            });
+            let enabled = live
+                .as_ref()
+                .and_then(|v| v["enabled"].as_bool())
+                .unwrap_or(reg.privacy_enabled || env_forced);
+            let redacted = live
+                .as_ref()
+                .and_then(|v| v["redacted_count"].as_u64())
+                .unwrap_or(0);
+            let restored = live
+                .as_ref()
+                .and_then(|v| v["restored_count"].as_u64())
+                .unwrap_or(0);
+            let unique = live
+                .as_ref()
+                .and_then(|v| v["unique_values"].as_u64())
+                .unwrap_or(0);
+            if as_json {
+                let out = json!({
+                    "enabled": enabled,
+                    "gateway_running": live.is_some(),
+                    "redacted_count": redacted,
+                    "restored_count": restored,
+                    "unique_values": unique,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+                );
+                return Ok(());
+            }
+            if enabled {
+                if live.is_some() {
+                    println!(
+                        "Privacy redaction: ON  (this session: {redacted} redactions, {restored} restorations, {unique} unique values in memory)"
+                    );
+                } else {
+                    println!(
+                        "Privacy redaction: ON  (gateway stopped — start with `magpie-rust up`)"
+                    );
+                }
+            } else {
+                println!("Privacy redaction: OFF  (enable with `magpie-rust privacy on`)");
+            }
+            Ok(())
+        }
     }
 }
 
@@ -676,7 +799,7 @@ pub struct ProviderAddArgs {
 
 #[derive(Subcommand)]
 pub enum GroupCmd {
-    /// Add or update a named routing group with failover or round-robin strategy.
+    /// Add or update a named routing group with failover, round-robin, or usage strategy.
     Add(GroupAddArgs),
     /// List configured routing groups.
     List {
@@ -694,10 +817,10 @@ pub struct GroupAddArgs {
     /// Ordered comma-separated `provider/model` targets (e.g. `anthropic/claude-opus-5-5,openai/gpt-5.2`).
     #[arg(long, alias = "targets", value_delimiter = ',')]
     pub models: Vec<String>,
-    /// Routing strategy across targets in the group (`failover` or `round-robin`).
+    /// Routing strategy across targets in the group (`failover`, `round-robin`, or `usage`).
     #[arg(long, alias = "routing", value_enum)]
     pub strategy: Option<GroupStrategy>,
-    /// Optional yetone/magpie-style arguments (`models=a,b`, `routing=failover|round-robin`).
+    /// Optional yetone/magpie-style arguments (`models=a,b`, `routing=failover|round-robin|usage`).
     #[arg(value_name = "SPEC")]
     pub specs: Vec<String>,
 }
@@ -901,7 +1024,9 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
         } => {
             let reg = load()?;
             let Some(p) = reg.providers.get(&name) else {
-                return Err(format!("provider '{name}' not found"));
+                return Err(format!(
+                    "provider '{name}' not found. Run `magpie-rust provider list` or `magpie-rust provider add {name} ...`."
+                ));
             };
             let val = p.public_json();
             if as_json {
@@ -920,7 +1045,9 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
         ProviderCmd::Remove { name } => {
             let mut reg = load()?;
             if reg.providers.remove(&name).is_none() {
-                return Err(format!("provider '{name}' not found"));
+                return Err(format!(
+                    "provider '{name}' not found. Run `magpie-rust provider list` to see configured providers."
+                ));
             }
             save(&reg)?;
             println!("Removed provider '{name}'");
@@ -953,9 +1080,11 @@ pub fn run_group(cmd: GroupCmd) -> Result<(), String> {
                     strategy = Some(match rest.trim().to_ascii_lowercase().as_str() {
                         "failover" => GroupStrategy::Failover,
                         "round-robin" | "round_robin" | "rr" => GroupStrategy::RoundRobin,
+                        "usage" | "least-used" | "least_used" => GroupStrategy::Usage,
                         other => {
                             return Err(format!(
-                                "invalid routing strategy '{other}': expected 'failover' or 'round-robin'"
+                                "invalid routing strategy '{other}': expected 'failover', 'round-robin', or 'usage'. Example: `magpie-rust group add {} models=... routing=usage`",
+                                args.name
                             ));
                         }
                     });
@@ -968,7 +1097,7 @@ pub fn run_group(cmd: GroupCmd) -> Result<(), String> {
                     }
                 } else {
                     return Err(format!(
-                        "unrecognized group argument '{spec}': use --models a,b / models=a,b and --strategy / routing=failover|round-robin"
+                        "unrecognized group argument '{spec}': use --models a,b / models=a,b and --strategy / routing=failover|round-robin|usage"
                     ));
                 }
             }
@@ -1047,7 +1176,9 @@ pub fn run_group(cmd: GroupCmd) -> Result<(), String> {
             let mut reg = load()?;
             let clean = name.strip_prefix("group/").unwrap_or(&name);
             if reg.groups.remove(clean).is_none() {
-                return Err(format!("group '{clean}' not found"));
+                return Err(format!(
+                    "group '{clean}' not found. Run `magpie-rust group list` to see configured groups."
+                ));
             }
             save(&reg)?;
             println!("Removed group 'group/{clean}'");
@@ -1215,7 +1346,9 @@ pub fn run_profile(cmd: ProfileCmd, home: Option<PathBuf>) -> Result<(), String>
         ProfileCmd::Use { name, no_wire } => {
             let mut reg = load()?;
             let Some(profile) = reg.profiles.get(&name).cloned() else {
-                return Err(format!("profile '{name}' not found"));
+                return Err(format!(
+                    "profile '{name}' not found. Run `magpie-rust save {name}` first or check `magpie-rust profile list`."
+                ));
             };
             for target in profile.agent_routes.values() {
                 reg.validate_target_spec(target)?;
@@ -1277,7 +1410,9 @@ pub fn run_profile(cmd: ProfileCmd, home: Option<PathBuf>) -> Result<(), String>
         ProfileCmd::Remove { name } => {
             let mut reg = load()?;
             if reg.profiles.remove(&name).is_none() {
-                return Err(format!("profile '{name}' not found"));
+                return Err(format!(
+                    "profile '{name}' not found. Run `magpie-rust profile list` to see saved profiles."
+                ));
             }
             if reg.active_profile.as_deref() == Some(name.as_str()) {
                 reg.active_profile = None;

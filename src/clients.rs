@@ -278,12 +278,12 @@ impl File {
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
                 return Err(io::Error::other(
-                    "configuration or backup changed; review .magpie-rust.bak before restoring",
+                    "configuration or backup changed; review .magpie-rust.bak and run `magpie-rust doctor` before restoring",
                 ));
             }
             if connect && self.meta.as_ref().unwrap()["listen"] != addr.to_string() {
                 return Err(io::Error::other(
-                    "disconnect before changing the gateway address",
+                    "run `magpie-rust disconnect all` before changing the gateway address",
                 ));
             }
             return Ok((!connect).then(Vec::new));
@@ -646,7 +646,7 @@ pub fn report(
             report["fixes"]
                 .as_array_mut()
                 .unwrap()
-                .push(json!("magpie-rust serve --listen 127.0.0.1:8788"));
+                .push(json!("magpie-rust down  # or use --listen 127.0.0.1:8788"));
         }
         let registry_error = crate::registry::load().err();
         if let Some(err) = &registry_error {
@@ -687,13 +687,13 @@ pub fn report(
         } else {
             report["configured"] = json!(false);
             if registry_error.is_none() {
-                report["fixes"].as_array_mut().unwrap().push(json!(
-                    "magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY"
-                ));
                 report["fixes"]
                     .as_array_mut()
                     .unwrap()
-                    .push(json!("magpie-rust init --upstream http://127.0.0.1:8080"));
+                    .push(json!("magpie-rust setup"));
+                report["fixes"].as_array_mut().unwrap().push(json!(
+                    "magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY"
+                ));
             }
         }
     }

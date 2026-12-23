@@ -40,6 +40,7 @@ pub const KEYS: &[&str] = &[
     "MAGPIE_RUST_SESSION_MAX_ENTRIES",
     "MAGPIE_RUST_PERSIST_SESSIONS",
     "MAGPIE_RUST_SESSION_STORE_PATH",
+    "MAGPIE_RUST_PRIVACY",
 ];
 
 pub use crate::paths::config_path;
@@ -235,8 +236,15 @@ Next:
 }
 
 pub fn configure(upstream: Url, routes: crate::routes::Routes) -> Result<(), String> {
-    let path = config_path().ok_or("missing config path")?;
-    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let path = config_path().ok_or(
+        "missing config path. Set HOME or MAGPIE_RUST_CONFIG, or run `magpie-rust setup`.",
+    )?;
+    let text = fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "cannot read {}: {e}. Run `magpie-rust setup` or `magpie-rust init --upstream <URL>` first.",
+            path.display()
+        )
+    })?;
     let mut lines = String::new();
     for line in text.lines() {
         let parsed = parse(line)?;

@@ -98,11 +98,10 @@
     <text x="29" y="19.5" class="mono" font-size="11.5" font-weight="600" fill="#0A0A0A">PURE RUST</text>
     <text x="104" y="19.5" class="sans" font-size="11.5" font-weight="500" fill="#64748B">· API-key seatbelt · 22× smaller</text>
 
-    <!-- Display Wordmark -->
-    <g transform="translate(0 50) scale(0.21875)" aria-hidden="true"><rect width="256" height="256" rx="56" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="6.86"/><g transform="translate(4.71 7.90) scale(0.7967)"><g transform="rotate(10 128 128)"><path d="M154.7 119.5 L219.4 180.2 L211.2 191.5 L133.5 148.7 Z" fill="#0B0B0E"/><path d="M158.8 113.9 L255.6 191.6 L247.4 202.9 L143.5 134.9 Z" fill="#0B0B0E"/><path d="M178.8 154.4 L214.4 180.2" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/><path d="M251.5 197.3 L287.3 201.0" stroke="#0B0B0E" stroke-width="8" stroke-linecap="round"/><path d="M251.5 197.3 L283.9 220.8" stroke="#F74C00" stroke-width="8" stroke-linecap="round"/><path d="M251.5 197.3 L266.1 230.2" stroke="#0B0B0E" stroke-width="8" stroke-linecap="round"/><path d="M76 56 C104 56 128 72 142 94 C146 101 150 106 169.6 122.9 L145.7 155.7 C146 150 128 156 108 156 C82 156 60 142 50 120 C44 106 46 90 52 80 Z" fill="#0B0B0E"/><circle cx="70" cy="80" r="26" fill="#0B0B0E"/><path d="M47 70 L24 83 L48 94 Z" fill="#0B0B0E"/><path d="M60 122 C84 130 118 132 152 124 C144 140 128 148 106 148 C84 148 68 138 60 122 Z" fill="#FFFFFF"/><path d="M98 86 C114 86 128 96 136 110 C120 108 106 100 98 86 Z" fill="#FFFFFF"/><circle cx="64" cy="75" r="4.5" fill="#FFFFFF"/></g></g></g>
-    <text x="72" y="96" class="sans" font-size="60" font-weight="800" fill="#0A0A0A" letter-spacing="-2.8">Magpie-Rust</text>
-    <text x="0" y="132" class="sans" font-size="19.5" font-weight="600" fill="#334155" letter-spacing="-0.4">The 4.7 MiB seatbelt for API-key coding agents.</text>
-    <text x="0" y="159" class="sans" font-size="14" fill="#64748B">429 auto-failover · OpenAI ↔ Anthropic bridge · anti-loop budgets · phone kill-switch</text>
+    <!-- Display Selling-Point Numbers (no duplicate H1) -->
+    <text x="0" y="96" class="sans" font-size="46" font-weight="800" fill="#0A0A0A" letter-spacing="-2.0">22× Smaller · +61 µs</text>
+    <text x="0" y="132" class="sans" font-size="18.5" font-weight="600" fill="#334155" letter-spacing="-0.3">Pure-Rust seatbelt for API-key coding agents.</text>
+    <text x="0" y="159" class="sans" font-size="13.5" fill="#64748B">429 &amp; usage routing · privacy redaction · cost ledger · phone kill-switch</text>
 
     <!-- Spec Metric Strip -->
     <g transform="translate(0, 188)">
