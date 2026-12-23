@@ -41,6 +41,8 @@ pub const KEYS: &[&str] = &[
     "MAGPIE_RUST_PERSIST_SESSIONS",
     "MAGPIE_RUST_SESSION_STORE_PATH",
     "MAGPIE_RUST_PRIVACY",
+    "MAGPIE_RUST_SHARE",
+    "MAGPIE_RUST_REQUIRE_KEY_LOCAL",
 ];
 
 pub use crate::paths::config_path;

@@ -85,6 +85,35 @@ impl AuthMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum QuotaReset {
+    /// Resets daily at 00:00:00 UTC.
+    Daily,
+    /// Resets weekly on Monday at 00:00:00 UTC.
+    Weekly,
+    /// Resets monthly on the 1st at 00:00:00 UTC.
+    Monthly,
+}
+
+impl QuotaReset {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Daily => "daily",
+            Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
+        }
+    }
+
+    pub fn window(self, now_ms: u128) -> (u128, u128) {
+        match self {
+            Self::Daily => crate::share::utc_day_window(now_ms),
+            Self::Weekly => crate::share::utc_week_window(now_ms),
+            Self::Monthly => crate::share::utc_month_window(now_ms),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Provider {
     pub name: String,
@@ -104,6 +133,12 @@ pub struct Provider {
     pub weight: u32,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// Optional token allowance per reset window (used by `routing=pace`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_limit: Option<u64>,
+    /// Reset cadence for `quota_limit` (`daily`, `weekly`, or `monthly`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_reset: Option<QuotaReset>,
 }
 
 impl Provider {
@@ -172,6 +207,8 @@ impl Provider {
             "api_key_configured": self.resolve_api_key().is_some(),
             "api_key_source": source,
             "api_key_env": self.api_key_env,
+            "quota_limit": self.quota_limit,
+            "quota_reset": self.quota_reset.map(QuotaReset::as_str),
         })
     }
 }
@@ -182,6 +219,7 @@ pub enum GroupStrategy {
     Failover,
     RoundRobin,
     Usage,
+    Pace,
 }
 
 impl GroupStrategy {
@@ -190,6 +228,7 @@ impl GroupStrategy {
             Self::Failover => "failover",
             Self::RoundRobin => "round-robin",
             Self::Usage => "usage",
+            Self::Pace => "pace",
         }
     }
 }
@@ -286,6 +325,10 @@ pub struct Registry {
     pub privacy_enabled: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pricing_overrides: BTreeMap<String, crate::pricing::ModelPrice>,
+    #[serde(default)]
+    pub share: crate::share::ShareConfig,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub caller_keys: BTreeMap<String, crate::share::CallerKey>,
 }
 
 impl Default for Registry {
@@ -299,6 +342,8 @@ impl Default for Registry {
             active_profile: None,
             privacy_enabled: false,
             pricing_overrides: BTreeMap::new(),
+            share: crate::share::ShareConfig::default(),
+            caller_keys: BTreeMap::new(),
         }
     }
 }
@@ -500,6 +545,52 @@ impl RegistryStore {
                         .collect();
                     indexed.sort_by_key(|&(idx, tokens, reqs, _)| (tokens, reqs, idx));
                     indexed.into_iter().map(|(_, _, _, t)| t).collect()
+                }
+                GroupStrategy::Pace => {
+                    // Pace routing: prioritize targets with the highest available burn rate
+                    // (`remaining_quota / seconds_until_reset`). More remaining quota and sooner
+                    // reset deadlines come first; exhausted accounts drop to the end as backups.
+                    let now_ms = crate::share::now_unix_ms();
+                    let mut scored: Vec<(usize, u8, f64, u64, &GroupTarget)> = enabled_targets
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, target)| {
+                            let Some(prov) = reg.providers.get(&target.provider) else {
+                                return (idx, 0, 0.0, u64::MAX, target);
+                            };
+                            let (lifetime_tokens, _) = usage
+                                .map(|u| u.target_usage(&target.provider, &target.model))
+                                .unwrap_or((0, 0));
+                            if let Some(limit) = prov.quota_limit.filter(|&l| l > 0) {
+                                let reset = prov.quota_reset.unwrap_or(QuotaReset::Daily);
+                                let (win_start, win_end) = reset.window(now_ms);
+                                let used_in_window = usage
+                                    .map(|u| u.provider_window_usage(&prov.name, win_start))
+                                    .unwrap_or(0);
+                                let remaining = limit.saturating_sub(used_in_window);
+                                if remaining == 0 {
+                                    // Exhausted within window: place after non-exhausted targets.
+                                    (idx, 0, 0.0, used_in_window, target)
+                                } else {
+                                    let secs_left =
+                                        (win_end.saturating_sub(now_ms) / 1_000).max(1) as f64;
+                                    let rate = remaining as f64 / secs_left;
+                                    (idx, 2, rate, used_in_window, target)
+                                }
+                            } else {
+                                // Unbounded provider without quota_limit: tier 1 (after positive-pace
+                                // budgeted accounts, before exhausted accounts), tie-broken by usage.
+                                (idx, 1, 0.0, lifetime_tokens, target)
+                            }
+                        })
+                        .collect();
+                    scored.sort_by(|a, b| {
+                        b.1.cmp(&a.1)
+                            .then_with(|| b.2.total_cmp(&a.2))
+                            .then_with(|| a.3.cmp(&b.3))
+                            .then_with(|| a.0.cmp(&b.0))
+                    });
+                    scored.into_iter().map(|(_, _, _, _, t)| t).collect()
                 }
             };
             let candidates = ordered
@@ -795,11 +886,17 @@ pub struct ProviderAddArgs {
     /// Register provider as disabled.
     #[arg(long)]
     pub disabled: bool,
+    /// Token allowance per reset window for `routing=pace` groups (e.g. `1000000`).
+    #[arg(long)]
+    pub quota_limit: Option<u64>,
+    /// Quota reset cadence for `routing=pace` (`daily`, `weekly`, or `monthly`).
+    #[arg(long, value_enum)]
+    pub quota_reset: Option<QuotaReset>,
 }
 
 #[derive(Subcommand)]
 pub enum GroupCmd {
-    /// Add or update a named routing group with failover, round-robin, or usage strategy.
+    /// Add or update a named routing group with failover, round-robin, usage, or pace strategy.
     Add(GroupAddArgs),
     /// List configured routing groups.
     List {
@@ -817,10 +914,10 @@ pub struct GroupAddArgs {
     /// Ordered comma-separated `provider/model` targets (e.g. `anthropic/claude-opus-5-5,openai/gpt-5.2`).
     #[arg(long, alias = "targets", value_delimiter = ',')]
     pub models: Vec<String>,
-    /// Routing strategy across targets in the group (`failover`, `round-robin`, or `usage`).
+    /// Routing strategy across targets in the group (`failover`, `round-robin`, `usage`, or `pace`).
     #[arg(long, alias = "routing", value_enum)]
     pub strategy: Option<GroupStrategy>,
-    /// Optional yetone/magpie-style arguments (`models=a,b`, `routing=failover|round-robin|usage`).
+    /// Optional yetone/magpie-style arguments (`models=a,b`, `routing=failover|round-robin|usage|pace`).
     #[arg(value_name = "SPEC")]
     pub specs: Vec<String>,
 }
@@ -944,6 +1041,10 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                 priority: args.priority,
                 weight: args.weight,
                 enabled: !args.disabled,
+                quota_limit: args.quota_limit,
+                quota_reset: args
+                    .quota_reset
+                    .or_else(|| args.quota_limit.map(|_| QuotaReset::Daily)),
             };
             let summary = provider.public_json();
             reg.providers.insert(args.name.clone(), provider);
@@ -1081,9 +1182,10 @@ pub fn run_group(cmd: GroupCmd) -> Result<(), String> {
                         "failover" => GroupStrategy::Failover,
                         "round-robin" | "round_robin" | "rr" => GroupStrategy::RoundRobin,
                         "usage" | "least-used" | "least_used" => GroupStrategy::Usage,
+                        "pace" => GroupStrategy::Pace,
                         other => {
                             return Err(format!(
-                                "invalid routing strategy '{other}': expected 'failover', 'round-robin', or 'usage'. Example: `magpie-rust group add {} models=... routing=usage`",
+                                "invalid routing strategy '{other}': expected 'failover', 'round-robin', 'usage', or 'pace'. Example: `magpie-rust group add {} models=... routing=pace`",
                                 args.name
                             ));
                         }
@@ -1097,7 +1199,7 @@ pub fn run_group(cmd: GroupCmd) -> Result<(), String> {
                     }
                 } else {
                     return Err(format!(
-                        "unrecognized group argument '{spec}': use --models a,b / models=a,b and --strategy / routing=failover|round-robin|usage"
+                        "unrecognized group argument '{spec}': use --models a,b / models=a,b and --strategy / routing=failover|round-robin|usage|pace"
                     ));
                 }
             }
@@ -1228,6 +1330,8 @@ pub fn bind_agent(
                 priority: default_priority(),
                 weight: default_weight(),
                 enabled: true,
+                quota_limit: None,
+                quota_reset: None,
             });
         let spec = format!("{prov_name}/*");
         if !no_wire {
@@ -1444,6 +1548,8 @@ mod tests {
                 priority: 10,
                 weight: 2,
                 enabled: true,
+                quota_limit: None,
+                quota_reset: None,
             },
         );
         reg.providers.insert(
@@ -1459,6 +1565,8 @@ mod tests {
                 priority: 20,
                 weight: 1,
                 enabled: true,
+                quota_limit: None,
+                quota_reset: None,
             },
         );
         reg.groups.insert(
@@ -1508,10 +1616,134 @@ mod tests {
             priority: 10,
             weight: 1,
             enabled: true,
+            quota_limit: None,
+            quota_reset: None,
         };
         let pub_json = p.public_json();
         assert!(!pub_json.to_string().contains("sk-super-secret-value"));
         assert_eq!(pub_json["api_key_configured"], true);
         assert_eq!(pub_json["api_key_source"], "inline");
+    }
+
+    #[test]
+    fn pace_prefers_higher_remaining_per_time_over_usage_order() {
+        let mut reg = Registry::default();
+        // monthly_big has 150k remaining over a whole month; daily_urgent has 100k remaining today.
+        // At any point where > 1.5 days remain in the month, daily_urgent has a higher burn rate
+        // (remaining / secs_until_reset) even if monthly_big has more absolute quota or 0 prior usage.
+        reg.providers.insert(
+            "monthly_big".into(),
+            Provider {
+                name: "monthly_big".into(),
+                protocol: Protocol::Openai,
+                base_url: "http://127.0.0.1:9101".into(),
+                auth: AuthMode::ApiKey,
+                api_key: Some("k1".into()),
+                api_key_env: None,
+                models: vec!["m".into()],
+                priority: 10,
+                weight: 1,
+                enabled: true,
+                quota_limit: Some(150_000),
+                quota_reset: Some(QuotaReset::Monthly),
+            },
+        );
+        reg.providers.insert(
+            "daily_urgent".into(),
+            Provider {
+                name: "daily_urgent".into(),
+                protocol: Protocol::Openai,
+                base_url: "http://127.0.0.1:9102".into(),
+                auth: AuthMode::ApiKey,
+                api_key: Some("k2".into()),
+                api_key_env: None,
+                models: vec!["m".into()],
+                priority: 20,
+                weight: 1,
+                enabled: true,
+                quota_limit: Some(100_000),
+                quota_reset: Some(QuotaReset::Daily),
+            },
+        );
+        reg.groups.insert(
+            "pace-pool".into(),
+            Group {
+                name: "pace-pool".into(),
+                strategy: GroupStrategy::Pace,
+                targets: vec![
+                    GroupTarget {
+                        provider: "monthly_big".into(),
+                        model: "m".into(),
+                    },
+                    GroupTarget {
+                        provider: "daily_urgent".into(),
+                        model: "m".into(),
+                    },
+                ],
+            },
+        );
+        reg.groups.insert(
+            "usage-pool".into(),
+            Group {
+                name: "usage-pool".into(),
+                strategy: GroupStrategy::Usage,
+                targets: vec![
+                    GroupTarget {
+                        provider: "monthly_big".into(),
+                        model: "m".into(),
+                    },
+                    GroupTarget {
+                        provider: "daily_urgent".into(),
+                        model: "m".into(),
+                    },
+                ],
+            },
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::ledger::UsageLedger::open(Some(dir.path().to_path_buf()));
+        // Give daily_urgent 20,000 tokens of prior usage (80k remaining today), while monthly_big has 0 usage.
+        let ctx = crate::ledger::RecordContext {
+            provider: "daily_urgent".into(),
+            group: None,
+            agent: "claude".into(),
+            caller: None,
+            model: Some("m".into()),
+            route: "/v1/chat/completions".into(),
+            input_bytes: 100,
+            price: None,
+        };
+        ledger.record_completion(&ctx, 200, false, 100, Some(15_000), Some(5_000));
+
+        let store = RegistryStore {
+            path: None,
+            state: Mutex::new((None, reg)),
+            rr_counters: Mutex::new(HashMap::new()),
+        };
+
+        // `usage` picks monthly_big (0 < 20,000 used tokens).
+        let (usage_cands, _) = store
+            .resolve_with_usage("group/usage-pool", Some(&ledger))
+            .unwrap()
+            .unwrap();
+        assert_eq!(usage_cands[0].provider.name, "monthly_big");
+
+        // `pace` compares remaining / seconds_until_reset: if > 2 days remain in the month,
+        // daily_urgent (80k / <=1d) beats monthly_big (150k / >2d).
+        let now_ms = crate::share::now_unix_ms();
+        let (_, day_end) = QuotaReset::Daily.window(now_ms);
+        let (_, month_end) = QuotaReset::Monthly.window(now_ms);
+        let daily_rate = 80_000.0 / ((day_end.saturating_sub(now_ms) / 1000).max(1) as f64);
+        let monthly_rate = 150_000.0 / ((month_end.saturating_sub(now_ms) / 1000).max(1) as f64);
+        let (pace_cands, _) = store
+            .resolve_with_usage("group/pace-pool", Some(&ledger))
+            .unwrap()
+            .unwrap();
+        let expected = if daily_rate > monthly_rate {
+            "daily_urgent"
+        } else {
+            "monthly_big"
+        };
+        assert_eq!(pace_cands[0].provider.name, expected);
     }
 }

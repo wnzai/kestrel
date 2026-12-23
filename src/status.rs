@@ -198,10 +198,32 @@ pub async fn handler(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
-    if !peer.ip().is_loopback() || !loopback_host(&headers) {
+    let registry = state.registry.snapshot();
+    let share_active = state.share_enabled(&registry);
+    let require_local = state.require_key_local(&registry);
+    if !share_active {
+        if !peer.ip().is_loopback() || !loopback_host(&headers) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({"error": {"reason": "status_local_only", "message": "Magpie-Rust: /api/status only answers requests from 127.0.0.1 or ::1 with a localhost Host header."}})),
+            )
+                .into_response();
+        }
+    } else if !peer.ip().is_loopback() || require_local {
+        let authed = crate::share::extract_caller_key(&headers)
+            .and_then(|(raw, _)| crate::share::verify_caller_key(&registry.caller_keys, &raw))
+            .is_some();
+        if !authed {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": {"reason": "invalid_caller_key", "message": "Magpie-Rust: /api/status requires a valid caller key when LAN sharing is enabled. Create one with `magpie-rust key add <name>`."}})),
+            )
+                .into_response();
+        }
+    } else if !loopback_host(&headers) {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": {"reason": "status_local_only", "message": "Magpie-Rust: /api/status only answers requests from 127.0.0.1 or ::1 with a localhost Host header."}})),
+            Json(json!({"error": {"reason": "status_local_only", "message": "Magpie-Rust: /api/status refused non-loopback Host header."}})),
         )
             .into_response();
     }
@@ -218,7 +240,6 @@ pub async fn handler(
         })
         .collect();
     let history = state.history.lock().unwrap();
-    let registry = state.registry.snapshot();
     let body = json!({
         "pid":std::process::id(),
         "upstreams":upstreams,
@@ -251,6 +272,11 @@ pub async fn handler(
         "usage_ledger": state.usage_ledger.status_json(),
         "sessions": state.sessions.stats_json(),
         "privacy": state.privacy.stats_json(state.privacy_enabled(&registry)),
+        "share": {
+            "enabled": share_active,
+            "require_key_local": require_local,
+            "caller_keys": registry.caller_keys.len(),
+        },
     });
     ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }

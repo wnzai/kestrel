@@ -471,6 +471,8 @@ pub fn run_with_io(
         priority: 100,
         weight: 1,
         enabled: true,
+        quota_limit: None,
+        quota_reset: None,
     };
     reg.providers.insert(provider_name.clone(), provider);
     let primary_spec = format!("{provider_name}/{model}");

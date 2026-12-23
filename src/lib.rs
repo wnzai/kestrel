@@ -12,6 +12,7 @@ mod registry;
 mod routes;
 mod sessions;
 mod setup;
+mod share;
 mod sse;
 mod status;
 mod task;
@@ -64,7 +65,7 @@ Start:
 
 Routing:
   provider    Manage named upstream providers and multi-account pools
-  group       Manage failover, round-robin, and usage routing groups
+  group       Manage failover, round-robin, usage, and pace routing groups
   claude      Bind Claude Code to <provider/model | group/name | passthrough>
   codex       Bind Codex CLI to <provider/model | group/name | passthrough>
   opencode    Bind OpenCode to <provider/model | group/name | passthrough>
@@ -73,6 +74,8 @@ Routing:
   save        Save current agent routes as a named scene profile
   privacy     Toggle in-memory secret redaction (`on` / `off` / `status`)
   price       View or override model pricing ($/M tokens) for quota costs
+  share       Toggle LAN sharing (`on` / `off` / `status`)
+  key         Manage per-caller API keys and daily/monthly quotas (`add` / `list` / `remove`)
 
 Observe:
   status      Show gateway status, privacy redactions, and connected clients
@@ -181,6 +184,16 @@ enum Command {
         #[command(subcommand)]
         command: pricing::PriceCmd,
     },
+    /// Enable or disable LAN sharing (`share on [--listen 0.0.0.0:8787] [--require-key-local]`).
+    Share {
+        #[command(subcommand)]
+        command: share::ShareCmd,
+    },
+    /// Manage per-caller API keys and token/USD quotas for LAN sharing (`key add|list|remove`).
+    Key {
+        #[command(subcommand)]
+        command: share::KeyCmd,
+    },
     /// Show real persisted usage, USD cost, 429/503 counts, failovers, tokens, and session redactions.
     Quota {
         #[arg(long)]
@@ -254,6 +267,12 @@ struct Config {
     /// Enable in-memory privacy redaction (also controlled by `magpie-rust privacy on|off`).
     #[arg(long, env = "MAGPIE_RUST_PRIVACY")]
     privacy: bool,
+    /// Enable LAN sharing authentication enforcement (also controlled by `magpie-rust share on|off`).
+    #[arg(long, env = "MAGPIE_RUST_SHARE")]
+    share: bool,
+    /// Require a valid caller key even for localhost (`127.0.0.1`) requests when LAN sharing is active.
+    #[arg(long, env = "MAGPIE_RUST_REQUIRE_KEY_LOCAL")]
+    require_key_local: bool,
 }
 
 fn upstream_url(input: &str) -> Result<Url, String> {
@@ -300,6 +319,14 @@ impl Gateway {
     pub fn privacy_enabled(&self, reg: &registry::Registry) -> bool {
         self.config.privacy || reg.privacy_enabled
     }
+
+    pub fn share_enabled(&self, reg: &registry::Registry) -> bool {
+        self.config.share || reg.share.enabled || !self.listen.ip().is_loopback()
+    }
+
+    pub fn require_key_local(&self, reg: &registry::Registry) -> bool {
+        self.config.require_key_local || reg.share.require_key_local
+    }
 }
 
 pub fn run_cli(bin_name: &'static str) -> ExitCode {
@@ -312,6 +339,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
     let mut subcommand = None;
     let mut preview = false;
     let mut has_upstream_arg = false;
+    let mut has_listen_arg = false;
     while let Some(arg) = args.next() {
         if arg == "--home" {
             let Some(path) = args.next() else {
@@ -325,6 +353,8 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         } else if arg == "--upstream" || arg.to_str().is_some_and(|v| v.starts_with("--upstream="))
         {
             has_upstream_arg = true;
+        } else if arg == "--listen" || arg.to_str().is_some_and(|v| v.starts_with("--listen=")) {
+            has_listen_arg = true;
         } else if subcommand.is_none() {
             subcommand = Some(arg);
         }
@@ -391,6 +421,18 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             Ok(None) => {}
             Err(err) => registry_error = Some(err),
         }
+    }
+    // If LAN sharing is configured in magpie.json and --listen / MAGPIE_RUST_LISTEN wasn't set,
+    // default `serve` to the configured share listen address (e.g. 0.0.0.0:8787).
+    if cmd == Some("serve")
+        && !has_listen_arg
+        && std::env::var_os("MAGPIE_RUST_LISTEN").is_none()
+        && let Ok(reg) = registry::load()
+        && reg.share.enabled
+        && let Some(listen) = reg.share.listen
+    {
+        // SAFETY: no other threads exist yet.
+        unsafe { std::env::set_var("MAGPIE_RUST_LISTEN", listen) };
     }
     let matches = match Cli::command()
         .name(bin_name)
@@ -495,6 +537,8 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         }
         Command::Privacy { command } => done(registry::run_privacy(command)),
         Command::Price { command } => done(pricing::run_price(command)),
+        Command::Share { command } => done(share::run_share(command)),
+        Command::Key { command } => done(share::run_key(command)),
         Command::Quota { json, reset } => done(ledger::run_quota(json, reset)),
         Command::Serve(config) => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -747,6 +791,10 @@ fn static_reason(reason: &str) -> &'static str {
         "missing_provider_credential",
         "passthrough_cross_protocol_blocked",
         "bridge_translation_failed",
+        "invalid_caller_key",
+        "caller_model_forbidden",
+        "caller_daily_tokens_exceeded",
+        "caller_monthly_usd_exceeded",
     ];
     REASONS
         .iter()
@@ -1435,16 +1483,176 @@ fn models_list_response(
     Some(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
 }
 
+fn caller_auth_error(status: StatusCode, code: &'static str, msg: String) -> Response {
+    let error_type = if status == StatusCode::UNAUTHORIZED {
+        "authentication_error"
+    } else {
+        "permission_error"
+    };
+    let mut response = (
+        status,
+        [("x-should-retry", "false")],
+        Json(json!({
+            "type": "error",
+            "error": {
+                "type": error_type,
+                "code": code,
+                "message": format!("Magpie-Rust: {msg}"),
+            }
+        })),
+    )
+        .into_response();
+    response.extensions_mut().insert(status::Rejected(code));
+    response
+}
+
+fn caller_quota_exceeded(
+    code: &'static str,
+    limit_name: &'static str,
+    caller: &str,
+    used: Value,
+    limit: Value,
+    reset_ms: u128,
+    now_ms: u128,
+) -> Response {
+    let reset_in_secs = (reset_ms.saturating_sub(now_ms) / 1_000).max(1);
+    let reset_at = share::format_utc_iso8601(reset_ms);
+    let msg = format!(
+        "Magpie-Rust: caller '{caller}' exceeded {limit_name} limit ({used}/{limit}). Resets at {reset_at} (in {reset_in_secs}s)."
+    );
+    let mut response = (
+        StatusCode::TOO_MANY_REQUESTS,
+        [
+            ("x-should-retry", "false"),
+            ("retry-after", &reset_in_secs.to_string()),
+        ],
+        Json(json!({
+            "type": "error",
+            "error": {
+                "type": "rate_limit_error",
+                "code": code,
+                "limit_name": limit_name,
+                "caller": caller,
+                "used": used,
+                "limit": limit,
+                "reset_at": reset_at,
+                "reset_in_seconds": reset_in_secs,
+                "message": msg,
+            }
+        })),
+    )
+        .into_response();
+    response.extensions_mut().insert(status::Rejected(code));
+    response
+}
+
 async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let raw_route = parts.uri.path();
     let (path_agent, route) = strip_agent_prefix(raw_route);
-    if parts.method == Method::GET && route == "/v1/models" {
-        let reg = state.registry.snapshot();
-        if let Some(resp) = models_list_response(&reg, &parts.headers, parts.uri.query()) {
-            log(route, StatusCode::OK, 0, 0, None);
-            return resp;
+    let reg_snap = state.registry.snapshot();
+    let peer_is_loopback = parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .is_none_or(|info| info.0.ip().is_loopback());
+    let share_active = state.share_enabled(&reg_snap);
+    let require_local = state.require_key_local(&reg_snap);
+    let extracted_key = share::extract_caller_key(&parts.headers);
+    let explicit_caller_key = extracted_key
+        .as_ref()
+        .is_some_and(|(k, src)| *src == share::KeySource::XMagpieKey || k.starts_with("mgp_"));
+    let must_auth = (share_active && (!peer_is_loopback || require_local)) || explicit_caller_key;
+    let mut authenticated_caller: Option<share::CallerKey> = None;
+    let mut strip_key_source: Option<share::KeySource> = None;
+    if must_auth {
+        let Some((raw_key, src)) = extracted_key else {
+            log(
+                route,
+                StatusCode::UNAUTHORIZED,
+                0,
+                0,
+                Some("invalid_caller_key"),
+            );
+            return caller_auth_error(
+                StatusCode::UNAUTHORIZED,
+                "invalid_caller_key",
+                "missing caller key. Create one with `magpie-rust key add <name>` and pass it via `Authorization: Bearer <key>`, `x-api-key`, or `x-magpie-key`.".into(),
+            );
+        };
+        let Some(caller) = share::verify_caller_key(&reg_snap.caller_keys, &raw_key) else {
+            log(
+                route,
+                StatusCode::UNAUTHORIZED,
+                0,
+                0,
+                Some("invalid_caller_key"),
+            );
+            return caller_auth_error(
+                StatusCode::UNAUTHORIZED,
+                "invalid_caller_key",
+                "invalid caller key. Check active keys with `magpie-rust key list` or create one with `magpie-rust key add <name>`.".into(),
+            );
+        };
+        // Check per-caller daily token and monthly USD limits before reading body or forwarding.
+        let now_ms = share::now_unix_ms();
+        if let Some(daily_limit) = caller.daily_tokens {
+            let (day_start, day_end) = share::utc_day_window(now_ms);
+            let (used_tokens, _) = state
+                .usage_ledger
+                .caller_window_usage(&caller.name, day_start);
+            if used_tokens >= daily_limit {
+                log(
+                    route,
+                    StatusCode::TOO_MANY_REQUESTS,
+                    0,
+                    0,
+                    Some("caller_daily_tokens_exceeded"),
+                );
+                return caller_quota_exceeded(
+                    "caller_daily_tokens_exceeded",
+                    "daily_tokens",
+                    &caller.name,
+                    json!(used_tokens),
+                    json!(daily_limit),
+                    day_end,
+                    now_ms,
+                );
+            }
         }
+        if let Some(monthly_limit) = caller.monthly_usd {
+            let (month_start, month_end) = share::utc_month_window(now_ms);
+            let (_, used_usd) = state
+                .usage_ledger
+                .caller_window_usage(&caller.name, month_start);
+            if used_usd >= monthly_limit {
+                log(
+                    route,
+                    StatusCode::TOO_MANY_REQUESTS,
+                    0,
+                    0,
+                    Some("caller_monthly_usd_exceeded"),
+                );
+                return caller_quota_exceeded(
+                    "caller_monthly_usd_exceeded",
+                    "monthly_usd",
+                    &caller.name,
+                    json!((used_usd * 10_000.0).round() / 10_000.0),
+                    json!(monthly_limit),
+                    month_end,
+                    now_ms,
+                );
+            }
+        }
+        authenticated_caller = Some(caller.clone());
+        strip_key_source = Some(src);
+    }
+
+    if parts.method == Method::GET
+        && route == "/v1/models"
+        && let Some(resp) = models_list_response(&reg_snap, &parts.headers, parts.uri.query())
+    {
+        log(route, StatusCode::OK, 0, 0, None);
+        return resp;
     }
     let raw_path = parts
         .uri
@@ -1532,6 +1740,18 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     headers.remove(legacy::LEGACY_TASK_HEADER);
     headers.remove("x-magpie-agent");
     headers.remove(legacy::LEGACY_AGENT_HEADER);
+    headers.remove("x-magpie-key");
+    if let Some(src) = strip_key_source {
+        match src {
+            share::KeySource::Authorization => {
+                headers.remove(header::AUTHORIZATION);
+            }
+            share::KeySource::XApiKey => {
+                headers.remove("x-api-key");
+            }
+            share::KeySource::XMagpieKey => {}
+        }
+    }
     headers.remove(header::HOST);
     headers.remove(header::CONTENT_LENGTH);
     // Inspect SSE as plain text even if the downstream accepts compression.
@@ -1566,7 +1786,6 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         None
     };
 
-    let reg_snap = state.registry.snapshot();
     let privacy_on = state.privacy_enabled(&reg_snap);
     let body = if privacy_on && parts.method == Method::POST {
         let (redacted, _n) = state.privacy.redact_request_json(&body);
@@ -1626,6 +1845,28 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         } else {
             None
         };
+
+        if let Some(caller) = &authenticated_caller
+            && !caller.allows_model(target_spec.as_deref(), request_model.as_deref())
+        {
+            log(
+                route,
+                StatusCode::FORBIDDEN,
+                estimate,
+                0,
+                Some("caller_model_forbidden"),
+            );
+            return caller_auth_error(
+                StatusCode::FORBIDDEN,
+                "caller_model_forbidden",
+                format!(
+                    "caller '{}' is not permitted to use this model (allowed: {}). Update with `magpie-rust key add {} --models ...`.",
+                    caller.name,
+                    caller.models.join(", "),
+                    caller.name
+                ),
+            );
+        }
 
         if let Some(spec) = target_spec {
             match state
@@ -1738,6 +1979,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     provider: cand.provider_name.clone(),
                     group: cand.group_name.clone(),
                     agent: resolved_agent.clone(),
+                    caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                     model: Some(cand.model.clone()),
                     route: public_path(route).to_owned(),
                     input_bytes: estimate,
@@ -2211,6 +2453,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 provider: target.origin().ascii_serialization(),
                                 group: None,
                                 agent: resolved_agent.clone(),
+                                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                                 model: request_model.clone(),
                                 route: public_path(route).to_owned(),
                                 input_bytes: estimate,
@@ -2268,6 +2511,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 provider: target.origin().ascii_serialization(),
                                 group: None,
                                 agent: resolved_agent.clone(),
+                                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                                 model: request_model.clone(),
                                 route: public_path(route).to_owned(),
                                 input_bytes: estimate,
@@ -2301,6 +2545,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 provider: target.origin().ascii_serialization(),
                                 group: None,
                                 agent: resolved_agent.clone(),
+                                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                                 model: request_model.clone(),
                                 route: public_path(route).to_owned(),
                                 input_bytes: estimate,
@@ -2367,6 +2612,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 provider: final_target,
                 group: None,
                 agent: resolved_agent.clone(),
+                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                 model: request_model.clone(),
                 route: public_path(route).to_owned(),
                 input_bytes: estimate,
