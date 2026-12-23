@@ -428,7 +428,11 @@ fn corrupt_magpie_json_reports_parse_error_across_all_commands_without_overwriti
         String::from_utf8_lossy(&seed.stderr)
     );
 
-    let reg_path = home.path().join(".config/magpie-rust/magpie.json");
+    let reg_path = home
+        .path()
+        .join(".config")
+        .join("magpie-rust")
+        .join("magpie.json");
     assert!(reg_path.is_file());
     let corrupt_bytes = br#"{"providers": [ broken"#;
     fs::write(&reg_path, corrupt_bytes).unwrap();
