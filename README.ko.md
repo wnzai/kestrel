@@ -1,16 +1,19 @@
 <div align="center">
 
-<img src="assets/logo-mark.svg" width="88" alt="Magpie-Rust" />
+<a href="https://wnzai.github.io/magpie-rust/?lang=ko">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — 5.1만 스타 Magpie의 순수 Rust 재작성: 4.7 MiB 단일 바이너리, 3.8 MiB RAM, +61 µs p50, 429 자동 전환, 휴대폰 긴급 정지" />
+</picture>
+</a>
 
-# Magpie-Rust
+### **5.1만 스타 [Magpie](https://github.com/yetone/magpie)의 순수 Rust 재작성 — 22배 가벼운 `4.7 MiB` 바이너리, `3.8 MiB` RAM, `+61 µs` p50, 루프 과금 방지와 휴대폰 원탭 긴급 정지까지.**
 
-### **5.1만 스타 [Magpie](https://github.com/yetone/magpie)의 순수 Rust 재작성: 4.7 MiB 단일 바이너리 · 60개 테스트 통과 — 군더더기를 걷어내고 AI 루프 과금 방지와 휴대폰 긴급 정지를 더했습니다.**
+Magpie 일상 워크플로를 1:1 재현(`claude`/`codex`/`opencode`/`gemini <provider/model|group>`, `group`, `save`/`use`, `quota`)하며 실제 Claude Code 및 Codex 0.179.0 요청으로 검증했습니다. `429`·할당량 초과·연결 실패 시 동일/교차 프로토콜 자동 전환, `5xx` 중복 과금 방지(`Idempotency-Key` 또는 `--failover-on-5xx` 지정 시에만 재전송), `.kestrel.bak` 바이트 단위 복원을 제공합니다.
 
-Magpie의 일상 워크플로우를 1:1로 계승(`claude`/`codex`/`opencode`/`gemini <provider/model|group>`, `group`, `save`/`use`, `quota`)하며 실제 Claude Code 및 Codex 0.179.0 요청으로 검증했습니다. `429`·할당량 초과·연결 실패 시 동일/크로스 프로토콜 자동 전환, `5xx` 중복 과금 방지(기본 비재전송, `Idempotency-Key` 또는 `--failover-on-5xx`로 제어), 바이트 단위 설정 복원을 기본 제공합니다.
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-4.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.7.0.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-3.8%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
-[![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F5F5F7)](LICENSE) [![Rust](https://img.shields.io/badge/Rust-pure-0B0B0E?style=flat-square&logo=rust&labelColor=F5F5F7&logoColor=0B0B0E)](Cargo.toml) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
-
-**[🌐 웹사이트](https://wnzai.github.io/magpie-rust/?lang=ko)** · **[🕹️ 라이브 데모](https://wnzai.github.io/magpie-rust/?lang=ko#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk)** · [Release notes](docs/releases/v0.7.0.md)
+**[🌐 웹사이트](https://wnzai.github.io/magpie-rust/?lang=ko)** · **[🕹️ 라이브 데모](https://wnzai.github.io/magpie-rust/?lang=ko#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
@@ -18,35 +21,39 @@ Magpie의 일상 워크플로우를 1:1로 계승(`claude`/`codex`/`opencode`/`g
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.0/scripts/install.sh | sh -s -- v0.7.0
 ```
 
-```sh
-magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
-magpie-rust claude anthropic/claude-opus-5-5
-magpie-rust up && magpie-rust quota
-```
-
 <a href="https://wnzai.github.io/magpie-rust/?lang=ko#live-demo">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.gif" />
-  <img src="docs/screenshots/demo-light.gif" width="900" alt="Magpie-Rust 인터랙티브 스테이지(시뮬레이션): provider/model 연결, 429 그룹 페일오버, 프로필 전환, 할당량 막대, 루프 차단, 휴대폰 PAUSE 버튼." />
+  <img src="docs/screenshots/demo-light.gif" width="900" alt="Magpie-Rust 인터랙티브 무대(시뮬레이션): 에이전트 provider/model 연결, 429 페일오버, 프로파일 전환, 할당량 막대, 루프 차단, 휴대폰 PAUSE 버튼." />
 </picture>
 </a>
 
-<sub>웹사이트 스테이지 시뮬레이션(로컬 연결 없음, 유료 호출 없음) — <a href="https://wnzai.github.io/magpie-rust/?lang=ko#live-demo">브라우저에서 직접 체험 ↗</a></sub>
+<sub>웹사이트 무대의 시뮬레이션 데모(로컬 연결·유료 호출 없음) — <a href="https://wnzai.github.io/magpie-rust/?lang=ko#live-demo">브라우저에서 직접 체험하기 ↗</a></sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg" />
-  <img src="assets/showcase-light.svg" alt="에이전트 → 127.0.0.1:8787의 magpie-rust → 프로바이더 풀(429 그룹 페일오버, OpenAI ↔ Anthropic 브리지, 휴대폰 차단기)." width="960" />
+  <img src="assets/showcase-light.svg" alt="에이전트 → 127.0.0.1:8787의 magpie-rust → 429 자동 전환, OpenAI ↔ Anthropic 브리지, 휴대폰 긴급 정지가 있는 프로바이더 풀." width="960" />
 </picture>
 
 </div>
 
-### 무엇이 다른가
+### 왜 Magpie-Rust인가요
 
-| 😵 직접 호출 / 도구마다 키 하나 | 🔀 Magpie-Rust 풀 + 라우팅 | 🦀 Pure Rust 추가 보호 |
-| :--- | :--- | :--- |
-| 요금제 한도가 차면 에이전트가 멈춘다 | **`magpie-rust group add opus-pool models=a,b,c routing=failover`: 429·할당량 초과·연결 실패 시면 다음 계정으로** | 작업별 요청 수·바이트 예산과 중복 창으로 루프 차단(`HTTP 400`), 업스트림은 받지도 않음 |
-| 클라이언트마다 네이티브 API와 모델에 묶인다 | **`magpie-rust claude deepseek/deepseek-v4`: 어떤 에이전트든 어떤 `provider/model`로, OpenAI ↔ Anthropic 브리지** | 휴대폰 / 트레이 차단기로 새 요청을 `HTTP 503` 일시정지 |
-| 구성을 바꿀 때마다 설정 3개를 손으로 수정 | **`magpie-rust save work && magpie-rust use work`, `magpie-rust quota`로 실제 토큰 사용량** | `4.7 MiB` 바이너리 · 유휴 RAM `3.8 MiB` · `+61 µs` p50 · `.kestrel.bak` 무손실 복원 |
+| 항목 | 🦀 **Magpie-Rust (`v0.7.0`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7170`, 5.14만★)** | 😵 **직접 호출 / 수동 키** |
+| :--- | :--- | :--- | :--- |
+| **CLI 바이너리 (macOS arm64)** | **`4.7 MiB`** 순수 Rust (**22배 경량**) | `104.3 MiB` Go 바이너리 | — |
+| **데스크톱 DMG (macOS)** | **`8.8 MiB`** Tauri 2 DMG (**4.8배 경량**) | `41.9 MiB` DMG | — |
+| **유휴 / 부하 후 RAM** | **`3.8 MiB`** 유휴 · **`5.6 MiB`** 부하 후 | Go 런타임 + GUI | — |
+| **추가 p50 지연** | **`+61 µs`** JSON · **`+91 µs`** SSE (Apple M5) | 로컬 Go 프록시 | `0 µs` |
+| **1:1 Magpie 명령어** | ✅ `claude`/`codex`/`opencode`/`gemini`, `group`, `save`/`use`, `quota` | ✅ 네이티브 | ❌ 수동 편집 |
+| **실제 Claude Code & Codex 0.179.0** | ✅ [`tests/clients.rs`](tests/clients.rs) 검증 | ✅ 네이티브 | 기본 API만 |
+| **`429` 자동 전환 & 교차 프로토콜** | ✅ 자동 전환 + fail-closed OpenAI ↔ Anthropic 브리지 | ✅ 내장 | ❌ 429에서 중단 |
+| **`5xx` 중복 과금 방지** | ✅ 기본 안전 (`Idempotency-Key` / `--failover-on-5xx`) | 일반 재시도 | ❌ 클라이언트 의존 |
+| **작업별 루프 방지 예산** | ✅ 로컬 `HTTP 400` + 중복 창 차단 | ❌ 없음 | ❌ 무한 루프 과금 |
+| **휴대폰 원탭 긴급 정지** | ✅ LAN HTTPS PWA + `20.5 KiB` 서명 APK → `HTTP 503` | ❌ 없음 | ❌ 원격 차단 불가 |
+| **바이트 단위 설정 복원** | ✅ 무손실 `.kestrel.bak` + `.kestrel.json` | 설정 덮어쓰기 | ❌ 수동 백업 |
+
+<sub>**재현 가능한 출처:** 바이너리·설치 파일 크기는 `gh release view v0.7.0` 및 `gh api repos/yetone/magpie/releases/latest`(`v0.1.7170`) 기준; 지연·RSS는 Apple M5 `v0.5.0` 로컬 mock 벤치마크(`cargo run --release --locked --example overhead -- target/release/magpie-rust`).</sub>
 
 ### 한 줄로 설치
 
@@ -433,12 +440,16 @@ cargo fmt --check && cargo test --locked
 - 버그 제보와 기능 요청은 [GitHub Issues](https://github.com/wnzai/magpie-rust/issues)로 올려 주세요.
 - 자세한 기여 절차는 [`CONTRIBUTING.md`](CONTRIBUTING.md)를 참고해 주세요.
 
-## [@wnzai](https://github.com/wnzai)의 다른 프로젝트
+## 관련 프로젝트 및 감사 인사
 
-- **[UnRattle](https://github.com/wnzai/unrattle)** ([unrattle.online](https://unrattle.online/)) — Anthropic Rattle 언어(`.rt`)를 밀리초 단위로 표준 Rust Cargo 프로젝트로 변환합니다(브라우저 무설치 WASM + 오프라인 CLI).
-- **[Curtain](https://github.com/wnzai/curtain)** — 컴퓨터 조작 에이전트가 Mac 화면에서 보는 내용을 확인하고 마스킹합니다(Skydive / Claude Computer Use 로컬 감사 및 가림막 계층).
-- **[Parachute](https://github.com/wnzai/parachute)** — AI로 전송하기 전에 로컬에서 민감한 텍스트와 스크린샷을 자동 마스킹하고 웹페이지의 숨겨진 프롬프트 인젝션을 스캔합니다.
-- **[PortaPlug](https://github.com/wnzai/portaplug)** — OpenAI/Codex 플러그인을 Claude Code, Cursor, OpenCode에서 매끄럽게 변환해 실행합니다.
+> **업스트림 감사:** 통합 요금제 풀 워크플로를 개척한 [@yetone](https://github.com/yetone)과 5.1만 스타 **[yetone/magpie](https://github.com/yetone/magpie)**에 감사드립니다. Magpie-Rust는 22배 가벼운 `4.7 MiB` 단일 바이너리, `5xx` 중복 과금 방지, 작업별 루프 방지 예산, 휴대폰 긴급 정지를 더한 독립 순수 Rust 재작성입니다.
+
+[@wnzai](https://github.com/wnzai)의 다른 오픈소스 프로젝트:
+
+- **[UnRattle](https://github.com/wnzai/unrattle)** ([unrattle.online](https://unrattle.online/)) — Anthropic Rattle(`.rt`)을 밀리초 단위로 표준 Rust Cargo 프로젝트로 변환합니다(브라우저 WASM + 오프라인 CLI).
+- **[Curtain](https://github.com/wnzai/curtain)** — 컴퓨터 제어 에이전트가 Mac 화면에서 보는 내용을 확인하고 가리는 로컬 감사·마스킹 레이어.
+- **[Parachute](https://github.com/wnzai/parachute)** — AI 전송 전 민감 텍스트와 스크린샷을 로컬에서 자동 마스킹하고 숨겨진 프롬프트 인젝션을 탐지합니다.
+- **[PortaPlug](https://github.com/wnzai/portaplug)** — OpenAI/Codex 플러그인을 Claude Code, Cursor, OpenCode에서 매끄럽게 변환·실행합니다.
 
 ## ⭐ Star History
 
@@ -449,6 +460,18 @@ cargo fmt --check && cargo test --locked
     <img alt="Star History Chart for wnzai/magpie-rust" src="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
   </picture>
 </a>
+
+---
+
+<div align="center">
+
+### **도움이 되었다면 ⭐ Star를 눌러 응원해 주세요!**
+
+[![Star Magpie-Rust](https://img.shields.io/github/stars/wnzai/magpie-rust?style=for-the-badge&color=2563EB&labelColor=0B0B0E&label=Star%20Magpie-Rust)](https://github.com/wnzai/magpie-rust)
+
+<sub>MIT 라이선스 · 순수 Rust · 텔레메트리 없음 · <a href="https://github.com/wnzai">@wnzai</a></sub>
+
+</div>
 
 ## 라이선스
 

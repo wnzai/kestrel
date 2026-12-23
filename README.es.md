@@ -1,16 +1,19 @@
 <div align="center">
 
-<img src="assets/logo-mark.svg" width="88" alt="Magpie-Rust" />
+<a href="https://wnzai.github.io/magpie-rust/?lang=es">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — Reescritura en Rust puro de Magpie (51K★): binario de 4.7 MiB, 3.8 MiB RAM, +61 µs p50, failover 429 y corte móvil" />
+</picture>
+</a>
 
-# Magpie-Rust
+### **[Magpie](https://github.com/yetone/magpie) (51K estrellas), reescrito en Rust puro — 22× más pequeño (`4.7 MiB`), `3.8 MiB` de RAM, `+61 µs` p50, con presupuestos anti-bucle y parada móvil en un toque.**
 
-### **La reescritura en Rust puro de [Magpie](https://github.com/yetone/magpie) (51K estrellas): un binario de 4.7 MiB, 60 pruebas en verde — cero peso extra, freno anti-bucles y parada de emergencia móvil.**
+Flujo diario 1:1 con Magpie (`claude`/`codex`/`opencode`/`gemini <provider/model|group>`, `group`, `save`/`use`, `quota`), verificado con peticiones reales de Claude Code y Codex 0.179.0. Failover automático en `429`, cuota agotada y errores de conexión, protección anti-doble-cobro en `5xx` (solo reenvía con `Idempotency-Key` o `--failover-on-5xx`) y restauración `.kestrel.bak` byte a byte.
 
-Flujo diario 1:1 con Magpie (`claude`/`codex`/`opencode`/`gemini <provider/model|group>`, `group`, `save`/`use`, `quota`), verificado con peticiones reales de Claude Code y Codex 0.179.0. Conmutación automática en el mismo o distinto protocolo ante `429`, cuota agotada o error de conexión, protección contra doble cobro en `5xx` (solo reintenta con `Idempotency-Key` o `--failover-on-5xx`) y restauración byte a byte.
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-4.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.7.0.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-3.8%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
-[![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F5F5F7)](LICENSE) [![Rust](https://img.shields.io/badge/Rust-pure-0B0B0E?style=flat-square&logo=rust&labelColor=F5F5F7&logoColor=0B0B0E)](Cargo.toml) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
-
-**[🌐 Sitio web](https://wnzai.github.io/magpie-rust/?lang=es)** · **[🕹️ Demo en vivo](https://wnzai.github.io/magpie-rust/?lang=es#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk)** · [Release notes](docs/releases/v0.7.0.md)
+**[🌐 Sitio web](https://wnzai.github.io/magpie-rust/?lang=es)** · **[🕹️ Demo interactiva](https://wnzai.github.io/magpie-rust/?lang=es#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español** · [Deutsch](README.de.md) · [Français](README.fr.md)
 
@@ -18,35 +21,39 @@ Flujo diario 1:1 con Magpie (`claude`/`codex`/`opencode`/`gemini <provider/model
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.0/scripts/install.sh | sh -s -- v0.7.0
 ```
 
-```sh
-magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
-magpie-rust claude anthropic/claude-opus-5-5
-magpie-rust up && magpie-rust quota
-```
-
 <a href="https://wnzai.github.io/magpie-rust/?lang=es#live-demo">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/demo-dark.gif" />
-  <img src="docs/screenshots/demo-light.gif" width="900" alt="Escenario interactivo de Magpie-Rust (simulado): agentes asignados a provider/model, failover de grupo ante 429, cambio de perfil, barras de cuota, bloqueo de bucles y botón PAUSE del móvil." />
+  <img src="docs/screenshots/demo-light.gif" width="900" alt="Escenario interactivo de Magpie-Rust (simulado): agentes vinculados a provider/model, failover de grupo en 429, cambio de perfil, barras de cuota, bloqueo de bucles y botón PAUSE del móvil." />
 </picture>
 </a>
 
-<sub>Demo simulada del escenario del sitio (sin conexión local ni llamadas de pago) — <a href="https://wnzai.github.io/magpie-rust/?lang=es#live-demo">pruébalo en tu navegador ↗</a></sub>
+<sub>Demo simulada del escenario web (sin conexión local ni llamadas de pago) — <a href="https://wnzai.github.io/magpie-rust/?lang=es#live-demo">pruébala en tu navegador ↗</a></sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg" />
-  <img src="assets/showcase-light.svg" alt="Agentes → magpie-rust en 127.0.0.1:8787 → pool de proveedores con failover de grupo ante 429, puente OpenAI ↔ Anthropic e interruptor móvil." width="960" />
+  <img src="assets/showcase-light.svg" alt="Agentes → magpie-rust en 127.0.0.1:8787 → pool de proveedores con failover en 429, puente OpenAI ↔ Anthropic y parada móvil." width="960" />
 </picture>
 
 </div>
 
-### Por qué se nota la diferencia
+### Por qué elegir Magpie-Rust
 
-| 😵 Llamadas directas / una clave por herramienta | 🔀 Pool + enrutamiento de Magpie-Rust | 🦀 Extras en Rust puro |
-| :--- | :--- | :--- |
-| Se agota un plan y el agente se detiene | **`magpie-rust group add opus-pool models=a,b,c routing=failover`: un 429 / 503 pasa a la siguiente cuenta** | Presupuestos de peticiones y bytes por tarea, bloqueo de bucles duplicados (`HTTP 400`) antes del upstream |
-| Cada cliente queda atado a su API y modelo nativos | **`magpie-rust claude deepseek/deepseek-v4`: cualquier agente → cualquier `provider/model`, puente OpenAI ↔ Anthropic** | El interruptor del móvil / bandeja pausa nuevas peticiones (`HTTP 503`) |
-| Cambiar de configuración es editar tres archivos a mano | **`magpie-rust save work && magpie-rust use work`; `magpie-rust quota` muestra el uso real de tokens** | Binario de `4.7 MiB` · `3.8 MiB` de RAM en reposo · `+61 µs` p50 · restauración exacta `.kestrel.bak` |
+| Dimensión | 🦀 **Magpie-Rust (`v0.7.0`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7170`, 51.4K★)** | 😵 **Claves directas** |
+| :--- | :--- | :--- | :--- |
+| **Binario CLI (macOS arm64)** | **`4.7 MiB`** Rust puro (**22× menor**) | `104.3 MiB` binario Go | — |
+| **Instalador macOS** | **`8.8 MiB`** DMG Tauri 2 (**4.8× menor**) | `41.9 MiB` DMG | — |
+| **RAM en reposo / carga** | **`3.8 MiB`** reposo · **`5.6 MiB`** carga | Runtime Go + GUI | — |
+| **Latencia p50 añadida** | **`+61 µs`** JSON · **`+91 µs`** SSE (Apple M5) | Salto proxy Go | `0 µs` |
+| **Flujo CLI 1:1 Magpie** | ✅ `claude`/`codex`/`opencode`/`gemini`, `group`, `save`/`use`, `quota` | ✅ Nativo | ❌ Edición manual |
+| **Claude Code & Codex 0.179.0** | ✅ Verificado en [`tests/clients.rs`](tests/clients.rs) | ✅ Nativo | Solo API nativa |
+| **Failover `429` y puente** | ✅ Salto automático + puente OpenAI ↔ Anthropic fail-closed | ✅ Integrado | ❌ Se detiene en `429` |
+| **Anti-doble-cobro `5xx`** | ✅ Seguro por defecto (`Idempotency-Key` / `--failover-on-5xx`) | Reintento estándar | ❌ Depende del cliente |
+| **Presupuestos anti-bucle** | ✅ `HTTP 400` local + bloqueo de duplicados | ❌ No incluido | ❌ Factura descontrolada |
+| **Corte móvil en un toque** | ✅ PWA HTTPS LAN + APK firmado `20.5 KiB` → `HTTP 503` | ❌ No incluido | ❌ Sin corte remoto |
+| **Restauración byte a byte** | ✅ `.kestrel.bak` sin pérdidas + `.kestrel.json` | Reescritura | ❌ Copias manuales |
+
+<sub>**Fuentes reproducibles:** tamaños de `gh release view v0.7.0` y `gh api repos/yetone/magpie/releases/latest` (`v0.1.7170`); latencia y RSS del baseline mock `v0.5.0` en Apple M5 (`cargo run --release --locked --example overhead -- target/release/magpie-rust`).</sub>
 
 ### Instala en una línea
 
@@ -433,12 +440,16 @@ cargo fmt --check && cargo test --locked
 - Reporta errores o sugiere mejoras en [GitHub Issues](https://github.com/wnzai/magpie-rust/issues).
 - Consulta [`CONTRIBUTING.md`](CONTRIBUTING.md) para ver las pautas completas.
 
-## Más proyectos de [@wnzai](https://github.com/wnzai)
+## Proyectos relacionados y agradecimientos
 
-- **[UnRattle](https://github.com/wnzai/unrattle)** ([unrattle.online](https://unrattle.online/)) — Convierte el lenguaje Anthropic Rattle (`.rt`) en proyectos estándar de Rust Cargo en milisegundos (WASM en el navegador sin instalación + CLI sin conexión).
-- **[Curtain](https://github.com/wnzai/curtain)** — Visualiza y oculta lo que ven los agentes de uso del ordenador en tu pantalla Mac (capa local de auditoría y censura para Skydive / Claude Computer Use).
-- **[Parachute](https://github.com/wnzai/parachute)** — Censura automáticamente texto privado y capturas en local antes de enviarlos a la IA y escanea páginas web en busca de instrucciones ocultas.
-- **[PortaPlug](https://github.com/wnzai/portaplug)** — Convierte y ejecuta plugins de OpenAI/Codex sin fricción en Claude Code, Cursor y OpenCode.
+> **Gracias al proyecto original:** Gran reconocimiento a [@yetone](https://github.com/yetone) y a **[yetone/magpie](https://github.com/yetone/magpie)** (51K★) por crear el flujo unificado de pools para agentes. Magpie-Rust es una reescritura independiente en Rust puro: 22× más compacta (`4.7 MiB`), protección anti-doble-cobro en `5xx`, presupuestos anti-bucle y parada móvil en un toque.
+
+Más proyectos de [@wnzai](https://github.com/wnzai):
+
+- **[UnRattle](https://github.com/wnzai/unrattle)** ([unrattle.online](https://unrattle.online/)) — Convierte Anthropic Rattle (`.rt`) en proyectos Rust Cargo idiomáticos en milisegundos (WASM en navegador + CLI offline).
+- **[Curtain](https://github.com/wnzai/curtain)** — Observa y enmascara lo que ven los agentes de control en tu pantalla Mac.
+- **[Parachute](https://github.com/wnzai/parachute)** — Censura automáticamente textos y capturas privadas en local antes de enviarlos a la IA y detecta inyecciones ocultas.
+- **[PortaPlug](https://github.com/wnzai/portaplug)** — Convierte y ejecuta plugins de OpenAI/Codex en Claude Code, Cursor y OpenCode.
 
 ## ⭐ Star History
 
@@ -449,6 +460,18 @@ cargo fmt --check && cargo test --locked
     <img alt="Star History Chart for wnzai/magpie-rust" src="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
   </picture>
 </a>
+
+---
+
+<div align="center">
+
+### **¿Te resultó útil? ¡Déjanos una ⭐ Star en GitHub!**
+
+[![Star Magpie-Rust](https://img.shields.io/github/stars/wnzai/magpie-rust?style=for-the-badge&color=2563EB&labelColor=0B0B0E&label=Star%20Magpie-Rust)](https://github.com/wnzai/magpie-rust)
+
+<sub>Licencia MIT · Rust puro · Cero telemetría · <a href="https://github.com/wnzai">@wnzai</a></sub>
+
+</div>
 
 ## Licencia
 

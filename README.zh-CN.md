@@ -1,27 +1,24 @@
 <div align="center">
 
-<img src="assets/logo-mark.svg" width="88" alt="Magpie-Rust" />
+<a href="https://wnzai.github.io/magpie-rust/?lang=zh-CN">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — 5.1 万星 Magpie 的纯 Rust 重写：4.7 MiB 单二进制、3.8 MiB 内存、+61 µs 延迟、429 自动换号与手机一键急停" />
+</picture>
+</a>
 
-# Magpie-Rust
+### **5.1 万星 [Magpie](https://github.com/yetone/magpie) 的纯 Rust 重写——体积缩小 22 倍（`4.7 MiB`）、`3.8 MiB` 内存、`+61 µs` 延迟，还多出防死循环烧账单与手机一键急停。**
 
-### **5.1 万星 [Magpie](https://github.com/yetone/magpie) 的纯 Rust 重写：4.7 MiB 单二进制、60 项测试全绿——砍掉臃肿，多出防 AI 死循环烧账单和手机一键急停。**
+1:1 承接 Magpie 日常用法（`claude`/`codex`/`opencode`/`gemini <provider/model|group>`、`group`、`save`/`use`、`quota`），实测兼容真实 Claude Code 与 Codex 0.179.0 请求。`429` / 额度耗尽 / 连不上自动换号与跨协议故障转移，自带 `5xx` 防重复计费保护（默认不重放，需 `Idempotency-Key` 或 `--failover-on-5xx`），所有客户端配置均可 `.kestrel.bak` 逐字节还原。
 
-1:1 承接 Magpie 日常用法（`claude`/`codex`/`opencode`/`gemini <provider/model|group>`、`group`、`save`/`use`、`quota`），实测兼容真实 Claude Code 与 Codex 0.179.0 请求。`429` / 额度耗尽 / 连不上自动换号与跨协议故障转移，自带 `5xx` 防重复计费保护（默认不重放，需 `Idempotency-Key` 或 `--failover-on-5xx`），所有客户端配置均可逐字节还原。
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-4.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.7.0.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-3.8%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
-[![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F5F5F7)](LICENSE) [![Rust](https://img.shields.io/badge/Rust-pure-0B0B0E?style=flat-square&logo=rust&labelColor=F5F5F7&logoColor=0B0B0E)](Cargo.toml) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
-
-**[🌐 官网](https://wnzai.github.io/magpie-rust/?lang=zh-CN)** · **[🕹️ 在线演示](https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk)** · [Release notes](docs/releases/v0.7.0.md)
+**[🌐 官网](https://wnzai.github.io/magpie-rust/?lang=zh-CN)** · **[🕹️ 在线交互演示](https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk)** · **[⭐ 点个 Star](https://github.com/wnzai/magpie-rust)**
 
 [English](README.md) · **简体中文** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.0/scripts/install.sh | sh -s -- v0.7.0
-```
-
-```sh
-magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
-magpie-rust claude anthropic/claude-opus-5-5
-magpie-rust up && magpie-rust quota
 ```
 
 <a href="https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo">
@@ -31,7 +28,7 @@ magpie-rust up && magpie-rust quota
 </picture>
 </a>
 
-<sub>官网交互舞台的模拟演示（不连接本机，无真实付费调用）— <a href="https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo">点击在浏览器中亲自体验 ↗</a></sub>
+<sub>官网交互舞台的模拟演示（不连接本机，无真实付费调用）— <a href="https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo">点击在浏览器中亲自体验「模拟 429 换号」与「手机 PAUSE 急停」 ↗</a></sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg" />
@@ -40,13 +37,23 @@ magpie-rust up && magpie-rust quota
 
 </div>
 
-### 凭什么不一样
+### 为什么选 Magpie-Rust
 
-| 😵 直连上游 / 一个工具一把钥匙 | 🔀 Magpie-Rust 账号池 + 路由 | 🦀 纯 Rust 独有防护 |
-| :--- | :--- | :--- |
-| 一个套餐额度用完，Agent 直接停摆 | **`magpie-rust group add opus-pool models=a,b,c routing=failover`：429 / 额度耗尽 / 连接失败 自动切到下一个账号** | 按任务限制请求数与字节数，重复窗口拦截死循环（`HTTP 400`），上游根本收不到 |
-| 每个客户端锁死在自己的原生 API 和模型 | **`magpie-rust claude deepseek/deepseek-v4`：任意 Agent → 任意 `provider/model`，OpenAI ↔ Anthropic 自动桥接** | 手机 / 托盘一键熔断，新请求直接 `HTTP 503` |
-| 换一套方案就要手改三份配置 | **`magpie-rust save work && magpie-rust use work`；`magpie-rust quota` 查看真实 Token 用量** | `4.7 MiB` 二进制 · 空闲内存 `3.8 MiB` · `+61 µs` p50 · `.kestrel.bak` 无损还原 |
+| 对比维度 | 🦀 **Magpie-Rust（`v0.7.0`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7170`，5.14 万★）** | 😵 **直连上游 / 手管 Key** |
+| :--- | :--- | :--- | :--- |
+| **CLI 单二进制（macOS arm64）** | **`4.7 MiB`** 纯 Rust（**缩小 22 倍**） | `104.3 MiB` Go 二进制 | — |
+| **桌面安装包（macOS）** | **`8.8 MiB`** Tauri 2 DMG（**缩小 4.8 倍**） | `41.9 MiB` DMG | — |
+| **空闲 / 压测后内存** | **`3.8 MiB`** 空闲 · **`5.6 MiB`** 压测后 | Go 运行时 + GUI 壳 | — |
+| **网关附加 p50 延迟** | **`+61 µs`** JSON · **`+91 µs`** SSE（Apple M5） | 本地 Go 代理一跳 | `0 µs` |
+| **1:1 承接 Magpie 命令** | ✅ `claude`/`codex`/`opencode`/`gemini`、`group`、`save`/`use`、`quota` | ✅ 原生支持 | ❌ 手改多份配置 |
+| **真实 Claude Code & Codex 0.179.0** | ✅ [`tests/clients.rs`](tests/clients.rs) 实测回放通过 | ✅ 原生支持 | 仅限原生协议 |
+| **`429` 自动换号与跨协议桥接** | ✅ 自动跳转 + fail-closed OpenAI ↔ Anthropic 桥接 | ✅ 内置 | ❌ 触发 429 直接停摆 |
+| **`5xx` 防重复计费保护** | ✅ 默认安全（需 `Idempotency-Key` 或 `--failover-on-5xx`） | 常规重试 | ❌ 取决于客户端 |
+| **按任务防死循环预算** | ✅ 本地 `HTTP 400` + 重复窗口拦截（`X-Kestrel-Task-Id`） | ❌ 无内置 | ❌ 死循环悄悄烧账单 |
+| **手机一键急停** | ✅ 局域网 HTTPS PWA + `20.5 KiB` 正式签名 APK → `HTTP 503` | ❌ 无内置 | ❌ 无法远程熔断 |
+| **配置逐字节还原** | ✅ 无损 `.kestrel.bak` + `.kestrel.json` 标记 | 覆盖配置 | ❌ 需手动备份 |
+
+<sub>**可复现数据出处：** 二进制与安装包体积来自 `gh release view v0.7.0` 与 `gh api repos/yetone/magpie/releases/latest`（`v0.1.7170`）；延迟与常驻内存来自 Apple M5 上 `v0.5.0` 本机 mock 基准（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
 
 ### 一行命令安装
 
@@ -476,9 +483,13 @@ cargo fmt --check && cargo test --locked
 - 遇到问题或有功能建议请提 [GitHub Issues](https://github.com/wnzai/magpie-rust/issues)。
 - 详细协作规范请查阅 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
-## 更多项目（[@wnzai](https://github.com/wnzai)）
+## 相关项目与致谢上游
 
-- **[UnRattle](https://github.com/wnzai/unrattle)**（[unrattle.online](https://unrattle.online/)）— 把 Anthropic Rattle 语言（`.rt`）毫秒级转换为标准 Rust Cargo 工程（浏览器零安装 WASM + 离线 CLI）。
+> **致谢上游：** 衷心感谢 [@yetone](https://github.com/yetone) 及 5.1 万星项目 **[yetone/magpie](https://github.com/yetone/magpie)** 开创了多套餐统一账号池与 Agent 路由体验。Magpie-Rust 是独立的纯 Rust 重写版本，在 1:1 承接核心用法的同时，把体积压到 22 分之一（`4.7 MiB`），并新增 `5xx` 防重复计费、按任务防死循环预算与手机一键急停。
+
+更多由 [@wnzai](https://github.com/wnzai) 开源的 Rust 与 AI Agent 工具：
+
+- **[UnRattle](https://github.com/wnzai/unrattle)**（[unrattle.online](https://unrattle.online/)）— 把 Anthropic Rattle 语言（`.rt`）毫秒级转换为标准 Rust Cargo 工程（浏览器零安装 WASM + 离线 CLI）。*（与 Magpie-Rust 搭配组成纯 Rust AI 工具链。）*
 - **[Curtain](https://github.com/wnzai/curtain)** — 看清并遮蔽计算机操控 Agent 在你 Mac 屏幕上看到的内容（Skydive / Claude Computer Use 本地审计与打码防护层）。
 - **[Parachute](https://github.com/wnzai/parachute)** — 发给 AI 前在本地给隐私文本与截图自动打码，并扫描网页隐藏指令。
 - **[PortaPlug](https://github.com/wnzai/portaplug)** — 把 OpenAI/Codex 插件无缝转换并运行到 Claude Code / Cursor / OpenCode。
@@ -492,6 +503,18 @@ cargo fmt --check && cargo test --locked
     <img alt="Star History Chart for wnzai/magpie-rust" src="https://api.star-history.com/chart?repos=wnzai/magpie-rust&type=date&legend=top-left" />
   </picture>
 </a>
+
+---
+
+<div align="center">
+
+### **觉得有用，顺手点个 ⭐ Star 支持一下！**
+
+[![Star Magpie-Rust](https://img.shields.io/github/stars/wnzai/magpie-rust?style=for-the-badge&color=2563EB&labelColor=0B0B0E&label=Star%20Magpie-Rust)](https://github.com/wnzai/magpie-rust)
+
+<sub>MIT 开源 · 纯 Rust · 零遥测 · 由 <a href="https://github.com/wnzai">@wnzai</a> 维护</sub>
+
+</div>
 
 ## 开源协议
 

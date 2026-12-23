@@ -6,7 +6,14 @@
     <filter id="sh" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#0F172A" flood-opacity="0.08"/></filter>
     <marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1L9 5L0 9Z" fill="#2563EB"/></marker>
     <marker id="am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1L9 5L0 9Z" fill="#6B7280"/></marker>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <path id="flowIn" d="M312 226 C 350 226, 350 360, 384 360"/>
+    <path id="flowFail" d="M832 360 C 866 360, 866 226, 900 226"/>
+    <path id="flowOk" d="M832 360 C 866 360, 866 318, 900 318"/>
   </defs>
+  <style>
+    @media (prefers-reduced-motion: reduce) { .pkt { display: none; } }
+  </style>
   <rect width="1200" height="640" fill="#FFFFFF"/>
   <rect width="1200" height="640" fill="url(#dots)"/>
   <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif">
@@ -102,4 +109,18 @@
   <circle cx="934" cy="546" r="13" fill="#EF4444"/><text x="934" y="550" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif" font-size="9" font-weight="800" fill="#FFFFFF">II</text>
   <text x="956" y="551" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif" font-size="14" font-weight="600" fill="#FFFFFF">Phone kill-switch · 503</text>
   <text x="60" y="604" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6B7280">4.7 MiB binary · 3.8 MiB idle RAM · +61 µs p50 · no telemetry · 127.0.0.1 only</text>
+  <g class="pkt">
+    <circle r="5" fill="#2563EB" filter="url(#glow)">
+      <animateMotion dur="4.2s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.3;1"><mpath href="#flowIn"/></animateMotion>
+      <animate attributeName="opacity" dur="4.2s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.04;0.28;0.32;1"/>
+    </circle>
+    <circle r="5" fill="#EF4444" filter="url(#glow)">
+      <animateMotion dur="4.2s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.3;0.52;1"><mpath href="#flowFail"/></animateMotion>
+      <animate attributeName="opacity" dur="4.2s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.29;0.31;0.5;0.54;1"/>
+    </circle>
+    <circle r="5.5" fill="#10B981" filter="url(#glow)">
+      <animateMotion dur="4.2s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.54;0.84;1"><mpath href="#flowOk"/></animateMotion>
+      <animate attributeName="opacity" dur="4.2s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.53;0.55;0.82;0.88;1"/>
+    </circle>
+  </g>
 </svg>

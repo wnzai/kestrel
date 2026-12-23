@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-labelledby="title desc">
+  <title id="title">Magpie-Rust — Pure Rust rewrite of 51K-star Magpie</title>
+  <desc id="desc">Animated dark-mode banner showing Magpie-Rust routing requests from Claude Code and Codex through 127.0.0.1:8787, auto-failing over from Anthropic 429 to OpenAI 200 OK in a 4.7 MiB pure Rust binary with 3.8 MiB RAM and +61 microseconds p50 latency.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#FFFFFF" opacity="0.09"/>
+    </pattern>
+    <radialGradient id="glowBlue" cx="76%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#2563EB" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#0B0B0E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sheenGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#60A5FA" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wireActive" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-15%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+    <filter id="pktGlow" x="-90%" y="-90%" width="280%" height="280%">
+      <feGaussianBlur stdDeviation="3.6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="winClip">
+      <rect x="612" y="34" width="548" height="272" rx="18"/>
+    </clipPath>
+    <path id="pIn" d="M 738 166 C 762 166, 762 166, 786 166"/>
+    <path id="pFail" d="M 888 156 C 920 156, 924 114, 956 114"/>
+    <path id="pOk" d="M 888 176 C 920 176, 924 190, 956 190"/>
+  </defs>
+
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Segoe UI", sans-serif; }
+    .mono { font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    @keyframes sweep {
+      0% { transform: translateX(-280px); }
+      45%, 100% { transform: translateX(620px); }
+    }
+    @keyframes pulseRed {
+      0%, 22% { fill: #18181F; stroke: rgba(255,255,255,0.1); }
+      30%, 54% { fill: rgba(239,68,68,0.16); stroke: #F87171; }
+      65%, 100% { fill: #18181F; stroke: rgba(255,255,255,0.1); }
+    }
+    @keyframes badgeRed {
+      0%, 22% { opacity: 0.35; }
+      30%, 56% { opacity: 1; }
+      68%, 100% { opacity: 0.35; }
+    }
+    @keyframes pulseGreen {
+      0%, 44% { fill: #18181F; stroke: rgba(255,255,255,0.1); }
+      54%, 88% { fill: rgba(52,211,153,0.15); stroke: #34D399; }
+      96%, 100% { fill: #18181F; stroke: rgba(255,255,255,0.1); }
+    }
+    @keyframes badgeGreen {
+      0%, 44% { opacity: 0.35; }
+      54%, 90% { opacity: 1; }
+      98%, 100% { opacity: 0.35; }
+    }
+    @keyframes wireGlow {
+      0%, 44% { stroke-opacity: 0.22; }
+      54%, 88% { stroke-opacity: 1; }
+      96%, 100% { stroke-opacity: 0.22; }
+    }
+    @keyframes blinkDot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    .sheen { animation: sweep 5.4s cubic-bezier(.4,0,.2,1) infinite; }
+    .node-429 { animation: pulseRed 4.8s ease-in-out infinite; }
+    .tag-429 { animation: badgeRed 4.8s ease-in-out infinite; }
+    .node-200 { animation: pulseGreen 4.8s ease-in-out infinite; }
+    .tag-200 { animation: badgeGreen 4.8s ease-in-out infinite; }
+    .wire-ok { animation: wireGlow 4.8s ease-in-out infinite; }
+    .live-dot { animation: blinkDot 1.8s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .sheen, .node-429, .tag-429, .node-200, .tag-200, .wire-ok, .live-dot { animation: none !important; }
+      .tag-429, .tag-200 { opacity: 1 !important; }
+      .wire-ok { stroke-opacity: 1 !important; }
+    }
+  </style>
+
+  <!-- Canvas -->
+  <rect width="1200" height="340" rx="24" fill="#0B0B0E"/>
+  <rect width="1200" height="340" rx="24" fill="url(#grid)"/>
+  <rect width="1200" height="340" rx="24" fill="url(#glowBlue)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="23.25" fill="none" stroke="rgba(255,255,255,0.11)" stroke-width="1.5"/>
+
+  <!-- Left Typography & Specs -->
+  <g transform="translate(46, 46)">
+    <!-- Eyebrow pill -->
+    <rect x="0" y="0" width="286" height="30" rx="15" fill="#141419" stroke="rgba(255,255,255,0.12)"/>
+    <circle cx="16" cy="15" r="4" fill="#34D399" class="live-dot"/>
+    <text x="29" y="19.5" class="mono" font-size="11.5" font-weight="600" fill="#F1F5F9">PURE RUST</text>
+    <text x="104" y="19.5" class="sans" font-size="11.5" font-weight="500" fill="#94A3B8">· 51K-star Magpie, 22× smaller</text>
+
+    <!-- Display Wordmark -->
+    <text x="0" y="96" class="sans" font-size="60" font-weight="800" fill="#F8FAFC" letter-spacing="-2.8">Magpie-Rust</text>
+    <text x="0" y="132" class="sans" font-size="19.5" font-weight="600" fill="#CBD5E1" letter-spacing="-0.4">All your AI coding plans, one local pool.</text>
+    <text x="0" y="159" class="sans" font-size="14" fill="#94A3B8">429 auto-failover · OpenAI ↔ Anthropic bridge · anti-loop budgets · phone kill-switch</text>
+
+    <!-- Spec Metric Strip -->
+    <g transform="translate(0, 188)">
+      <rect x="0" y="0" width="124" height="58" rx="14" fill="#141419" stroke="rgba(255,255,255,0.1)"/>
+      <text x="14" y="23" class="mono" font-size="19" font-weight="700" fill="#F8FAFC">4.7 MiB</text>
+      <text x="14" y="43" class="sans" font-size="11" font-weight="600" fill="#60A5FA">Single binary</text>
+
+      <rect x="134" y="0" width="124" height="58" rx="14" fill="#141419" stroke="rgba(255,255,255,0.1)"/>
+      <text x="148" y="23" class="mono" font-size="19" font-weight="700" fill="#F8FAFC">3.8 MiB</text>
+      <text x="148" y="43" class="sans" font-size="11" font-weight="600" fill="#94A3B8">Idle RAM</text>
+
+      <rect x="268" y="0" width="124" height="58" rx="14" fill="#141419" stroke="rgba(255,255,255,0.1)"/>
+      <text x="282" y="23" class="mono" font-size="19" font-weight="700" fill="#F8FAFC">+61 µs</text>
+      <text x="282" y="43" class="sans" font-size="11" font-weight="600" fill="#34D399">JSON p50</text>
+
+      <rect x="402" y="0" width="124" height="58" rx="14" fill="#F8FAFC"/>
+      <text x="416" y="23" class="mono" font-size="19" font-weight="700" fill="#0B0B0E">5xx Safe</text>
+      <text x="416" y="43" class="sans" font-size="11" font-weight="600" fill="#475569">No double-bill</text>
+    </g>
+  </g>
+
+  <!-- Right Live Routing Mac Window -->
+  <g filter="url(#cardShadow)">
+    <rect x="612" y="34" width="548" height="272" rx="18" fill="#131318" stroke="rgba(255,255,255,0.12)" stroke-width="1.25"/>
+  </g>
+
+  <g clip-path="url(#winClip)">
+    <!-- Subtle sweeping sheen -->
+    <rect x="612" y="34" width="180" height="272" fill="url(#sheenGrad)" class="sheen" transform="skewX(-18)"/>
+
+    <!-- Window Header -->
+    <rect x="612" y="34" width="548" height="38" fill="#18181F"/>
+    <line x1="612" y1="72" x2="1160" y2="72" stroke="rgba(255,255,255,0.09)"/>
+    <circle cx="634" cy="53" r="5.5" fill="#FF5F57"/>
+    <circle cx="652" cy="53" r="5.5" fill="#FEBC2E"/>
+    <circle cx="670" cy="53" r="5.5" fill="#28C840"/>
+    <text x="886" y="57" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#94A3B8">magpie-rust — 127.0.0.1:8787</text>
+    <rect x="1076" y="43" width="68" height="20" rx="10" fill="rgba(52,211,153,0.14)"/>
+    <circle cx="1088" cy="53" r="3.2" fill="#34D399" class="live-dot"/>
+    <text x="1097" y="57" class="mono" font-size="10.5" font-weight="700" fill="#34D399">LIVE</text>
+
+    <!-- Routing Wires -->
+    <path d="M 738 166 C 762 166, 762 166, 786 166" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="2" stroke-dasharray="4 4"/>
+    <path d="M 888 156 C 920 156, 924 114, 956 114" fill="none" stroke="rgba(248,113,113,0.45)" stroke-width="2" stroke-dasharray="4 4"/>
+    <path d="M 888 176 C 920 176, 924 190, 956 190" fill="none" stroke="url(#wireActive)" stroke-width="2.5" class="wire-ok"/>
+    <path d="M 888 186 C 920 186, 924 256, 956 256" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="1.5"/>
+
+    <!-- Agent Node -->
+    <rect x="622" y="132" width="116" height="68" rx="12" fill="#18181F" stroke="rgba(255,255,255,0.1)"/>
+    <text x="634" y="155" class="sans" font-size="11.5" font-weight="700" fill="#F8FAFC">Claude Code</text>
+    <text x="634" y="172" class="sans" font-size="10.2" fill="#94A3B8">Codex · OpenCode</text>
+    <text x="634" y="189" class="mono" font-size="9.5" fill="#60A5FA">/v1/messages</text>
+
+    <!-- Gateway Node -->
+    <rect x="786" y="124" width="102" height="84" rx="14" fill="#1E293B" stroke="#3B82F6" stroke-width="1.2"/>
+    <text x="837" y="150" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#F8FAFC">magpie-rust</text>
+    <text x="837" y="168" text-anchor="middle" class="mono" font-size="9.5" fill="#60A5FA">group/opus</text>
+    <rect x="799" y="179" width="76" height="18" rx="9" fill="#0B0B0E"/>
+    <text x="837" y="191.5" text-anchor="middle" class="mono" font-size="9" fill="#34D399">429 → hop</text>
+
+    <!-- Provider 1: Anthropic (429 flash) -->
+    <rect x="956" y="88" width="186" height="52" rx="12" class="node-429" fill="#18181F" stroke="rgba(255,255,255,0.1)" stroke-width="1.4"/>
+    <text x="970" y="110" class="sans" font-size="12.5" font-weight="700" fill="#F8FAFC">Anthropic</text>
+    <text x="970" y="127" class="mono" font-size="10" fill="#94A3B8">claude-opus-5-5</text>
+    <g class="tag-429">
+      <rect x="1090" y="101" width="42" height="22" rx="11" fill="#EF4444"/>
+      <text x="1111" y="115.5" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FFFFFF">429</text>
+    </g>
+
+    <!-- Provider 2: OpenAI (200 OK green) -->
+    <rect x="956" y="164" width="186" height="52" rx="12" class="node-200" fill="#18181F" stroke="rgba(255,255,255,0.1)" stroke-width="1.4"/>
+    <text x="970" y="186" class="sans" font-size="12.5" font-weight="700" fill="#F8FAFC">OpenAI</text>
+    <text x="970" y="203" class="mono" font-size="10" fill="#94A3B8">gpt-5.5 · bridged</text>
+    <g class="tag-200">
+      <rect x="1084" y="177" width="48" height="22" rx="11" fill="#10B981"/>
+      <text x="1108" y="191.5" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#0B0B0E">200</text>
+    </g>
+
+    <!-- Provider 3: DeepSeek (standby) -->
+    <rect x="956" y="234" width="186" height="44" rx="12" fill="#18181F" stroke="rgba(255,255,255,0.08)"/>
+    <text x="970" y="253" class="sans" font-size="12" font-weight="600" fill="#CBD5E1">DeepSeek</text>
+    <text x="970" y="268" class="mono" font-size="9.5" fill="#64748B">deepseek-v4 · standby</text>
+
+    <!-- Bottom status line inside Mac window -->
+    <rect x="630" y="246" width="254" height="32" rx="9" fill="#18181F" stroke="rgba(255,255,255,0.09)"/>
+    <circle cx="646" cy="262" r="4" fill="#F87171"/>
+    <text x="658" y="266" class="mono" font-size="10.5" font-weight="600" fill="#CBD5E1">Phone Kill-Switch · LAN 503</text>
+
+    <!-- Animated Packets (SMIL) -->
+    <circle r="5" fill="#60A5FA" filter="url(#pktGlow)">
+      <animateMotion dur="4.8s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.24;1" calcMode="spline" keySplines="0.4 0 0.2 1; 0 0 1 1">
+        <mpath href="#pIn"/>
+      </animateMotion>
+      <animate attributeName="opacity" dur="4.8s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.04;0.22;0.26;1"/>
+    </circle>
+
+    <circle r="5" fill="#F87171" filter="url(#pktGlow)">
+      <animateMotion dur="4.8s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.24;0.44;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0 0 1 1">
+        <mpath href="#pFail"/>
+      </animateMotion>
+      <animate attributeName="opacity" dur="4.8s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.23;0.25;0.42;0.46;1"/>
+    </circle>
+
+    <circle r="5.5" fill="#34D399" filter="url(#pktGlow)">
+      <animateMotion dur="4.8s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.46;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.3 0 0.2 1; 0 0 1 1">
+        <mpath href="#pOk"/>
+      </animateMotion>
+      <animate attributeName="opacity" dur="4.8s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.45;0.47;0.73;0.79;1"/>
+    </circle>
+  </g>
+</svg>

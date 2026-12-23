@@ -1904,6 +1904,243 @@ const stageStrings = {
 for (const [lang, extra] of Object.entries(stageStrings)) {
   if (translations[lang]) Object.assign(translations[lang], extra);
 }
+const v2Strings = {
+  "en": {
+    "navDemo": "Live Demo", "navCompare": "Compare", "starCta": "Star", "starHero": "Star on GitHub", "allPlatforms": "All platforms ↓",
+    "heroOverlineV2": "51K-star Magpie rewrite · 22× smaller · MIT",
+    "micro1": "Claude Code & Codex 0.179.0 verified", "micro2": "Zero silent 5xx double-billing", "micro3": ".kestrel.bak byte-exact restore",
+    "cSim429": "⚡ Simulate 429", "cPoolStat": "5xx replay",
+    "bandKicker": "MAGPIE (51K★) vs MAGPIE-RUST — VERIFIED NUMBERS",
+    "bandSource": "v0.7.0 release assets · v0.5.0 local mock baseline · yetone/magpie v0.1.7170 ↗",
+    "mBinLabel": "CLI Binary (macOS arm64)", "mBinSub": "vs 104.3 MiB Magpie CLI · 8.8 MiB vs 41.9 MiB DMG",
+    "mRamLabel": "Resident Memory (RSS)", "mRamVs": "Idle RSS · 5.6 MiB after 2,000-req load · zero GC",
+    "mLatLabel": "Gateway Overhead (p50)", "mLatVs": "JSON p50 · +91 µs SSE · 14.8k req/s local mock",
+    "mApkLabel": "Phone Kill-Switch APK", "mApkVs": "Offline release-signed · zero cloud · instant HTTP 503",
+    "uniqueTag": "EXCLUSIVE IN PURE RUST",
+    "u1": "5xx Anti-Double-Billing", "u2": "Per-Task Anti-Loop Budgets (HTTP 400)", "u3": "Phone One-Tap Kill-Switch (HTTP 503)", "u4": "Byte-Exact .kestrel.bak Restore", "u5": "Real Claude Code & Codex 0.179.0 Bridges",
+    "whyLead": "Everything you love about 51K-star Magpie’s daily CLI workflow — rebuilt in pure Rust for zero bloat, provable safety against runaway loops, and instant mobile cutoff.",
+    "cmpDim": "Dimension", "cmpDirect": "Direct / Unmanaged Keys",
+    "cmpBin": "CLI binary (macOS arm64)", "cmpDmg": "Desktop installer (macOS)", "cmpRam": "Idle / loaded RAM", "cmpLat": "Added p50 latency",
+    "cmpCli": "1:1 Magpie CLI workflow", "cmp429": "429 & cross-protocol failover", "cmp5xx": "5xx anti-double-billing",
+    "cmpLoop": "Per-task anti-loop budgets", "cmpPhone": "Phone one-tap kill-switch", "cmpRestore": "Byte-exact config restore",
+    "b1Tag": "SAFE FAILOVER & BRIDGES", "b1Title": "Automatic on 429. Never silently double-bills on 5xx.",
+    "b1Desc": "Failover groups switch automatically only on guaranteed-unprocessed failures (connect errors, HTTP 429, 402/422 quota). Ambiguous POST 5xx and timeouts never silently replay unless you supply Idempotency-Key with --shared-idempotency or explicitly pass --failover-on-5xx.",
+    "b2Tag": "1:1 MAGPIE WORKFLOW", "b2Title": "Muscle memory intact.",
+    "b2Desc": "Add accounts, group plans, bind any agent, save profiles, and inspect token usage — zero catalog drift.",
+    "b3Tag": "LOSSLESS WIRING", "b3Title": "Byte-exact .kestrel.bak restore.",
+    "b3Desc": "Before touching Claude Code, Codex, or OpenCode configs, Magpie-Rust writes a lossless backup and marker. Disconnect restores the exact original bytes — or warns if you edited the file yourself.",
+    "b4Tag": "ANTI-LOOP GUARDRAILS + MOBILE BREAKER", "b4Title": "Stop runaway loops at 400. Cut everything from your phone at 503.",
+    "b4Desc": "Identical retries inside the duplicate window and tasks exceeding X-Kestrel-Task-Id request or byte caps stop locally with HTTP 400 before the upstream ever sees them. Away from your desk? Tap PAUSE over LAN HTTPS to reject new requests with HTTP 503 while in-flight turns finish.",
+    "starBannerTitle": "Saved you a 429 stall or a runaway bill?",
+    "starBannerBody": "Star Magpie-Rust on GitHub — MIT licensed, pure Rust, zero telemetry. Inspired by upstream yetone/magpie."
+  },
+  "zh-CN": {
+    "navDemo": "在线演示", "navCompare": "硬核对比", "starCta": "Star", "starHero": "点个 Star", "allPlatforms": "全部平台 ↓",
+    "heroOverlineV2": "5.1 万星 Magpie 纯 Rust 重写 · 体积小 22 倍 · MIT",
+    "micro1": "实测兼容 Claude Code 与 Codex 0.179.0", "micro2": "5xx 默认防重复计费", "micro3": ".kestrel.bak 配置逐字节还原",
+    "cSim429": "⚡ 模拟 429 换号", "cPoolStat": "5xx 自动重放",
+    "bandKicker": "MAGPIE (5.1万★) vs MAGPIE-RUST — 真实可复现数据",
+    "bandSource": "v0.7.0 发行包 · v0.5.0 本机 mock 实测 · yetone/magpie v0.1.7170 ↗",
+    "mBinLabel": "CLI 单二进制 (macOS arm64)", "mBinSub": "对比 104.3 MiB Magpie CLI · 桌面 DMG 8.8 vs 41.9 MiB",
+    "mRamLabel": "常驻内存 (RSS)", "mRamVs": "空闲 3.8 MiB · 压测后 5.6 MiB · 零 GC 停顿",
+    "mLatLabel": "网关附加延迟 (p50)", "mLatVs": "JSON +61 µs · SSE +91 µs · 本机 14.8k req/s",
+    "mApkLabel": "手机急停 APK", "mApkVs": "离线正式签名 · 零云端依赖 · 局域网即刻 503",
+    "uniqueTag": "纯 RUST 独有护城河",
+    "u1": "5xx 防重复计费", "u2": "按任务防死循环预算 (HTTP 400)", "u3": "手机一键急停 (HTTP 503)", "u4": ".kestrel.bak 逐字节还原", "u5": "真实 Claude Code & Codex 0.179.0 桥接",
+    "whyLead": "1:1 承接 5.1 万星 Magpie 的日常命令行肌肉记忆——纯 Rust 重写砍掉臃肿，补齐防死循环烧账单与手机一键急停。",
+    "cmpDim": "对比项", "cmpDirect": "直连上游 / 手管 Key",
+    "cmpBin": "CLI 二进制体积 (macOS arm64)", "cmpDmg": "桌面安装包 (macOS)", "cmpRam": "空闲 / 压测后内存", "cmpLat": "附加 p50 延迟",
+    "cmpCli": "1:1 承接 Magpie 命令", "cmp429": "429 自动换号与跨协议故障转移", "cmp5xx": "5xx 防重复计费保护",
+    "cmpLoop": "按任务防死循环预算", "cmpPhone": "手机一键急停", "cmpRestore": "配置逐字节还原",
+    "b1Tag": "安全故障转移与双向桥接", "b1Title": "429 秒切下一家，5xx 绝不悄悄重复扣费。",
+    "b1Desc": "故障转移组默认仅在“确定未被处理”的错误时自动切换（连接失败、HTTP 429、402/422 额度耗尽）。模糊的 POST 5xx 与超时绝不默认重放，需显式开启 --shared-idempotency + Idempotency-Key 或 --failover-on-5xx；跨协议桥接严格隔离凭据。",
+    "b2Tag": "1:1 MAGPIE 日常用法", "b2Title": "零学习成本，命令照旧。",
+    "b2Desc": "添加账号、建故障转移组、绑定任意 Agent、保存场景、查看真实 Token 台账——原样转发模型 ID，零目录漂移。",
+    "b3Tag": "无损接线与还原", "b3Title": ".kestrel.bak 逐字节无损还原。",
+    "b3Desc": "修改 Claude Code / Codex / OpenCode 配置前先写无损备份与标记文件，断开时逐字节恢复原貌；若你手动改过文件则会先提醒而不覆盖。",
+    "b4Tag": "防死循环护栏 + 手机熔断", "b4Title": "死循环拦在 400，人不在电脑旁手机一键 503 急停。",
+    "b4Desc": "重复窗口内的相同重试或超出 X-Kestrel-Task-Id 配额的请求直接在本地返回 HTTP 400，上游根本收不到。离开工位也能通过局域网 HTTPS 一键 PAUSE，新请求即刻 503、进行中对话平滑收尾。",
+    "starBannerTitle": "帮你躲过一次 429 断档或死循环烧账单？",
+    "starBannerBody": "欢迎到 GitHub 点个 Star 支持——MIT 开源、纯 Rust、零遥测，致敬上游 yetone/magpie。"
+  },
+  "zh-TW": {
+    "navDemo": "線上展示", "navCompare": "硬核對比", "starCta": "Star", "starHero": "點個 Star", "allPlatforms": "全部平台 ↓",
+    "heroOverlineV2": "5.1 萬星 Magpie 純 Rust 重寫 · 體積小 22 倍 · MIT",
+    "micro1": "實測相容 Claude Code 與 Codex 0.179.0", "micro2": "5xx 預設防重複計費", "micro3": ".kestrel.bak 設定逐位元組還原",
+    "cSim429": "⚡ 模擬 429 換號", "cPoolStat": "5xx 自動重放",
+    "bandKicker": "MAGPIE (5.1萬★) vs MAGPIE-RUST — 真實可復現數據",
+    "bandSource": "v0.7.0 發行檔 · v0.5.0 本機 mock 實測 · yetone/magpie v0.1.7170 ↗",
+    "mBinLabel": "CLI 單一執行檔 (macOS arm64)", "mBinSub": "對比 104.3 MiB Magpie CLI · DMG 8.8 vs 41.9 MiB",
+    "mRamLabel": "常駐記憶體 (RSS)", "mRamVs": "空閒 3.8 MiB · 壓測後 5.6 MiB · 零 GC",
+    "mLatLabel": "閘道附加延遲 (p50)", "mLatVs": "JSON +61 µs · SSE +91 µs · 14.8k req/s",
+    "mApkLabel": "手機急停 APK", "mApkVs": "離線正式簽名 · 零雲端 · 即刻 HTTP 503",
+    "uniqueTag": "純 RUST 獨有護城河",
+    "u1": "5xx 防重複計費", "u2": "按任務防迴圈預算 (HTTP 400)", "u3": "手機一鍵急停 (HTTP 503)", "u4": ".kestrel.bak 逐位元組還原", "u5": "真實 Claude Code & Codex 0.179.0 橋接",
+    "whyLead": "1:1 承接 5.1 萬星 Magpie 的日常指令體驗——純 Rust 重寫砍掉臃腫，補齊防無限迴圈燒帳單與手機一鍵急停。",
+    "cmpDim": "對比項", "cmpDirect": "直連上游 / 手管 Key",
+    "cmpBin": "CLI 執行檔體積 (macOS arm64)", "cmpDmg": "桌面安裝檔 (macOS)", "cmpRam": "空閒 / 壓測後記憶體", "cmpLat": "附加 p50 延遲",
+    "cmpCli": "1:1 承接 Magpie 指令", "cmp429": "429 自動換號與跨協定故障轉移", "cmp5xx": "5xx 防重複計費保護",
+    "cmpLoop": "按任務防迴圈預算", "cmpPhone": "手機一鍵急停", "cmpRestore": "設定逐位元組還原",
+    "b1Tag": "安全故障轉移與雙向橋接", "b1Title": "429 秒切下一家，5xx 絕不悄悄重複扣費。",
+    "b1Desc": "故障轉移組預設僅在確定未被處理的錯誤時自動切換（連線失敗、HTTP 429、402/422 額度耗盡）。模糊的 POST 5xx 與逾時絕不預設重放。",
+    "b2Tag": "1:1 MAGPIE 日常用法", "b2Title": "零學習成本，指令照舊。",
+    "b2Desc": "新增帳號、建立故障轉移組、綁定任意 Agent、儲存場景、檢視真實 Token 台帳。",
+    "b3Tag": "無損接線與還原", "b3Title": ".kestrel.bak 逐位元組還原。",
+    "b3Desc": "修改用戶端設定前先寫無損備份，斷開時逐位元組還原原貌。",
+    "b4Tag": "防迴圈護欄 + 手機熔斷", "b4Title": "迴圈攔在 400，人不在電腦旁手機一鍵 503 急停。",
+    "b4Desc": "重複請求與超額任務本地返回 HTTP 400，遠端局域網 HTTPS 一鍵 PAUSE 回傳 HTTP 503。",
+    "starBannerTitle": "幫你躲過一次 429 斷檔或迴圈燒帳單？",
+    "starBannerBody": "歡迎到 GitHub 點個 Star 支持——MIT 開源、純 Rust、零遙測，致敬上游 yetone/magpie。"
+  },
+  "ja": {
+    "navDemo": "ライブデモ", "navCompare": "比較", "starCta": "Star", "starHero": "GitHub で Star", "allPlatforms": "全プラットフォーム ↓",
+    "heroOverlineV2": "5.1万★ Magpie の純 Rust 書き直し · 22倍軽量 · MIT",
+    "micro1": "Claude Code & Codex 0.179.0 実機検証済", "micro2": "5xx 二重課金防止", "micro3": ".kestrel.bak バイト単位復元",
+    "cSim429": "⚡ 429 切替を再現", "cPoolStat": "5xx 自動再送",
+    "bandKicker": "MAGPIE (5.1万★) vs MAGPIE-RUST — 再現可能な実測値",
+    "bandSource": "v0.7.0 リリース · v0.5.0 ローカル mock · yetone/magpie v0.1.7170 ↗",
+    "mBinLabel": "CLI バイナリ (macOS arm64)", "mBinSub": "Magpie CLI 104.3 MiB 比 · DMG 8.8 vs 41.9 MiB",
+    "mRamLabel": "常駐メモリ (RSS)", "mRamVs": "アイドル 3.8 MiB · 負荷後 5.6 MiB · GC なし",
+    "mLatLabel": "追加レイテンシ (p50)", "mLatVs": "JSON +61 µs · SSE +91 µs · 14.8k req/s",
+    "mApkLabel": "スマホ緊急停止 APK", "mApkVs": "オフライン署名済 · クラウド不要 · 即座に 503",
+    "uniqueTag": "PURE RUST 独自機能",
+    "u1": "5xx 二重課金防止", "u2": "タスク別ループ防止予算 (HTTP 400)", "u3": "スマホ緊急停止 (HTTP 503)", "u4": ".kestrel.bak 完全復元", "u5": "Claude Code & Codex 0.179.0 ブリッジ",
+    "whyLead": "5.1万スター Magpie の CLI 体験を 1:1 継承しつつ、純 Rust で極限まで軽量化。ループ課金防止とスマホ緊急停止を標準搭載。",
+    "cmpDim": "比較項目", "cmpDirect": "直接接続 / 手動管理",
+    "cmpBin": "CLI バイナリ (macOS arm64)", "cmpDmg": "デスクトップ DMG (macOS)", "cmpRam": "アイドル / 負荷後 RAM", "cmpLat": "追加 p50 レイテンシ",
+    "cmpCli": "1:1 Magpie CLI 互換", "cmp429": "429 自動切替・異プロトコル橋渡し", "cmp5xx": "5xx 二重課金防止",
+    "cmpLoop": "タスク別ループ防止予算", "cmpPhone": "スマホ緊急停止", "cmpRestore": "バイト単位の設定復元",
+    "b1Tag": "安全なフェイルオーバー", "b1Title": "429 は即切替、5xx は無断リプレイしない。",
+    "b1Desc": "接続エラー・429・402/422 のみ自動切替。曖昧な POST 5xx は Idempotency-Key または --failover-on-5xx 指定時のみ再送。",
+    "b2Tag": "1:1 MAGPIE 操作感", "b2Title": "そのまま使えるコマンド体系。",
+    "b2Desc": "provider / group / save / use / quota をそのまま継承し、モデル ID も改変せず転送。",
+    "b3Tag": "可逆なクライアント接続", "b3Title": ".kestrel.bak でバイト単位復元。",
+    "b3Desc": "接続前に元ファイルをそのまま退避し、disconnect で元通りに復元します。",
+    "b4Tag": "ループ防御 + モバイル遮断", "b4Title": "ループは 400 で遮断、離席中でもスマホから 503 停止。",
+    "b4Desc": "重複リクエストや予算超過はローカルで HTTP 400 拒否。LAN HTTPS の PAUSE で新規受付を即座に 503 停止。",
+    "starBannerTitle": "429 停止や暴走課金を防げましたか？",
+    "starBannerBody": "気に入ったら GitHub で Star をお願いします — MIT・純 Rust・テレメトリゼロ。yetone/magpie に敬意を。"
+  },
+  "ko": {
+    "navDemo": "라이브 데모", "navCompare": "비교", "starCta": "Star", "starHero": "GitHub Star 누르기", "allPlatforms": "모든 플랫폼 ↓",
+    "heroOverlineV2": "5.1만★ Magpie 순수 Rust 재작성 · 22배 경량 · MIT",
+    "micro1": "Claude Code & Codex 0.179.0 실전 검증", "micro2": "5xx 중복 과금 방지", "micro3": ".kestrel.bak 바이트 복원",
+    "cSim429": "⚡ 429 전환 시뮬레이션", "cPoolStat": "5xx 자동 재전송",
+    "bandKicker": "MAGPIE (5.1만★) vs MAGPIE-RUST — 검증된 수치",
+    "bandSource": "v0.7.0 릴리스 · v0.5.0 로컬 mock · yetone/magpie v0.1.7170 ↗",
+    "mBinLabel": "CLI 바이너리 (macOS arm64)", "mBinSub": "Magpie CLI 104.3 MiB 대비 · DMG 8.8 vs 41.9 MiB",
+    "mRamLabel": "상주 메모리 (RSS)", "mRamVs": "유휴 3.8 MiB · 부하 후 5.6 MiB · GC 없음",
+    "mLatLabel": "게이트웨이 지연 (p50)", "mLatVs": "JSON +61 µs · SSE +91 µs · 14.8k req/s",
+    "mApkLabel": "휴대폰 긴급 정지 APK", "mApkVs": "오프라인 서명 · 클라우드 없음 · 즉시 503",
+    "uniqueTag": "순수 RUST 독점 기능",
+    "u1": "5xx 중복 과금 방지", "u2": "작업별 루프 방지 예산 (HTTP 400)", "u3": "휴대폰 원탭 긴급 정지 (HTTP 503)", "u4": ".kestrel.bak 바이트 복원", "u5": "Claude Code & Codex 0.179.0 브리지",
+    "whyLead": "5.1만 스타 Magpie의 일상 CLI 워크플로를 1:1로 계승하면서 순수 Rust로 22배 가볍게, 루프 과금 방지와 휴대폰 긴급 정지까지 담았습니다.",
+    "cmpDim": "항목", "cmpDirect": "직접 호출 / 수동 키",
+    "cmpBin": "CLI 바이너리 (macOS arm64)", "cmpDmg": "데스크톱 DMG (macOS)", "cmpRam": "유휴 / 부하 후 RAM", "cmpLat": "추가 p50 지연",
+    "cmpCli": "1:1 Magpie CLI 워크플로", "cmp429": "429 자동 전환 & 교차 프로토콜", "cmp5xx": "5xx 중복 과금 방지",
+    "cmpLoop": "작업별 루프 방지 예산", "cmpPhone": "휴대폰 긴급 정지", "cmpRestore": "바이트 단위 설정 복원",
+    "b1Tag": "안전한 페일오버 & 브리지", "b1Title": "429는 즉시 전환, 5xx는 몰래 중복 과금하지 않습니다.",
+    "b1Desc": "연결 실패·429·402/422에서만 자동 전환합니다. 모호한 POST 5xx는 Idempotency-Key 또는 --failover-on-5xx를 명시할 때만 재시도합니다.",
+    "b2Tag": "1:1 MAGPIE 워크플로", "b2Title": "익숙한 명령어 그대로.",
+    "b2Desc": "계정 추가, 그룹 라우팅, 프로파일 저장, quota 조회까지 그대로.",
+    "b3Tag": "무손실 연결 & 복원", "b3Title": ".kestrel.bak 바이트 단위 복원.",
+    "b3Desc": "연결 전 원본 설정을 무손실 백업하고 disconnect 시 바이트 단위로 복구합니다.",
+    "b4Tag": "루프 가드레일 + 모바일 차단기", "b4Title": "루프는 400에서 차단, 자리를 비워도 휴대폰으로 503 정지.",
+    "b4Desc": "중복 요청과 예산 초과는 로컬에서 HTTP 400으로 막고, LAN HTTPS PAUSE 버튼으로 새 요청을 즉시 503 차단합니다.",
+    "starBannerTitle": "429 중단이나 루프 과금을 막아 주었나요?",
+    "starBannerBody": "유용했다면 GitHub Star를 눌러 주세요 — MIT 라이선스, 순수 Rust, 텔레메트리 없음. yetone/magpie에 감사드립니다."
+  },
+  "es": {
+    "navDemo": "Demo en vivo", "navCompare": "Comparar", "starCta": "Star", "starHero": "Dar Star en GitHub", "allPlatforms": "Todas las plataformas ↓",
+    "heroOverlineV2": "Reescritura en Rust puro de Magpie (51K★) · 22× menor · MIT",
+    "micro1": "Verificado con Claude Code y Codex 0.179.0", "micro2": "Sin doble cobro silencioso en 5xx", "micro3": "Restauración byte a byte .kestrel.bak",
+    "cSim429": "⚡ Simular 429", "cPoolStat": "Reintento 5xx",
+    "bandKicker": "MAGPIE (51K★) vs MAGPIE-RUST — DATOS VERIFICADOS",
+    "bandSource": "v0.7.0 · mock local v0.5.0 · yetone/magpie v0.1.7170 ↗",
+    "mBinLabel": "Binario CLI (macOS arm64)", "mBinSub": "vs 104.3 MiB Magpie CLI · DMG 8.8 vs 41.9 MiB",
+    "mRamLabel": "Memoria residente (RSS)", "mRamVs": "3.8 MiB reposo · 5.6 MiB carga · sin GC",
+    "mLatLabel": "Sobrecarga p50", "mLatVs": "JSON +61 µs · SSE +91 µs · 14.8k req/s",
+    "mApkLabel": "APK corte móvil", "mApkVs": "Firmado offline · sin nube · HTTP 503 al instante",
+    "uniqueTag": "EXCLUSIVO EN RUST PURO",
+    "u1": "Anti-doble-cobro en 5xx", "u2": "Presupuestos anti-bucle (HTTP 400)", "u3": "Corte móvil en un toque (HTTP 503)", "u4": "Restauración exacta .kestrel.bak", "u5": "Puentes reales Claude Code & Codex 0.179.0",
+    "whyLead": "El flujo CLI 1:1 de Magpie reescrito en Rust puro: 22× más compacto, protección contra bucles y corte móvil instantáneo.",
+    "cmpDim": "Dimensión", "cmpDirect": "Claves directas",
+    "cmpBin": "Binario CLI (macOS arm64)", "cmpDmg": "Instalador macOS", "cmpRam": "RAM en reposo / carga", "cmpLat": "Latencia p50 añadida",
+    "cmpCli": "Flujo CLI 1:1 Magpie", "cmp429": "Failover 429 e inter-protocolo", "cmp5xx": "Protección anti-doble-cobro 5xx",
+    "cmpLoop": "Presupuesto anti-bucle por tarea", "cmpPhone": "Interruptor móvil de emergencia", "cmpRestore": "Restauración exacta de configs",
+    "b1Tag": "FAILOVER SEGURO Y PUENTES", "b1Title": "Automático en 429. Nunca cobra doble en 5xx.",
+    "b1Desc": "Cambia solo ante errores no procesados (conexión, 429, 402/422). Los 5xx POST ambiguos nunca se reenvían sin Idempotency-Key o --failover-on-5xx.",
+    "b2Tag": "FLUJO MAGPIE 1:1", "b2Title": "Tu memoria muscular intacta.",
+    "b2Desc": "Añade cuentas, agrupa planes, vincula agentes y guarda perfiles sin deriva de catálogo.",
+    "b3Tag": "CABLEADO SIN PÉRDIDAS", "b3Title": "Restauración .kestrel.bak byte a byte.",
+    "b3Desc": "Copia exacta antes de editar y restauración íntegra al desconectar.",
+    "b4Tag": "GUARDARRAÍLES ANTI-BUCLE + MÓVIL", "b4Title": "Frena bucles en 400. Corta todo desde el móvil en 503.",
+    "b4Desc": "Bloquea repeticiones y excesos de presupuesto en local (HTTP 400) y pausa nuevas solicitudes por LAN HTTPS (HTTP 503).",
+    "starBannerTitle": "¿Te salvó de un 429 o de un bucle descontrolado?",
+    "starBannerBody": "Déjanos una ⭐ Star en GitHub — MIT, Rust puro, cero telemetría. Inspirado en yetone/magpie."
+  },
+  "de": {
+    "navDemo": "Live-Demo", "navCompare": "Vergleich", "starCta": "Star", "starHero": "Star auf GitHub", "allPlatforms": "Alle Plattformen ↓",
+    "heroOverlineV2": "Reine Rust-Neufassung von Magpie (51K★) · 22× kleiner · MIT",
+    "micro1": "Verifiziert mit Claude Code & Codex 0.179.0", "micro2": "Kein stilles 5xx-Doppel-Billing", "micro3": "Bytegenaues .kestrel.bak-Restore",
+    "cSim429": "⚡ 429 simulieren", "cPoolStat": "5xx-Replay",
+    "bandKicker": "MAGPIE (51K★) vs MAGPIE-RUST — VERIFIZIERTE WERTE",
+    "bandSource": "v0.7.0 · lokaler Mock v0.5.0 · yetone/magpie v0.1.7170 ↗",
+    "mBinLabel": "CLI-Binary (macOS arm64)", "mBinSub": "vs. 104.3 MiB Magpie CLI · DMG 8.8 vs. 41.9 MiB",
+    "mRamLabel": "Arbeitsspeicher (RSS)", "mRamVs": "3.8 MiB Leerlauf · 5.6 MiB Last · ohne GC",
+    "mLatLabel": "Gateway-Overhead (p50)", "mLatVs": "JSON +61 µs · SSE +91 µs · 14.8k req/s",
+    "mApkLabel": "Handy-Not-Aus APK", "mApkVs": "Offline signiert · ohne Cloud · sofort HTTP 503",
+    "uniqueTag": "EXKLUSIV IN REINEM RUST",
+    "u1": "5xx-Schutz vor Doppelabrechnung", "u2": "Task-Anti-Loop-Budgets (HTTP 400)", "u3": "Handy-Not-Aus per Tipp (HTTP 503)", "u4": "Bytegenaues .kestrel.bak-Restore", "u5": "Echte Claude Code & Codex 0.179.0 Bridges",
+    "whyLead": "Der 1:1-CLI-Workflow des 51K-Sterne-Projekts Magpie — in reinem Rust neu gebaut für 22× kleinere Binaries, Loop-Schutz und Handy-Not-Aus.",
+    "cmpDim": "Merkmal", "cmpDirect": "Direkte API-Keys",
+    "cmpBin": "CLI-Binary (macOS arm64)", "cmpDmg": "Desktop-Installer (macOS)", "cmpRam": "RAM Leerlauf / Last", "cmpLat": "Zusätzliche p50-Latenz",
+    "cmpCli": "1:1 Magpie-CLI-Workflow", "cmp429": "429- & Cross-Protocol-Failover", "cmp5xx": "5xx-Schutz vor Doppelabrechnung",
+    "cmpLoop": "Task-Anti-Loop-Budgets", "cmpPhone": "Handy-Not-Aus", "cmpRestore": "Bytegenaues Config-Restore",
+    "b1Tag": "SICHERES FAILOVER & BRIDGES", "b1Title": "Automatisch bei 429. Kein stilles Doppel-Billing bei 5xx.",
+    "b1Desc": "Wechselt standardmäßig nur bei sicher unverarbeiteten Fehlern (Verbindung, 429, 402/422). Mehrdeutige POST-5xx erfordern Idempotency-Key oder --failover-on-5xx.",
+    "b2Tag": "1:1 MAGPIE-WORKFLOW", "b2Title": "Gewohnte Befehle bleiben.",
+    "b2Desc": "Provider, Gruppen, Profile und Quota exakt wie gewohnt — ohne Katalog-Drift.",
+    "b3Tag": "VERLUSTFREIE VERDRAHTUNG", "b3Title": "Bytegenaues .kestrel.bak-Restore.",
+    "b3Desc": "Verlustfreies Backup vor jeder Änderung und exakte Wiederherstellung beim Trennen.",
+    "b4Tag": "ANTI-LOOP-SCHUTZ + HANDY-NOT-AUS", "b4Title": "Stoppt Schleifen mit 400. Sperrt alles vom Handy mit 503.",
+    "b4Desc": "Duplikate und Budget-Überschreitungen enden lokal mit HTTP 400; per LAN-HTTPS-PAUSE werden neue Anfragen sofort mit HTTP 503 blockiert.",
+    "starBannerTitle": "Einen 429-Ausfall oder eine Kostenschleife verhindert?",
+    "starBannerBody": "Gib Magpie-Rust einen ⭐ Star auf GitHub — MIT, reines Rust, keine Telemetrie. Inspiriert von yetone/magpie."
+  },
+  "fr": {
+    "navDemo": "Démo en direct", "navCompare": "Comparer", "starCta": "Star", "starHero": "Mettre une Star", "allPlatforms": "Toutes plateformes ↓",
+    "heroOverlineV2": "Réécriture Rust pur de Magpie (51K★) · 22× plus léger · MIT",
+    "micro1": "Vérifié sur Claude Code & Codex 0.179.0", "micro2": "Anti-double-facturation 5xx", "micro3": "Restauration .kestrel.bak à l’octet près",
+    "cSim429": "⚡ Simuler 429", "cPoolStat": "Rejeu 5xx",
+    "bandKicker": "MAGPIE (51K★) vs MAGPIE-RUST — CHIFFRES VÉRIFIÉS",
+    "bandSource": "v0.7.0 · mock local v0.5.0 · yetone/magpie v0.1.7170 ↗",
+    "mBinLabel": "Binaire CLI (macOS arm64)", "mBinSub": "vs 104.3 MiB Magpie CLI · DMG 8.8 vs 41.9 MiB",
+    "mRamLabel": "Mémoire résidente (RSS)", "mRamVs": "3.8 MiB repos · 5.6 MiB charge · sans GC",
+    "mLatLabel": "Surcoût p50", "mLatVs": "JSON +61 µs · SSE +91 µs · 14.8k req/s",
+    "mApkLabel": "APK coupe-circuit mobile", "mApkVs": "Signé hors ligne · sans cloud · HTTP 503 immédiat",
+    "uniqueTag": "EXCLUSIF EN RUST PUR",
+    "u1": "Anti-double-facturation 5xx", "u2": "Budgets anti-boucle (HTTP 400)", "u3": "Coupe-circuit mobile (HTTP 503)", "u4": "Restauration exacte .kestrel.bak", "u5": "Ponts réels Claude Code & Codex 0.179.0",
+    "whyLead": "Le workflow CLI 1:1 de Magpie réécrit en Rust pur : 22× plus léger, garde-fous anti-boucles et arrêt d’urgence sur téléphone.",
+    "cmpDim": "Critère", "cmpDirect": "Clés directes",
+    "cmpBin": "Binaire CLI (macOS arm64)", "cmpDmg": "Installeur macOS", "cmpRam": "RAM repos / charge", "cmpLat": "Latence p50 ajoutée",
+    "cmpCli": "Workflow CLI 1:1 Magpie", "cmp429": "Bascule 429 & inter-protocoles", "cmp5xx": "Protection anti-double-facturation 5xx",
+    "cmpLoop": "Budgets anti-boucle par tâche", "cmpPhone": "Arrêt d’urgence mobile", "cmpRestore": "Restauration à l’octet près",
+    "b1Tag": "BASCULE SÛRE & PONTS", "b1Title": "Automatique sur 429. Zéro double facturation silencieuse sur 5xx.",
+    "b1Desc": "Bascule uniquement sur échec garanti non traité (connexion, 429, 402/422). Les 5xx POST ambigus exigent Idempotency-Key ou --failover-on-5xx.",
+    "b2Tag": "WORKFLOW MAGPIE 1:1", "b2Title": "Vos réflexes intacts.",
+    "b2Desc": "Fournisseurs, groupes, profils et quota sans dérive de catalogue.",
+    "b3Tag": "CÂBLAGE SANS PERTE", "b3Title": "Restauration .kestrel.bak exacte.",
+    "b3Desc": "Sauvegarde fidèle avant modification et restauration bit à bit à la déconnexion.",
+    "b4Tag": "GARDE-FOUS + COUPE-CIRCUIT MOBILE", "b4Title": "Stoppe les boucles en 400. Coupe tout depuis le mobile en 503.",
+    "b4Desc": "Doublons et dépassements stoppés localement en HTTP 400 ; bouton PAUSE LAN HTTPS pour bloquer les nouvelles requêtes en HTTP 503.",
+    "starBannerTitle": "Un blocage 429 ou une boucle évités ?",
+    "starBannerBody": "Ajoutez une ⭐ Star sur GitHub — licence MIT, Rust pur, zéro télémétrie. Inspiré par yetone/magpie."
+  }
+};
+for (const [lang, extra] of Object.entries(v2Strings)) {
+  if (translations[lang]) Object.assign(translations[lang], extra);
+}
 const RELEASE_TAG_URL = "https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0";
 const CONSOLE_BUDGET = 8;
 const AGENTS = [
@@ -2099,13 +2336,41 @@ function displayLanguage(lang) {
     link.href = link.href.replace(/README[^/]*$/, lang === "en" ? "README.md" : `README.${lang}.md`);
   }
   const dashboard = lang.startsWith("zh") ? "app-dashboard-zh" : lang === "ja" ? "app-dashboard-ja" : "app-dashboard";
-  document.querySelector("#desktop source").srcset = dashboard + "-dark.png";
-  document.querySelector("#desktop picture img").src = dashboard + "-light.png";
+  const deskPic = document.getElementById("desktop-shot");
+  if (deskPic) {
+    const srcEl = deskPic.querySelector("source");
+    const imgEl = deskPic.querySelector("img");
+    if (srcEl) srcEl.srcset = dashboard + "-dark.png";
+    if (imgEl) {
+      imgEl.dataset.themedLight = dashboard + "-light.png";
+      imgEl.dataset.themedDark = dashboard + "-dark.png";
+      imgEl.src = isDarkActive() ? dashboard + "-dark.png" : dashboard + "-light.png";
+    }
+  }
+  syncThemedMedia();
   renderOsSelection();
   renderTrouble();
   renderDemo();
   renderConsole();
   try { localStorage.setItem(storageKey, lang); } catch { /* Storage may be disabled. */ }
+}
+
+function isDarkActive() {
+  const root = document.documentElement;
+  if (root.dataset.theme === "dark") return true;
+  if (root.dataset.theme === "light") return false;
+  return matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function syncThemedMedia() {
+  const dark = isDarkActive();
+  for (const img of document.querySelectorAll("img[data-themed-dark]")) {
+    const target = dark ? img.dataset.themedDark : img.dataset.themedLight;
+    if (target) img.src = target;
+    const pic = img.closest("picture");
+    const source = pic && pic.querySelector("source");
+    if (source) source.media = dark ? "all" : "not all";
+  }
 }
 
 let saved;
@@ -2117,10 +2382,12 @@ displayLanguage(initialLang);
 
 document.getElementById("theme")?.addEventListener("click", () => {
   const root = document.documentElement;
-  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = isDarkActive();
   root.dataset.theme = dark ? "light" : "dark";
   try { localStorage.setItem("magpie.theme", root.dataset.theme); } catch { /* Storage may be disabled. */ }
+  syncThemedMedia();
 });
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", syncThemedMedia);
 
 picker.addEventListener("change", () => {
   displayLanguage(picker.value);
@@ -2292,6 +2559,107 @@ function failover() {
   setCmd("magpie-rust claude group/opus-pool");
   renderConsole();
 }
+function renderFlowSvg() {
+  const stage = document.getElementById("live-demo");
+  if (stage) stage.classList.toggle("is-paused", consoleState.paused);
+  const activeAgent = AGENTS.find((x) => x.id === (consoleState.hot || "claude")) || AGENTS[0];
+  const aName = document.getElementById("flow-agent-name");
+  const aPath = document.getElementById("flow-agent-path");
+  const aRoute = document.getElementById("flow-agent-route");
+  const hubTag = document.getElementById("flow-hub-tag");
+  if (aName) aName.textContent = activeAgent.name;
+  if (aPath) aPath.textContent = activeAgent.path.replace(/^POST\s+/, "");
+  if (aRoute) aRoute.textContent = consoleState.routes[activeAgent.id] || "group/opus-pool";
+  if (hubTag) hubTag.textContent = consoleState.paused ? "503 paused" : Object.keys(consoleState.limited).length ? "429 → hopped" : "429 → auto-hop";
+
+  POOL.forEach((_, i) => {
+    const node = document.getElementById("p-node-" + i);
+    const badge = document.getElementById("p-badge-" + i);
+    const wire = document.getElementById("w-p" + i);
+    if (!node || !badge || !wire) return;
+    node.classList.remove("is-err", "is-ok", "is-live");
+    wire.classList.remove("wire-err", "wire-ok");
+    if (consoleState.limited[i]) {
+      node.classList.add("is-err");
+      wire.classList.add("wire-err");
+      badge.textContent = "429";
+    } else if (i === consoleState.live) {
+      const hopped = Object.keys(consoleState.limited).length > 0;
+      node.classList.add(hopped ? "is-ok" : "is-live");
+      wire.classList.add("wire-ok");
+      badge.textContent = hopped ? "200" : "LIVE";
+    } else {
+      badge.textContent = "READY";
+    }
+  });
+}
+
+let activeAnimId = 0;
+function animatePacketAlong(pathId, color, durationMs) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const pkt = document.getElementById("flow-pkt");
+  const path = document.getElementById(pathId);
+  if (!pkt || !path || reduced || consoleState.paused) return Promise.resolve();
+  const token = ++activeAnimId;
+  const len = path.getTotalLength();
+  pkt.setAttribute("fill", color);
+  pkt.setAttribute("opacity", "1");
+  return new Promise((resolve) => {
+    const start = performance.now();
+    function step(now) {
+      if (token !== activeAnimId || consoleState.paused) {
+        pkt.setAttribute("opacity", "0");
+        return resolve();
+      }
+      const p = Math.min(1, (now - start) / durationMs);
+      const ease = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      const pt = path.getPointAtLength(ease * len);
+      pkt.setAttribute("cx", pt.x.toFixed(1));
+      pkt.setAttribute("cy", pt.y.toFixed(1));
+      if (p < 1) requestAnimationFrame(step);
+      else { pkt.setAttribute("opacity", "0"); resolve(); }
+    }
+    requestAnimationFrame(step);
+  });
+}
+
+async function runFailoverSequence(isAuto) {
+  if (consoleState.paused) return;
+  if (consoleState.live >= POOL.length - 1) {
+    consoleState.live = 0;
+    consoleState.limited = {};
+    renderConsole();
+  }
+  const failIdx = consoleState.live;
+  const nextIdx = Math.min(failIdx + 1, POOL.length - 1);
+  await animatePacketAlong("w-in", "#2563EB", 420);
+  if (consoleState.paused) return;
+  await animatePacketAlong("w-p" + failIdx, "#EF4444", 460);
+  if (consoleState.paused) return;
+  failover();
+  await animatePacketAlong("w-p" + nextIdx, "#10B981", 560);
+  if (!isAuto) stopAutoLoop();
+}
+
+let autoLoopTimer = null;
+function stopAutoLoop() {
+  if (autoLoopTimer) { clearInterval(autoLoopTimer); autoLoopTimer = null; }
+}
+function startAutoLoop() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  stopAutoLoop();
+  setTimeout(() => { if (!consoleState.paused && autoLoopTimer) runFailoverSequence(true); }, 950);
+  autoLoopTimer = setInterval(() => {
+    if (document.hidden || consoleState.paused) return;
+    if (consoleState.live >= 1) {
+      consoleState.live = 0;
+      consoleState.limited = {};
+      renderConsole();
+    }
+    runFailoverSequence(true);
+  }, 4600);
+}
+
 function renderConsole() {
   const strings = translations[currentLang];
   const state = document.getElementById("c-state");
@@ -2308,6 +2676,8 @@ function renderConsole() {
   phoneState.classList.toggle("paused", consoleState.paused);
   document.getElementById("c-cmd-text").textContent = consoleState.cmd;
 
+  renderFlowSvg();
+
   const agents = document.getElementById("c-agents");
   agents.textContent = "";
   for (const a of AGENTS) {
@@ -2323,18 +2693,20 @@ function renderConsole() {
     agents.append(btn);
   }
   const chain = document.getElementById("c-chain");
-  chain.textContent = "";
-  POOL.forEach((spec, i) => {
-    const li = document.createElement("li");
-    li.className = consoleState.limited[i] ? "err" : i === consoleState.live ? "live" : "ok";
-    const dot = document.createElement("i");
-    const label = document.createElement("span");
-    label.textContent = spec;
-    const tag = document.createElement("b");
-    tag.textContent = consoleState.limited[i] ? "429" : i === consoleState.live ? "LIVE" : "";
-    li.append(dot, label, tag);
-    chain.append(li);
-  });
+  if (chain) {
+    chain.textContent = "";
+    POOL.forEach((spec, i) => {
+      const li = document.createElement("li");
+      li.className = consoleState.limited[i] ? "err" : i === consoleState.live ? "live" : "ok";
+      const dot = document.createElement("i");
+      const label = document.createElement("span");
+      label.textContent = spec;
+      const tag = document.createElement("b");
+      tag.textContent = consoleState.limited[i] ? "429" : i === consoleState.live ? "LIVE" : "";
+      li.append(dot, label, tag);
+      chain.append(li);
+    });
+  }
   for (const btn of document.querySelectorAll("[data-profile]")) {
     btn.setAttribute("aria-pressed", String(btn.dataset.profile === consoleState.profile));
   }
@@ -2380,9 +2752,15 @@ function renderConsole() {
     log.append(li);
   }
 }
+document.getElementById("c-sim429")?.addEventListener("click", () => {
+  consoleState.paused = false;
+  stopAutoLoop();
+  runFailoverSequence(false);
+});
 document.getElementById("c-agents")?.addEventListener("click", (event) => {
   const btn = event.target.closest("[data-agent]");
   if (!btn) return;
+  stopAutoLoop();
   const id = btn.dataset.agent;
   const next = CHOICES[(CHOICES.indexOf(consoleState.routes[id]) + 1) % CHOICES.length];
   consoleState.routes[id] = next;
@@ -2393,6 +2771,7 @@ document.getElementById("c-agents")?.addEventListener("click", (event) => {
 });
 for (const btn of document.querySelectorAll("[data-profile]")) {
   btn.addEventListener("click", () => {
+    stopAutoLoop();
     consoleState.profile = btn.dataset.profile;
     consoleState.routes = { ...PROFILES[consoleState.profile] };
     setCmd("magpie-rust use " + consoleState.profile);
@@ -2400,13 +2779,21 @@ for (const btn of document.querySelectorAll("[data-profile]")) {
     renderConsole();
   });
 }
-document.getElementById("c-send")?.addEventListener("click", () => consoleRequest(false));
+document.getElementById("c-send")?.addEventListener("click", () => {
+  stopAutoLoop();
+  consoleRequest(false);
+  if (!consoleState.paused) {
+    animatePacketAlong("w-in", "#2563EB", 340).then(() => animatePacketAlong("w-p" + consoleState.live, "#10B981", 420));
+  }
+});
 document.getElementById("c-loop")?.addEventListener("click", () => {
+  stopAutoLoop();
   consoleRequest(false, "claude");
   if (!consoleState.paused) for (let i = 0; i < 3; i++) consoleRequest(true);
 });
 document.getElementById("c-pause")?.addEventListener("click", () => {
   consoleState.paused = !consoleState.paused;
+  if (consoleState.paused) stopAutoLoop();
   consolePush("gate", "GATE", consoleState.paused ? "paused 1" : "active 0", consoleState.paused ? "cLogPauseOn" : "cLogResume");
   renderConsole();
 });
@@ -2415,18 +2802,20 @@ document.getElementById("c-reset")?.addEventListener("click", () => {
   consolePush("gate", "INIT", "127.0.0.1:8787", "cLogReset");
   for (const b of document.querySelectorAll("[data-scene]")) b.setAttribute("aria-pressed", "false");
   renderConsole();
+  startAutoLoop();
 });
 for (const btn of document.querySelectorAll("[data-scene]")) {
   btn.addEventListener("click", () => {
+    stopAutoLoop();
     const scene = btn.dataset.scene;
     consoleState.paused = false;
     if (scene === "failover") {
-      if (consoleState.live >= POOL.length - 1) { consoleState.live = 0; consoleState.limited = {}; }
-      failover();
+      runFailoverSequence(false);
     } else if (scene === "bridge") {
       consoleState.routes.codex = "anthropic/claude-opus-5-5";
       setCmd("magpie-rust codex anthropic/claude-opus-5-5");
       consoleRequest(false, "codex");
+      animatePacketAlong("w-in", "#2563EB", 340).then(() => animatePacketAlong("w-p0", "#10B981", 420));
     } else if (scene === "loop") {
       setCmd("magpie-rust status");
       consoleRequest(false, "claude");
@@ -2442,6 +2831,68 @@ for (const btn of document.querySelectorAll("[data-scene]")) {
 }
 consolePush("ok", "200", "POST /v1/messages", "cLogRouted", { route: POOL[0] });
 renderConsole();
+startAutoLoop();
+
+// Live GitHub Star count (graceful fallback, cached per session)
+(function loadGitHubStars() {
+  const els = document.querySelectorAll("[data-gh-stars]");
+  if (!els.length) return;
+  const apply = (n) => {
+    const fmt = n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n);
+    for (const el of els) el.textContent = fmt;
+  };
+  try {
+    const cached = sessionStorage.getItem("magpie.stars");
+    if (cached && /^\d+$/.test(cached)) { apply(Number(cached)); return; }
+  } catch {}
+  fetch("https://api.github.com/repos/wnzai/magpie-rust", { headers: { Accept: "application/vnd.github+json" } })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (d && typeof d.stargazers_count === "number") {
+        apply(d.stargazers_count);
+        try { sessionStorage.setItem("magpie.stars", String(d.stargazers_count)); } catch {}
+      }
+    })
+    .catch(() => {});
+})();
+
+// Scroll-reveal & count-up metrics (respects prefers-reduced-motion)
+(function initMotion() {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reveals = document.querySelectorAll(".reveal");
+  if (reduced || !("IntersectionObserver" in window)) {
+    for (const el of reveals) el.classList.add("in");
+    return;
+  }
+  const revObs = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) { e.target.classList.add("in"); revObs.unobserve(e.target); }
+    }
+  }, { rootMargin: "0px 0px -8% 0px", threshold: 0.05 });
+  for (const el of reveals) revObs.observe(el);
+
+  const counters = document.querySelectorAll(".countup");
+  const animateCount = (el) => {
+    const target = parseFloat(el.dataset.target || "0");
+    const dec = parseInt(el.dataset.decimals || "0", 10);
+    const dur = 480;
+    const t0 = performance.now();
+    function tick(now) {
+      const p = Math.min(1, (now - t0) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = (target * eased).toFixed(dec);
+      if (p < 1) requestAnimationFrame(tick);
+      else el.textContent = target.toFixed(dec);
+    }
+    requestAnimationFrame(tick);
+  };
+  const cntObs = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) { animateCount(e.target); cntObs.unobserve(e.target); }
+    }
+  }, { threshold: 0.35 });
+  for (const el of counters) cntObs.observe(el);
+})();
 
 document.getElementById("copy-agent")?.addEventListener("click", async (event) => {
   const label = event.currentTarget.querySelector("[data-i18n]");
