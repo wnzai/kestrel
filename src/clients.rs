@@ -14,7 +14,7 @@ use tempfile::NamedTempFile;
 
 #[derive(Args)]
 pub struct Client {
-    #[arg(value_parser=["claude","codex","opencode","all"])]
+    #[arg(value_parser=["claude","codex","opencode","gemini","all"])]
     pub client: String,
 }
 fn digest(data: &[u8]) -> String {
@@ -43,7 +43,12 @@ fn read(p: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-fn patch(name: &str, original: Option<&[u8]>, addr: SocketAddr) -> io::Result<Vec<u8>> {
+fn patch(
+    name: &str,
+    original: Option<&[u8]>,
+    addr: SocketAddr,
+    target: Option<&str>,
+) -> io::Result<Vec<u8>> {
     let base = format!("http://{addr}");
     if name == "codex" {
         let raw = std::str::from_utf8(original.unwrap_or_default())
@@ -55,6 +60,9 @@ fn patch(name: &str, original: Option<&[u8]>, addr: SocketAddr) -> io::Result<Ve
             .get("model_provider")
             .is_some_and(|p| p.as_str() != Some("openai"))
         {
+            let model_line = target
+                .map(|m| format!("model = \"{m}\"\n"))
+                .unwrap_or_default();
             // Append to the original bytes so even CRLF and comment spacing survive.
             let installed = format!(
                 r#"{raw}
@@ -68,7 +76,7 @@ wire_api = "responses"
 
 [profiles.kestrel]
 model_provider = "kestrel"
-# END Kestrel managed profile
+{model_line}# END Kestrel managed profile
 "#
             );
             installed.parse::<toml_edit::DocumentMut>().map_err(|_| {
@@ -79,10 +87,13 @@ model_provider = "kestrel"
             return Ok(installed.into_bytes());
         }
         doc["openai_base_url"] = toml_edit::value(format!("{base}/v1"));
+        if let Some(m) = target {
+            doc["model"] = toml_edit::value(m);
+        }
         return Ok(format!("# Kestrel managed endpoint\n{doc}").into_bytes());
     }
     let mut doc: Value = serde_json::from_slice(original.unwrap_or(b"{}"))?;
-    let mut set = |keys: &[&str], value: String| -> io::Result<()> {
+    let mut set = |keys: &[&str], value: Value| -> io::Result<()> {
         let mut node = &mut doc;
         for k in keys {
             node = node
@@ -91,17 +102,40 @@ model_provider = "kestrel"
                 .entry(*k)
                 .or_insert(json!({}));
         }
-        *node = json!(value);
+        *node = value;
         Ok(())
     };
     if name == "claude" {
-        set(&["env", "ANTHROPIC_BASE_URL"], base)?;
+        set(&["env", "ANTHROPIC_BASE_URL"], json!(base))?;
+        if let Some(m) = target {
+            set(&["env", "ANTHROPIC_MODEL"], json!(m))?;
+        }
+    } else if name == "gemini" {
+        set(&["env", "GEMINI_API_BASE_URL"], json!(base))?;
+        set(&["env", "OPENAI_BASE_URL"], json!(format!("{base}/v1")))?;
+        if let Some(m) = target {
+            set(&["env", "GEMINI_MODEL"], json!(m))?;
+            set(&["model"], json!(m))?;
+        }
     } else {
         for provider in ["openai", "anthropic"] {
             set(
                 &["provider", provider, "options", "baseURL"],
-                format!("{base}/v1"),
+                json!(format!("{base}/v1")),
             )?;
+        }
+        if let Some(m) = target {
+            set(
+                &["provider", "kestrel", "npm"],
+                json!("@ai-sdk/openai-compatible"),
+            )?;
+            set(&["provider", "kestrel", "name"], json!("Magpie-Rust"))?;
+            set(
+                &["provider", "kestrel", "options", "baseURL"],
+                json!(format!("{base}/v1")),
+            )?;
+            set(&["provider", "kestrel", "models", m], json!({ "name": m }))?;
+            set(&["model"], json!(format!("kestrel/{m}")))?;
         }
     }
     Ok(serde_json::to_vec_pretty(&doc)?)
@@ -169,8 +203,55 @@ impl File {
             return Ok((!connect).then(Vec::new));
         }
         connect
-            .then(|| patch(self.name, self.before.as_deref(), addr))
+            .then(|| patch(self.name, self.before.as_deref(), addr, None))
             .transpose()
+    }
+    fn apply_target(&self, addr: SocketAddr, target: &str) -> io::Result<()> {
+        if read(&self.path)? != self.before {
+            return Err(io::Error::other("configuration changed"));
+        }
+        if self.meta.is_some() || self.saved.is_some() {
+            if !self.intact() {
+                return Err(io::Error::other(
+                    "configuration or backup changed; review .kestrel.bak before restoring",
+                ));
+            }
+            let existed = self.meta.as_ref().unwrap()["existed"] == true;
+            let original = self.saved.as_deref().unwrap_or_default();
+            let patched = patch(self.name, existed.then_some(original), addr, Some(target))?;
+            let meta = json!({
+                "managed": "kestrel",
+                "listen": addr,
+                "existed": existed,
+                "original": digest(original),
+                "installed": digest(&patched),
+                "target": target,
+            });
+            write(&self.path, &patched, false)?;
+            write(&self.marker, &serde_json::to_vec(&meta)?, false)?;
+            return Ok(());
+        }
+        let original = self.before.as_deref().unwrap_or_default();
+        let patched = patch(self.name, self.before.as_deref(), addr, Some(target))?;
+        let meta = json!({
+            "managed": "kestrel",
+            "listen": addr,
+            "existed": self.before.is_some(),
+            "original": digest(original),
+            "installed": digest(&patched),
+            "target": target,
+        });
+        write(&self.backup, original, true)?;
+        if let Err(err) = write(&self.marker, &serde_json::to_vec(&meta)?, true) {
+            fs::remove_file(&self.backup)?;
+            return Err(err);
+        }
+        if let Err(err) = write(&self.path, &patched, self.before.is_none()) {
+            fs::remove_file(&self.marker)?;
+            fs::remove_file(&self.backup)?;
+            return Err(err);
+        }
+        Ok(())
     }
     fn apply(&self, connect: bool, data: &[u8], addr: SocketAddr) -> io::Result<()> {
         if read(&self.path)? != self.before {
@@ -211,11 +292,9 @@ pub fn run(
     Ok(())
 }
 
-pub fn report(
-    home: Option<PathBuf>,
-    action: Option<(Client, bool)>,
-    clients_only: bool,
-) -> Result<Value, String> {
+type ClientPaths = [(&'static str, PathBuf); 4];
+
+fn client_files(home: Option<PathBuf>) -> Result<(SocketAddr, ClientPaths), String> {
     let isolated = home.is_some();
     let var = |key: &str| {
         env::var_os(key)
@@ -251,7 +330,37 @@ pub fn report(
                     .join("opencode/opencode.json")
             }),
         ),
+        (
+            "gemini",
+            var("GEMINI_CONFIG_DIR")
+                .unwrap_or_else(|| root.join(".gemini"))
+                .join("settings.json"),
+        ),
     ];
+    Ok((addr, files))
+}
+
+/// Losslessly wires (or re-wires) one agent's config to point at the gateway
+/// and select `target` (`<provider>/<model>` or `group/<name>`).
+pub fn wire_target(home: Option<PathBuf>, agent: &str, target: &str) -> Result<(), String> {
+    let (addr, files) = client_files(home)?;
+    if !addr.ip().is_loopback() || addr.port() == 0 {
+        return Err("wiring requires a fixed loopback address".into());
+    }
+    let Some((name, path)) = files.into_iter().find(|(n, _)| *n == agent) else {
+        return Err(format!("unknown agent '{agent}'"));
+    };
+    let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
+    file.apply_target(addr, target)
+        .map_err(|e| format!("{name}: {e}"))
+}
+
+pub fn report(
+    home: Option<PathBuf>,
+    action: Option<(Client, bool)>,
+    clients_only: bool,
+) -> Result<Value, String> {
+    let (addr, files) = client_files(home)?;
     let mut report = json!({"clients":{},"listen":addr,"fixes":[]});
     let mut plans = Vec::new();
     for (name, path) in files {

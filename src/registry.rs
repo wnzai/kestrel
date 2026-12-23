@@ -1,0 +1,1279 @@
+//! Multi-provider pool, routing groups, agent bindings, and named scene profiles.
+//!
+//! Stored in `magpie.json` next to `kestrel.env` so `--home` and `KESTREL_CONFIG`
+//! isolate everything automatically. Inline API keys are never exposed in
+//! status endpoints, CLI listings, or stderr logs.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use clap::{Args, Subcommand, ValueEnum};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tempfile::NamedTempFile;
+
+use crate::{setup, upstream_url};
+
+const SCHEMA_VERSION: u32 = 1;
+const AGENTS: &[&str] = &["claude", "codex", "opencode", "gemini"];
+
+fn default_version() -> u32 {
+    SCHEMA_VERSION
+}
+
+fn default_priority() -> u32 {
+    100
+}
+
+fn default_weight() -> u32 {
+    1
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+fn default_strategy() -> GroupStrategy {
+    GroupStrategy::Failover
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum Protocol {
+    /// Anthropic Messages API (/v1/messages, x-api-key).
+    Anthropic,
+    /// OpenAI Chat Completions compatible API (/v1/chat/completions, Bearer).
+    Openai,
+    /// OpenAI Responses API (/v1/responses, Bearer).
+    OpenaiResponses,
+}
+
+impl Protocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic",
+            Self::Openai => "openai",
+            Self::OpenaiResponses => "openai-responses",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Provider {
+    pub name: String,
+    pub protocol: Protocol,
+    pub base_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default = "default_priority")]
+    pub priority: u32,
+    #[serde(default = "default_weight")]
+    pub weight: u32,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+impl Provider {
+    /// Resolves the runtime API key: environment reference takes priority over inline key.
+    pub fn resolve_api_key(&self) -> Option<String> {
+        if let Some(env_name) = self.api_key_env.as_deref().filter(|s| !s.is_empty())
+            && let Ok(val) = std::env::var(env_name)
+        {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+        self.api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    }
+
+    pub fn parsed_url(&self) -> Option<Url> {
+        upstream_url(&self.base_url).ok()
+    }
+
+    pub fn is_loopback(&self) -> bool {
+        self.parsed_url().is_some_and(|url| {
+            let Some(host) = url.host_str() else {
+                return false;
+            };
+            let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+            trimmed.eq_ignore_ascii_case("localhost")
+                || trimmed
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
+    }
+
+    /// Safe redacted JSON view (never leaks raw API keys).
+    pub fn public_json(&self) -> Value {
+        let source = if let Some(env_name) = &self.api_key_env {
+            format!("env:{env_name}")
+        } else if self
+            .api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty())
+        {
+            "inline".to_owned()
+        } else {
+            "none".to_owned()
+        };
+        json!({
+            "name": self.name,
+            "protocol": self.protocol.as_str(),
+            "base_url": self.base_url,
+            "models": self.models,
+            "priority": self.priority,
+            "weight": self.weight,
+            "enabled": self.enabled,
+            "api_key_configured": self.resolve_api_key().is_some(),
+            "api_key_source": source,
+            "api_key_env": self.api_key_env,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum GroupStrategy {
+    Failover,
+    RoundRobin,
+}
+
+impl GroupStrategy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Failover => "failover",
+            Self::RoundRobin => "round-robin",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupTarget {
+    pub provider: String,
+    pub model: String,
+}
+
+impl GroupTarget {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        let Some((provider, model)) = trimmed.split_once('/') else {
+            return Err(format!(
+                "invalid target '{trimmed}': expected <provider>/<model>"
+            ));
+        };
+        let provider = provider.trim();
+        let model = model.trim();
+        if provider.is_empty() || model.is_empty() {
+            return Err(format!(
+                "invalid target '{trimmed}': both provider and model must be non-empty"
+            ));
+        }
+        Ok(Self {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        })
+    }
+
+    pub fn spec(&self) -> String {
+        format!("{}/{}", self.provider, self.model)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Group {
+    pub name: String,
+    #[serde(default = "default_strategy")]
+    pub strategy: GroupStrategy,
+    pub targets: Vec<GroupTarget>,
+}
+
+impl Group {
+    pub fn public_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "strategy": self.strategy.as_str(),
+            "targets": self.targets.iter().map(|t| json!({
+                "provider": t.provider,
+                "model": t.model,
+                "spec": t.spec(),
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Profile {
+    pub name: String,
+    #[serde(default)]
+    pub agent_routes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub saved_unix_ms: u128,
+}
+
+impl Profile {
+    pub fn public_json(&self, active: bool) -> Value {
+        json!({
+            "name": self.name,
+            "active": active,
+            "agent_routes": self.agent_routes,
+            "saved_unix_ms": self.saved_unix_ms,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Registry {
+    #[serde(default = "default_version")]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub providers: BTreeMap<String, Provider>,
+    #[serde(default)]
+    pub groups: BTreeMap<String, Group>,
+    #[serde(default)]
+    pub agent_routes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Profile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_profile: Option<String>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            providers: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            agent_routes: BTreeMap::new(),
+            profiles: BTreeMap::new(),
+            active_profile: None,
+        }
+    }
+}
+
+impl Registry {
+    /// Highest-priority enabled provider (lowest `priority`, tie-broken by name).
+    pub fn primary_provider(&self) -> Option<&Provider> {
+        self.providers
+            .values()
+            .filter(|p| p.enabled)
+            .min_by(|a, b| {
+                a.priority
+                    .cmp(&b.priority)
+                    .then_with(|| a.name.cmp(&b.name))
+            })
+    }
+
+    pub fn validate_target_spec(&self, spec: &str) -> Result<(), String> {
+        let trimmed = spec.trim();
+        if let Some(group_name) = trimmed.strip_prefix("group/") {
+            if group_name.is_empty() {
+                return Err("group name cannot be empty in group/<name>".into());
+            }
+            if !self.groups.contains_key(group_name) {
+                return Err(format!(
+                    "unknown route group '{group_name}'. Create it first with `magpie-rust group add {group_name} --models ...`"
+                ));
+            }
+            return Ok(());
+        }
+        let target = GroupTarget::parse(trimmed)?;
+        if !self.providers.contains_key(&target.provider) {
+            return Err(format!(
+                "unknown provider '{}'. Add it first with `magpie-rust provider add {} ...`",
+                target.provider, target.provider
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn providers_public_json(&self) -> Vec<Value> {
+        let mut list: Vec<_> = self.providers.values().collect();
+        list.sort_by(|a, b| {
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        list.into_iter().map(Provider::public_json).collect()
+    }
+
+    pub fn groups_public_json(&self) -> Vec<Value> {
+        self.groups.values().map(Group::public_json).collect()
+    }
+
+    pub fn profiles_public_json(&self) -> Vec<Value> {
+        self.profiles
+            .values()
+            .map(|p| p.public_json(self.active_profile.as_deref() == Some(p.name.as_str())))
+            .collect()
+    }
+}
+
+/// Resolved provider + model candidate for gateway execution.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    pub provider: Provider,
+    pub model: String,
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    ino: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let ino = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ino()
+    };
+    #[cfg(not(unix))]
+    let ino = 0;
+    Some(FileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+        ino,
+    })
+}
+
+/// Live-reloading registry store used by the running gateway.
+pub struct RegistryStore {
+    path: Option<PathBuf>,
+    state: Mutex<(Option<FileStamp>, Registry)>,
+    rr_counters: Mutex<HashMap<String, u64>>,
+}
+
+impl RegistryStore {
+    pub fn open(path: Option<PathBuf>) -> Self {
+        let (stamp, registry) = match path.as_deref() {
+            Some(p) => load_with_stamp(p).unwrap_or((None, Registry::default())),
+            None => (None, Registry::default()),
+        };
+        Self {
+            path,
+            state: Mutex::new((stamp, registry)),
+            rr_counters: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn snapshot(&self) -> Registry {
+        let mut guard = self.state.lock().expect("registry lock poisoned");
+        if let Some(path) = &self.path {
+            let current_stamp = file_stamp(path);
+            if current_stamp != guard.0 {
+                match load_with_stamp(path) {
+                    Ok((new_stamp, reg)) => {
+                        *guard = (new_stamp, reg);
+                    }
+                    Err(_) if current_stamp.is_none() => {
+                        *guard = (None, Registry::default());
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        guard.1.clone()
+    }
+
+    /// Resolves a `group/<name>` or `<provider>/<model>` spec into ordered candidates.
+    /// Returns `Ok(Some((candidates, is_group)))` when matched in the registry,
+    /// `Ok(None)` when the spec doesn't match any configured provider/group (passthrough),
+    /// or `Err(reason)` when an explicit `group/<name>` does not exist or has no enabled targets.
+    pub fn resolve(&self, spec: &str) -> Result<Option<(Vec<Candidate>, bool)>, &'static str> {
+        let reg = self.snapshot();
+        if let Some(group_name) = spec.strip_prefix("group/") {
+            let Some(group) = reg.groups.get(group_name) else {
+                return Err("unknown_route_group");
+            };
+            let enabled_targets: Vec<&GroupTarget> = group
+                .targets
+                .iter()
+                .filter(|t| reg.providers.get(&t.provider).is_some_and(|p| p.enabled))
+                .collect();
+            if enabled_targets.is_empty() {
+                return Err("empty_route_group");
+            }
+            let ordered: Vec<&GroupTarget> = match group.strategy {
+                GroupStrategy::Failover => enabled_targets,
+                GroupStrategy::RoundRobin => {
+                    // Build weighted ring to pick the primary slot, then preserve
+                    // all remaining targets in cyclic order as failover backups.
+                    let mut ring = Vec::new();
+                    for (idx, target) in enabled_targets.iter().enumerate() {
+                        let weight = reg
+                            .providers
+                            .get(&target.provider)
+                            .map_or(1, |p| p.weight.clamp(1, 32));
+                        for _ in 0..weight {
+                            ring.push(idx);
+                        }
+                    }
+                    let seq = {
+                        let mut counters = self.rr_counters.lock().expect("rr lock poisoned");
+                        let counter = counters.entry(group_name.to_owned()).or_insert(0);
+                        let current = *counter;
+                        *counter = counter.wrapping_add(1);
+                        current
+                    };
+                    let start = ring[(seq as usize) % ring.len()];
+                    let len = enabled_targets.len();
+                    (0..len)
+                        .map(|offset| enabled_targets[(start + offset) % len])
+                        .collect()
+                }
+            };
+            let candidates = ordered
+                .into_iter()
+                .filter_map(|t| {
+                    let provider = reg.providers.get(&t.provider)?.clone();
+                    Some(Candidate {
+                        provider,
+                        model: t.model.clone(),
+                        group: Some(group_name.to_owned()),
+                    })
+                })
+                .collect();
+            return Ok(Some((candidates, true)));
+        }
+
+        if let Some((prov_name, model)) = spec.split_once('/')
+            && !model.is_empty()
+            && let Some(provider) = reg.providers.get(prov_name)
+        {
+            if !provider.enabled {
+                return Err("provider_disabled");
+            }
+            return Ok(Some((
+                vec![Candidate {
+                    provider: provider.clone(),
+                    model: model.to_owned(),
+                    group: None,
+                }],
+                false,
+            )));
+        }
+
+        Ok(None)
+    }
+}
+
+pub fn registry_path() -> Option<PathBuf> {
+    let config = setup::config_path()?;
+    Some(
+        config
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("magpie.json"),
+    )
+}
+
+pub fn load_default_upstream() -> Option<String> {
+    let path = registry_path()?;
+    let (_, reg) = load_with_stamp(&path).ok()?;
+    reg.primary_provider().map(|p| p.base_url.clone())
+}
+
+fn load_with_stamp(path: &Path) -> Result<(Option<FileStamp>, Registry), String> {
+    match fs::read_to_string(path) {
+        Ok(text) => {
+            let stamp = file_stamp(path);
+            let reg: Registry = serde_json::from_str(&text)
+                .map_err(|e| format!("invalid {}: {e}", path.display()))?;
+            Ok((stamp, reg))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((None, Registry::default())),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+pub fn load() -> Result<Registry, String> {
+    let Some(path) = registry_path() else {
+        return Ok(Registry::default());
+    };
+    load_with_stamp(&path).map(|(_, reg)| reg)
+}
+
+pub fn save(reg: &Registry) -> Result<PathBuf, String> {
+    let path = registry_path()
+        .ok_or("cannot find a config directory: set HOME, XDG_CONFIG_HOME, or KESTREL_CONFIG")?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let data = serde_json::to_vec_pretty(reg).map_err(|e| e.to_string())?;
+    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = tmp
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    tmp.write_all(&data).map_err(|e| e.to_string())?;
+    tmp.write_all(b"\n").map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(&path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+pub fn preset(name: &str) -> Option<(Protocol, &'static str)> {
+    match name {
+        "anthropic" => Some((Protocol::Anthropic, "https://api.anthropic.com")),
+        "openai" => Some((Protocol::Openai, "https://api.openai.com")),
+        "gemini" => Some((
+            Protocol::Openai,
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+        )),
+        "deepseek" => Some((Protocol::Openai, "https://api.deepseek.com")),
+        "kimi" => Some((Protocol::Openai, "https://api.moonshot.cn")),
+        "glm" => Some((Protocol::Openai, "https://open.bigmodel.cn/api/paas/v4")),
+        "ollama" => Some((Protocol::Openai, "http://127.0.0.1:11434")),
+        _ => None,
+    }
+}
+
+pub fn validate_name(kind: &str, name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.len() > 64
+        || matches!(name, "group" | "all" | "kestrel" | "magpie")
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err(format!(
+            "invalid {kind} name '{name}': use 1-64 characters of A-Za-z0-9._- (cannot be reserved)"
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_agent(agent: &str) -> Result<(), String> {
+    if AGENTS.contains(&agent) {
+        Ok(())
+    } else {
+        Err(format!(
+            "unknown agent '{agent}': expected one of {}",
+            AGENTS.join(", ")
+        ))
+    }
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+
+// ---------- CLI Subcommands ----------
+
+#[derive(Subcommand)]
+pub enum ProviderCmd {
+    /// Add or update a named provider account/endpoint.
+    Add(ProviderAddArgs),
+    /// List configured providers (API keys are always redacted).
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show details for one provider (API key redacted).
+    Show {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a named provider.
+    Remove { name: String },
+}
+
+#[derive(Args)]
+pub struct ProviderAddArgs {
+    /// Provider name (presets: anthropic, openai, gemini, deepseek, kimi, glm, ollama; or any custom name).
+    pub name: String,
+    /// API protocol (defaults from preset, or openai for custom providers).
+    #[arg(long, value_enum)]
+    pub protocol: Option<Protocol>,
+    /// Upstream base URL without trailing /v1 (defaults from preset when known).
+    #[arg(long, value_parser = upstream_url)]
+    pub base_url: Option<Url>,
+    /// API key literal, or env reference like `env:ANTHROPIC_API_KEY` / `$ANTHROPIC_API_KEY`.
+    #[arg(long)]
+    pub api_key: Option<String>,
+    /// Environment variable holding this provider's API key (preferred over inline keys).
+    #[arg(long)]
+    pub api_key_env: Option<String>,
+    /// Comma-separated model IDs offered by this provider.
+    #[arg(long, value_delimiter = ',')]
+    pub models: Vec<String>,
+    /// Priority (lower number = higher priority, default 100).
+    #[arg(long, default_value_t = 100)]
+    pub priority: u32,
+    /// Relative weight for round-robin routing groups (default 1).
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=100))]
+    pub weight: u32,
+    /// Register provider as disabled.
+    #[arg(long)]
+    pub disabled: bool,
+}
+
+#[derive(Subcommand)]
+pub enum GroupCmd {
+    /// Add or update a named routing group with failover or round-robin strategy.
+    Add(GroupAddArgs),
+    /// List configured routing groups.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a named routing group.
+    Remove { name: String },
+}
+
+#[derive(Args)]
+pub struct GroupAddArgs {
+    /// Routing group name (referenced as `group/<name>`).
+    pub name: String,
+    /// Ordered comma-separated `provider/model` targets (e.g. `anthropic/claude-opus-5-5,openai/gpt-5.2`).
+    #[arg(long, alias = "targets", value_delimiter = ',')]
+    pub models: Vec<String>,
+    /// Routing strategy across targets in the group (`failover` or `round-robin`).
+    #[arg(long, alias = "routing", value_enum)]
+    pub strategy: Option<GroupStrategy>,
+    /// Optional yetone/magpie-style arguments (`models=a,b`, `routing=failover|round-robin`).
+    #[arg(value_name = "SPEC")]
+    pub specs: Vec<String>,
+}
+
+#[derive(Subcommand)]
+pub enum ProfileCmd {
+    /// Save current agent model/group routes as a named scene profile.
+    Save {
+        name: String,
+        /// Optional explicit agent=target overrides (repeatable, e.g. --route claude=group/opus-pool).
+        #[arg(long = "route")]
+        routes: Vec<String>,
+    },
+    /// Activate a saved profile and re-wire all bound agents losslessly.
+    Use {
+        name: String,
+        /// Update gateway route bindings only without modifying agent config files.
+        #[arg(long)]
+        no_wire: bool,
+    },
+    /// List all saved scene profiles.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a saved profile.
+    Remove { name: String },
+}
+
+#[derive(Args)]
+pub struct UseArgs {
+    /// Saved profile name (`use <profile>`), or agent name (`claude|codex|opencode|gemini`) when followed by `<target>`.
+    pub first: String,
+    /// Target model or route group (`<provider>/<model>` or `group/<name>`) when binding an agent.
+    pub target: Option<String>,
+    /// Save/switch gateway route bindings only without modifying agent config files.
+    #[arg(long)]
+    pub no_wire: bool,
+}
+
+#[derive(Args)]
+pub struct AgentShortcutArgs {
+    /// Target model or route group (`<provider>/<model>` or `group/<name>`). Omit to show current route.
+    pub target: Option<String>,
+    /// Save the gateway route binding only without modifying the agent's config file.
+    #[arg(long)]
+    pub no_wire: bool,
+}
+
+#[derive(Args)]
+pub struct SaveShortcutArgs {
+    /// Name of the profile to save (shortcut for `profile save <name>`).
+    pub name: String,
+    /// Optional explicit agent=target overrides (repeatable, e.g. --route claude=group/opus-pool).
+    #[arg(long = "route")]
+    pub routes: Vec<String>,
+}
+
+pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
+    match cmd {
+        ProviderCmd::Add(args) => {
+            validate_name("provider", &args.name)?;
+            let preset_defaults = preset(&args.name);
+            let protocol = args
+                .protocol
+                .or_else(|| preset_defaults.map(|(p, _)| p))
+                .unwrap_or(Protocol::Openai);
+            let base_url = match args.base_url {
+                Some(u) => u.as_str().trim_end_matches('/').to_owned(),
+                None => preset_defaults
+                    .map(|(_, url)| url.to_owned())
+                    .ok_or_else(|| {
+                        format!(
+                            "provider '{}' is not a built-in preset; pass --base-url <URL>",
+                            args.name
+                        )
+                    })?,
+            };
+            let mut api_key = None;
+            let mut api_key_env = args.api_key_env.filter(|s| !s.trim().is_empty());
+            if let Some(raw_key) = args
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if let Some(env_ref) = raw_key
+                    .strip_prefix("env:")
+                    .or_else(|| raw_key.strip_prefix('$'))
+                {
+                    let env_ref = env_ref.trim();
+                    if env_ref.is_empty() {
+                        return Err("empty environment variable reference in --api-key".into());
+                    }
+                    api_key_env = Some(env_ref.to_owned());
+                } else {
+                    api_key = Some(raw_key.to_owned());
+                }
+            }
+            let models: Vec<String> = args
+                .models
+                .into_iter()
+                .map(|m| m.trim().to_owned())
+                .filter(|m| !m.is_empty())
+                .collect();
+            let mut reg = load()?;
+            let provider = Provider {
+                name: args.name.clone(),
+                protocol,
+                base_url,
+                api_key,
+                api_key_env,
+                models,
+                priority: args.priority,
+                weight: args.weight,
+                enabled: !args.disabled,
+            };
+            let summary = provider.public_json();
+            reg.providers.insert(args.name.clone(), provider);
+            save(&reg)?;
+            println!(
+                "Saved provider '{}' ({} -> {}, key: {}, priority: {}, weight: {})",
+                args.name,
+                summary["protocol"].as_str().unwrap_or_default(),
+                summary["base_url"].as_str().unwrap_or_default(),
+                summary["api_key_source"].as_str().unwrap_or("none"),
+                args.priority,
+                args.weight,
+            );
+            Ok(())
+        }
+        ProviderCmd::List { json: as_json } => {
+            let reg = load()?;
+            let items = reg.providers_public_json();
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?
+                );
+                return Ok(());
+            }
+            if items.is_empty() {
+                if let Ok(legacy) = std::env::var("KESTREL_UPSTREAM") {
+                    println!("No named providers configured yet (using legacy upstream {legacy}).");
+                    println!(
+                        "Add one with: magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY"
+                    );
+                } else {
+                    println!(
+                        "No providers configured. Add one with `magpie-rust provider add <name> ...`."
+                    );
+                }
+                return Ok(());
+            }
+            println!(
+                "{:<16} {:<16} {:<36} {:<18} {:<5} {:<4} MODELS",
+                "NAME", "PROTOCOL", "BASE URL", "API KEY", "PRIO", "WT"
+            );
+            for p in items {
+                let models = p["models"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_default();
+                let key_state = format!(
+                    "{}{}",
+                    p["api_key_source"].as_str().unwrap_or("none"),
+                    if p["api_key_configured"] == true {
+                        " ✓"
+                    } else {
+                        ""
+                    }
+                );
+                println!(
+                    "{:<16} {:<16} {:<36} {:<18} {:<5} {:<4} {}",
+                    p["name"].as_str().unwrap_or_default(),
+                    p["protocol"].as_str().unwrap_or_default(),
+                    p["base_url"].as_str().unwrap_or_default(),
+                    key_state,
+                    p["priority"].as_u64().unwrap_or(100),
+                    p["weight"].as_u64().unwrap_or(1),
+                    if models.is_empty() { "-" } else { &models },
+                );
+            }
+            Ok(())
+        }
+        ProviderCmd::Show {
+            name,
+            json: as_json,
+        } => {
+            let reg = load()?;
+            let Some(p) = reg.providers.get(&name) else {
+                return Err(format!("provider '{name}' not found"));
+            };
+            let val = p.public_json();
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?
+                );
+            }
+            Ok(())
+        }
+        ProviderCmd::Remove { name } => {
+            let mut reg = load()?;
+            if reg.providers.remove(&name).is_none() {
+                return Err(format!("provider '{name}' not found"));
+            }
+            save(&reg)?;
+            println!("Removed provider '{name}'");
+            Ok(())
+        }
+    }
+}
+
+pub fn run_group(cmd: GroupCmd) -> Result<(), String> {
+    match cmd {
+        GroupCmd::Add(args) => {
+            validate_name("group", &args.name)?;
+            let mut raw_models = args.models;
+            let mut strategy = args.strategy;
+            for spec in args.specs {
+                if let Some(rest) = spec
+                    .strip_prefix("models=")
+                    .or_else(|| spec.strip_prefix("targets="))
+                {
+                    for item in rest.split(',') {
+                        let trimmed = item.trim();
+                        if !trimmed.is_empty() {
+                            raw_models.push(trimmed.to_owned());
+                        }
+                    }
+                } else if let Some(rest) = spec
+                    .strip_prefix("routing=")
+                    .or_else(|| spec.strip_prefix("strategy="))
+                {
+                    strategy = Some(match rest.trim().to_ascii_lowercase().as_str() {
+                        "failover" => GroupStrategy::Failover,
+                        "round-robin" | "round_robin" | "rr" => GroupStrategy::RoundRobin,
+                        other => {
+                            return Err(format!(
+                                "invalid routing strategy '{other}': expected 'failover' or 'round-robin'"
+                            ));
+                        }
+                    });
+                } else if spec.contains('/') && !spec.contains('=') {
+                    for item in spec.split(',') {
+                        let trimmed = item.trim();
+                        if !trimmed.is_empty() {
+                            raw_models.push(trimmed.to_owned());
+                        }
+                    }
+                } else {
+                    return Err(format!(
+                        "unrecognized group argument '{spec}': use --models a,b / models=a,b and --strategy / routing=failover|round-robin"
+                    ));
+                }
+            }
+            let strategy = strategy.unwrap_or(GroupStrategy::Failover);
+            let mut reg = load()?;
+            let mut targets = Vec::new();
+            for raw in &raw_models {
+                let target = GroupTarget::parse(raw)?;
+                if !reg.providers.contains_key(&target.provider) {
+                    return Err(format!(
+                        "provider '{}' referenced by '{}' is not configured. Add it first with `magpie-rust provider add {} ...`",
+                        target.provider, raw, target.provider
+                    ));
+                }
+                targets.push(target);
+            }
+            if targets.is_empty() {
+                return Err(
+                    "at least one provider/model target is required (pass --models a,b or models=a,b)"
+                        .into(),
+                );
+            }
+            let specs: Vec<String> = targets.iter().map(GroupTarget::spec).collect();
+            let group = Group {
+                name: args.name.clone(),
+                strategy,
+                targets,
+            };
+            reg.groups.insert(args.name.clone(), group);
+            save(&reg)?;
+            println!(
+                "Saved group 'group/{}' (strategy: {}, targets: {})",
+                args.name,
+                strategy.as_str(),
+                specs.join(", ")
+            );
+            Ok(())
+        }
+        GroupCmd::List { json: as_json } => {
+            let reg = load()?;
+            let items = reg.groups_public_json();
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?
+                );
+                return Ok(());
+            }
+            if items.is_empty() {
+                println!(
+                    "No routing groups configured. Create one with `magpie-rust group add <name> --models <provider/model,...>`."
+                );
+                return Ok(());
+            }
+            println!("{:<22} {:<14} TARGETS", "GROUP", "STRATEGY");
+            for g in items {
+                let targets = g["targets"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|t| t["spec"].as_str())
+                            .collect::<Vec<_>>()
+                            .join(" -> ")
+                    })
+                    .unwrap_or_default();
+                println!(
+                    "group/{:<16} {:<14} {}",
+                    g["name"].as_str().unwrap_or_default(),
+                    g["strategy"].as_str().unwrap_or_default(),
+                    targets
+                );
+            }
+            Ok(())
+        }
+        GroupCmd::Remove { name } => {
+            let mut reg = load()?;
+            let clean = name.strip_prefix("group/").unwrap_or(&name);
+            if reg.groups.remove(clean).is_none() {
+                return Err(format!("group '{clean}' not found"));
+            }
+            save(&reg)?;
+            println!("Removed group 'group/{clean}'");
+            Ok(())
+        }
+    }
+}
+
+pub fn bind_agent(
+    agent: &str,
+    target: &str,
+    no_wire: bool,
+    home: Option<PathBuf>,
+) -> Result<(), String> {
+    validate_agent(agent)?;
+    let mut reg = load()?;
+    reg.validate_target_spec(target)?;
+    if !no_wire {
+        crate::clients::wire_target(home, agent, target)?;
+    }
+    reg.agent_routes.insert(agent.to_owned(), target.to_owned());
+    save(&reg)?;
+    println!(
+        "Bound agent '{}' -> '{}'{}",
+        agent,
+        target,
+        if no_wire {
+            " (gateway route only)"
+        } else {
+            " (gateway route + lossless .kestrel.bak wiring updated)"
+        }
+    );
+    Ok(())
+}
+
+pub fn run_agent_shortcut(
+    agent: &str,
+    args: AgentShortcutArgs,
+    home: Option<PathBuf>,
+) -> Result<(), String> {
+    validate_agent(agent)?;
+    match args.target {
+        Some(target) => bind_agent(agent, &target, args.no_wire, home),
+        None => {
+            let reg = load()?;
+            match reg.agent_routes.get(agent) {
+                Some(target) => println!("{agent} -> {target}"),
+                None => println!(
+                    "{agent}: no model or group bound yet. Run `magpie-rust {agent} <provider/model|group/name>`."
+                ),
+            }
+            Ok(())
+        }
+    }
+}
+
+pub fn run_use(args: UseArgs, home: Option<PathBuf>) -> Result<(), String> {
+    match args.target {
+        Some(target) => bind_agent(&args.first, &target, args.no_wire, home),
+        None => run_profile(
+            ProfileCmd::Use {
+                name: args.first,
+                no_wire: args.no_wire,
+            },
+            home,
+        ),
+    }
+}
+
+pub fn run_save(args: SaveShortcutArgs, home: Option<PathBuf>) -> Result<(), String> {
+    run_profile(
+        ProfileCmd::Save {
+            name: args.name,
+            routes: args.routes,
+        },
+        home,
+    )
+}
+
+pub fn run_profile(cmd: ProfileCmd, home: Option<PathBuf>) -> Result<(), String> {
+    match cmd {
+        ProfileCmd::Save { name, routes } => {
+            validate_name("profile", &name)?;
+            let mut reg = load()?;
+            let mut agent_routes = reg.agent_routes.clone();
+            for entry in routes {
+                let Some((agent, target)) = entry.split_once('=') else {
+                    return Err(format!(
+                        "invalid --route '{entry}': expected <agent>=<provider/model|group/name>"
+                    ));
+                };
+                let agent = agent.trim();
+                let target = target.trim();
+                validate_agent(agent)?;
+                reg.validate_target_spec(target)?;
+                agent_routes.insert(agent.to_owned(), target.to_owned());
+            }
+            let profile = Profile {
+                name: name.clone(),
+                agent_routes: agent_routes.clone(),
+                saved_unix_ms: now_ms(),
+            };
+            reg.profiles.insert(name.clone(), profile);
+            reg.active_profile = Some(name.clone());
+            save(&reg)?;
+            println!(
+                "Saved profile '{}' with {} agent route(s)",
+                name,
+                agent_routes.len()
+            );
+            Ok(())
+        }
+        ProfileCmd::Use { name, no_wire } => {
+            let mut reg = load()?;
+            let Some(profile) = reg.profiles.get(&name).cloned() else {
+                return Err(format!("profile '{name}' not found"));
+            };
+            for target in profile.agent_routes.values() {
+                reg.validate_target_spec(target)?;
+            }
+            if !no_wire {
+                for (agent, target) in &profile.agent_routes {
+                    crate::clients::wire_target(home.clone(), agent, target)?;
+                }
+            }
+            reg.agent_routes = profile.agent_routes.clone();
+            reg.active_profile = Some(name.clone());
+            save(&reg)?;
+            println!(
+                "Switched to profile '{}' ({} agent route(s){})",
+                name,
+                profile.agent_routes.len(),
+                if no_wire {
+                    ", gateway routes only"
+                } else {
+                    ", agent configs re-wired"
+                }
+            );
+            Ok(())
+        }
+        ProfileCmd::List { json: as_json } => {
+            let reg = load()?;
+            let items = reg.profiles_public_json();
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?
+                );
+                return Ok(());
+            }
+            if items.is_empty() {
+                println!("No profiles saved. Save one with `magpie-rust profile save <name>`.");
+                return Ok(());
+            }
+            println!("{:<18} {:<8} ROUTES", "PROFILE", "ACTIVE");
+            for p in items {
+                let routes = p["agent_routes"]
+                    .as_object()
+                    .map(|m| {
+                        m.iter()
+                            .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or_default()))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                println!(
+                    "{:<18} {:<8} {}",
+                    p["name"].as_str().unwrap_or_default(),
+                    if p["active"] == true { "*" } else { "" },
+                    if routes.is_empty() { "-" } else { &routes },
+                );
+            }
+            Ok(())
+        }
+        ProfileCmd::Remove { name } => {
+            let mut reg = load()?;
+            if reg.profiles.remove(&name).is_none() {
+                return Err(format!("profile '{name}' not found"));
+            }
+            if reg.active_profile.as_deref() == Some(name.as_str()) {
+                reg.active_profile = None;
+            }
+            save(&reg)?;
+            println!("Removed profile '{name}'");
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_robin_respects_weights_and_includes_all_failover_backups() {
+        let mut reg = Registry::default();
+        reg.providers.insert(
+            "p1".into(),
+            Provider {
+                name: "p1".into(),
+                protocol: Protocol::Openai,
+                base_url: "http://127.0.0.1:9001".into(),
+                api_key: Some("k1".into()),
+                api_key_env: None,
+                models: vec!["m1".into()],
+                priority: 10,
+                weight: 2,
+                enabled: true,
+            },
+        );
+        reg.providers.insert(
+            "p2".into(),
+            Provider {
+                name: "p2".into(),
+                protocol: Protocol::Anthropic,
+                base_url: "http://127.0.0.1:9002".into(),
+                api_key: Some("k2".into()),
+                api_key_env: None,
+                models: vec!["m2".into()],
+                priority: 20,
+                weight: 1,
+                enabled: true,
+            },
+        );
+        reg.groups.insert(
+            "pool".into(),
+            Group {
+                name: "pool".into(),
+                strategy: GroupStrategy::RoundRobin,
+                targets: vec![
+                    GroupTarget {
+                        provider: "p1".into(),
+                        model: "m1".into(),
+                    },
+                    GroupTarget {
+                        provider: "p2".into(),
+                        model: "m2".into(),
+                    },
+                ],
+            },
+        );
+
+        let store = RegistryStore {
+            path: None,
+            state: Mutex::new((None, reg)),
+            rr_counters: Mutex::new(HashMap::new()),
+        };
+
+        let mut primaries = Vec::new();
+        for _ in 0..3 {
+            let (cands, is_group) = store.resolve("group/pool").unwrap().unwrap();
+            assert!(is_group);
+            assert_eq!(cands.len(), 2);
+            primaries.push(cands[0].provider.name.clone());
+        }
+        assert_eq!(primaries, vec!["p1", "p1", "p2"]);
+    }
+
+    #[test]
+    fn provider_public_json_never_exposes_inline_api_key() {
+        let p = Provider {
+            name: "openai".into(),
+            protocol: Protocol::Openai,
+            base_url: "https://api.openai.com".into(),
+            api_key: Some("sk-super-secret-value".into()),
+            api_key_env: None,
+            models: vec!["gpt-5.2".into()],
+            priority: 10,
+            weight: 1,
+            enabled: true,
+        };
+        let pub_json = p.public_json();
+        assert!(!pub_json.to_string().contains("sk-super-secret-value"));
+        assert_eq!(pub_json["api_key_configured"], true);
+        assert_eq!(pub_json["api_key_source"], "inline");
+    }
+}

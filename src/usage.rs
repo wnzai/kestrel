@@ -6,7 +6,10 @@ use std::{
 use axum::{body::Bytes, http::StatusCode};
 use serde_json::{Value, json};
 
-use crate::task::{Ledger, Ticket};
+use crate::{
+    ledger::{RecordContext, UsageLedger},
+    task::{Ledger, Ticket},
+};
 
 const MAX_JSON_SAMPLE_BYTES: usize = 1024 * 1024;
 
@@ -61,6 +64,30 @@ impl Tokens {
     pub fn json(self) -> Value {
         json!({"input": self.input, "output": self.output, "total": self.total})
     }
+
+    pub fn from_headers(headers: &axum::http::HeaderMap) -> Self {
+        let header_u64 = |names: &[&str]| {
+            names.iter().find_map(|name| {
+                headers
+                    .get(*name)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+            })
+        };
+        Self {
+            input: header_u64(&["x-usage-input-tokens", "x-ratelimit-tokens-input"]),
+            output: header_u64(&["x-usage-output-tokens", "x-ratelimit-tokens-output"]),
+            total: header_u64(&["x-usage-total-tokens"]),
+        }
+    }
+
+    pub fn input(self) -> Option<u64> {
+        self.input
+    }
+
+    pub fn output(self) -> Option<u64> {
+        self.output
+    }
 }
 
 pub struct Chunk {
@@ -81,6 +108,7 @@ pub struct Report {
     route: String,
     status: StatusCode,
     task: Option<(Arc<Ledger>, Ticket)>,
+    usage_ledger: Option<(Arc<UsageLedger>, RecordContext)>,
     expected_bytes: Option<u64>,
     output_bytes: u64,
     tokens: Tokens,
@@ -101,6 +129,7 @@ impl Report {
             route: crate::public_path(route).to_owned(),
             status,
             task,
+            usage_ledger: None,
             expected_bytes,
             output_bytes: 0,
             tokens: Tokens::default(),
@@ -108,6 +137,17 @@ impl Report {
             eof: false,
             failed: false,
         }
+    }
+
+    pub fn with_usage_ledger(
+        mut self,
+        ledger: Arc<UsageLedger>,
+        ctx: RecordContext,
+        header_tokens: Tokens,
+    ) -> Self {
+        self.tokens.update(header_tokens);
+        self.usage_ledger = Some((ledger, ctx));
+        self
     }
 
     pub fn observe(&mut self, chunk: &Chunk) {
@@ -139,6 +179,17 @@ impl Drop for Report {
             && let Ok(body) = serde_json::from_slice::<Value>(sample)
         {
             self.tokens.update(Tokens::from_json(&body));
+        }
+
+        if let Some((usage_ledger, ctx)) = &self.usage_ledger {
+            usage_ledger.record_completion(
+                ctx,
+                self.status.as_u16(),
+                !complete,
+                self.output_bytes,
+                self.tokens.input(),
+                self.tokens.output(),
+            );
         }
 
         let task = self.task.as_ref().map(|(ledger, ticket)| {

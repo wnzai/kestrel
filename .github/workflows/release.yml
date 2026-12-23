@@ -27,17 +27,20 @@ jobs:
             target: x86_64-unknown-linux-gnu
             platform: linux-x86_64
             extension: tar.gz
-            binary: kestrel
+            binary: magpie-rust
+            compat_binary: kestrel
           - runner: macos-15
             target: aarch64-apple-darwin
             platform: macos-arm64
             extension: tar.gz
-            binary: kestrel
+            binary: magpie-rust
+            compat_binary: kestrel
           - runner: windows-2022
             target: x86_64-pc-windows-msvc
             platform: windows-x86_64
             extension: zip
-            binary: kestrel.exe
+            binary: magpie-rust.exe
+            compat_binary: kestrel.exe
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -88,6 +91,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           EXTENSION: ${{ matrix.extension }}
           BINARY: ${{ matrix.binary }}
+          COMPAT_BINARY: ${{ matrix.compat_binary }}
         run: |
           import hashlib
           import os
@@ -96,21 +100,25 @@ jobs:
           import tarfile
           import zipfile
 
-          version, target, extension, binary = (os.environ[key] for key in ("VERSION", "TARGET", "EXTENSION", "BINARY"))
-          executable = Path("target", target, "release", binary).resolve()
-          data = executable.read_bytes()
-          for path in (Path.home(), Path.cwd()):
-              if os.fsencode(path) in data:
-                  raise SystemExit("Unmapped build path in the CLI")
-          cli_version = subprocess.check_output([executable, "--version"], text=True).strip()
-          if cli_version != f"kestrel {version}":
-              raise SystemExit(f"Unexpected CLI version: {cli_version}")
-          subprocess.run([executable, "--help"], check=True)
-          subprocess.run([executable, "serve", "--help"], check=True)
+          version, target, extension, binary, compat_binary = (
+              os.environ[key] for key in ("VERSION", "TARGET", "EXTENSION", "BINARY", "COMPAT_BINARY")
+          )
+          entries = {"LICENSE": Path("LICENSE"), "README.md": Path("README.md")}
+          for name, expected_prefix in ((binary, "magpie-rust"), (compat_binary, "kestrel")):
+              executable = Path("target", target, "release", name).resolve()
+              data = executable.read_bytes()
+              for path in (Path.home(), Path.cwd()):
+                  if os.fsencode(path) in data:
+                      raise SystemExit(f"Unmapped build path in {name}")
+              cli_version = subprocess.check_output([executable, "--version"], text=True).strip()
+              if cli_version != f"{expected_prefix} {version}":
+                  raise SystemExit(f"Unexpected CLI version for {name}: {cli_version}")
+              subprocess.run([executable, "--help"], check=True)
+              subprocess.run([executable, "serve", "--help"], check=True)
+              entries[name] = executable
 
           archive = Path("dist", f"{os.environ['PLATFORM']}.{extension}")
           archive.parent.mkdir()
-          entries = {binary: executable, "LICENSE": Path("LICENSE"), "README.md": Path("README.md")}
           if extension == "zip":
               with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
                   for name, source in entries.items():

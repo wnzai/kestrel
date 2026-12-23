@@ -87,6 +87,33 @@ impl History {
         }
         self.events.push_back(event);
     }
+
+    pub fn change_named(
+        &mut self,
+        from: &Url,
+        to: &Url,
+        reason: &str,
+        group: Option<&str>,
+        provider_from: &str,
+        provider_to: &str,
+    ) {
+        self.count += 1;
+        let event = json!({
+            "event": "failover",
+            "from": from.origin().ascii_serialization(),
+            "to": to.origin().ascii_serialization(),
+            "provider_from": provider_from,
+            "provider_to": provider_to,
+            "group": group,
+            "reason": reason,
+            "time_unix_ms": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
+        });
+        eprintln!("{event}");
+        if self.events.len() == 20 {
+            self.events.pop_front();
+        }
+        self.events.push_back(event);
+    }
 }
 
 // Inspect only bounded, non-streaming error payloads. Replay consumed chunks

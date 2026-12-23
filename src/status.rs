@@ -218,6 +218,7 @@ pub async fn handler(
         })
         .collect();
     let history = state.history.lock().unwrap();
+    let registry = state.registry.snapshot();
     let body = json!({
         "pid":std::process::id(),
         "upstreams":upstreams,
@@ -242,6 +243,12 @@ pub async fn handler(
         "latency": latency,
         "tasks": state.tasks.snapshot(config.max_task_requests.into(), config.max_task_input_bytes),
         "recent_requests": requests,
+        "providers": registry.providers_public_json(),
+        "groups": registry.groups_public_json(),
+        "profiles": registry.profiles_public_json(),
+        "active_profile": registry.active_profile,
+        "agent_routes": registry.agent_routes,
+        "usage_ledger": state.usage_ledger.status_json(),
     });
     ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }

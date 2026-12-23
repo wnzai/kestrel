@@ -3,12 +3,12 @@ set -eu
 
 usage() {
     printf '%s\n' 'Usage: install.sh [vMAJOR.MINOR.PATCH]' \
-        'Installs the requested release, or the latest release, to ~/.local/bin.' \
-        'Set KESTREL_INSTALL_DIR to override the destination.'
+        'Installs magpie-rust (and the backward-compatible kestrel binary) to ~/.local/bin.' \
+        'Set MAGPIE_INSTALL_DIR or KESTREL_INSTALL_DIR to override the destination.'
 }
 
 fail() {
-    printf 'kestrel install: %s\n' "$*" >&2
+    printf 'magpie-rust install: %s\n' "$*" >&2
     exit 1
 }
 
@@ -50,7 +50,7 @@ case "$tag" in
     v0.1.0|v0.1.1) archive=kestrel-$tag-$target.tar.gz ;;
     *) archive=$platform.tar.gz ;;
 esac
-destination=${KESTREL_INSTALL_DIR:-"$HOME/.local/bin"}
+destination=${MAGPIE_INSTALL_DIR:-${KESTREL_INSTALL_DIR:-"$HOME/.local/bin"}}
 work_dir=$(mktemp -d)
 pending=
 cleanup() {
@@ -72,19 +72,45 @@ fi
 [ "$(cat "$work_dir/$archive.sha256")" = "${hash%% *}  $archive" ] ||
     fail "checksum mismatch for $archive"
 
-# Extract only the expected executable via stdout, without unpacking archive paths.
-tar -xOzf "$work_dir/$archive" kestrel > "$work_dir/kestrel"
-[ -s "$work_dir/kestrel" ] || fail "archive contains an empty executable"
+install_bin() {
+    src=$1
+    name=$2
+    [ -s "$src" ] || fail "archive contains an empty executable for $name"
+    [ ! -d "$destination/$name" ] || fail "$destination/$name is a directory"
+    pending=$(mktemp "$destination/.${name}.XXXXXXXX")
+    install -m 755 -- "$src" "$pending"
+    mv -f -- "$pending" "$destination/$name"
+    pending=
+}
+
 mkdir -p -- "$destination"
-[ ! -d "$destination/kestrel" ] || fail "$destination/kestrel is a directory"
-pending=$(mktemp "$destination/.kestrel.XXXXXXXX")
-install -m 755 -- "$work_dir/kestrel" "$pending"
-mv -f -- "$pending" "$destination/kestrel"
-pending=
-printf 'Installed %s/kestrel (%s)\n' "$destination" "$tag"
+entries=$(tar -tzf "$work_dir/$archive")
+has_magpie=0
+has_kestrel=0
+printf '%s\n' "$entries" | grep -Fxq 'magpie-rust' && has_magpie=1
+printf '%s\n' "$entries" | grep -Fxq 'kestrel' && has_kestrel=1
+
+if [ "$has_magpie" -eq 1 ]; then
+    tar -xOzf "$work_dir/$archive" magpie-rust > "$work_dir/magpie-rust"
+    install_bin "$work_dir/magpie-rust" magpie-rust
+    if [ "$has_kestrel" -eq 1 ]; then
+        tar -xOzf "$work_dir/$archive" kestrel > "$work_dir/kestrel"
+        install_bin "$work_dir/kestrel" kestrel
+    fi
+    printf 'Installed %s/magpie-rust (and %s/kestrel) (%s)\n' "$destination" "$destination" "$tag"
+elif [ "$has_kestrel" -eq 1 ]; then
+    # Backward compatibility with <= v0.6.0 archives that only contain kestrel.
+    tar -xOzf "$work_dir/$archive" kestrel > "$work_dir/kestrel"
+    install_bin "$work_dir/kestrel" kestrel
+    install_bin "$work_dir/kestrel" magpie-rust
+    printf 'Installed %s/magpie-rust and %s/kestrel (%s)\n' "$destination" "$destination" "$tag"
+else
+    fail "archive does not contain magpie-rust or kestrel executable"
+fi
+
 case ":${PATH-}:" in
     *":$destination:"*) ;;
     *) printf '%s is not on your PATH. Add it, for example:\n  echo '\''export PATH="%s:$PATH"'\'' >> ~/.profile && export PATH="%s:$PATH"\n' \
         "$destination" "$destination" "$destination" ;;
 esac
-printf 'Next: kestrel init --upstream <URL>, then kestrel serve. See kestrel --help.\n'
+printf 'Next: magpie-rust provider add <name> ... (or kestrel init --upstream <URL>), then magpie-rust up. See magpie-rust --help.\n'

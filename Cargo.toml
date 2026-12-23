@@ -3,11 +3,20 @@ name = "kestrel"
 version = "0.6.0"
 edition = "2024"
 rust-version = "1.88"
+default-run = "magpie-rust"
 license = "MIT"
-description = "Local gateway for OpenAI-compatible APIs with request budgets and SSE checks"
+description = "Pure-Rust multi-provider AI gateway with failover groups, request budgets, and SSE checks"
 repository = "https://github.com/wnzai/magpie-rust"
 readme = "README.md"
 exclude = ["app/", "docs/screenshots/", "site/", "demo/"]
+
+[[bin]]
+name = "magpie-rust"
+path = "src/main.rs"
+
+[[bin]]
+name = "kestrel"
+path = "src/bin/kestrel.rs"
 
 [dependencies]
 fs2 = "0.4"
@@ -19,6 +28,7 @@ clap = { version = "4.5", features = ["derive", "env"] }
 futures-util = "0.3"
 http-body-util = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "net", "time", "sync", "rt-multi-thread"] }
