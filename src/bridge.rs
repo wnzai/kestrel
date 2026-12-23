@@ -9,6 +9,8 @@ pub enum Mode {
     MessagesToResponses,
     ChatToMessages,
     ResponsesToMessages,
+    GeminiToMessages,
+    GeminiToChat,
 }
 
 pub fn error(status: StatusCode) -> Response {
@@ -66,6 +68,7 @@ pub fn mode_error(mode: Mode, status: StatusCode) -> Response {
         Mode::MessagesToChat | Mode::MessagesToResponses => error(status),
         Mode::ChatToMessages => chat_error(status),
         Mode::ResponsesToMessages => responses_error(status),
+        Mode::GeminiToMessages | Mode::GeminiToChat => crate::gemini::error_response(status),
     }
 }
 pub type BridgeReject = (&'static str, &'static str);
@@ -2555,7 +2558,7 @@ pub fn chat_request(bytes: &Bytes) -> Result<(Bytes, bool, bool), BridgeReject> 
                         "mid-conversation system or developer messages cannot be translated without reordering",
                     ));
                 }
-                if fields(m, "role content").is_none() {
+                if fields(m, "role content cache_control").is_none() {
                     return Err((
                         "unsupported_chat_field",
                         "system message contains unsupported fields",
@@ -2570,7 +2573,7 @@ pub fn chat_request(bytes: &Bytes) -> Result<(Bytes, bool, bool), BridgeReject> 
                 }
             }
             "user" => {
-                if fields(m, "role content").is_none() {
+                if fields(m, "role content cache_control").is_none() {
                     return Err((
                         "unsupported_chat_field",
                         "user message contains unsupported fields",
@@ -2580,7 +2583,7 @@ pub fn chat_request(bytes: &Bytes) -> Result<(Bytes, bool, bool), BridgeReject> 
                 push_anthropic_blocks(&mut messages, "user", blocks);
             }
             "assistant" => {
-                if fields(m, "role content tool_calls").is_none() {
+                if fields(m, "role content tool_calls cache_control").is_none() {
                     return Err((
                         "unsupported_chat_field",
                         "assistant message contains unsupported fields",
@@ -2629,7 +2632,7 @@ pub fn chat_request(bytes: &Bytes) -> Result<(Bytes, bool, bool), BridgeReject> 
                 push_anthropic_blocks(&mut messages, "assistant", blocks);
             }
             "tool" => {
-                if fields(m, "role tool_call_id content").is_none() {
+                if fields(m, "role tool_call_id content name cache_control").is_none() {
                     return Err((
                         "unsupported_chat_field",
                         "tool message contains unsupported fields",
@@ -3497,6 +3500,53 @@ pub fn responses_request_with_sessions(
                     t,
                     "unsupported_responses_tool",
                 )?);
+                continue;
+            }
+            if kind == "namespace" {
+                if fields(t, "type name description tools").is_none() {
+                    return Err((
+                        "unsupported_responses_tool",
+                        "namespace tool contains unsupported fields",
+                    ));
+                }
+                let sub_tools = t.get("tools").and_then(V::as_array).ok_or_else(invalid)?;
+                for sub in sub_tools {
+                    let sub_kind = sub.get("type").and_then(V::as_str).ok_or_else(invalid)?;
+                    if sub_kind != "function" {
+                        continue;
+                    }
+                    if fields(sub, "type name description parameters strict").is_none() {
+                        return Err((
+                            "unsupported_responses_tool",
+                            "function tool contains unsupported fields",
+                        ));
+                    }
+                    if let Some(strict) = sub.get("strict").filter(|x| !x.is_null()) {
+                        match strict.as_bool() {
+                            Some(true) => had_strict_tool = true,
+                            Some(false) => {}
+                            None => return Err(invalid()),
+                        }
+                    }
+                    let name = sub
+                        .get("name")
+                        .and_then(V::as_str)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(invalid)?;
+                    let schema = match sub.get("parameters").filter(|x| !x.is_null()) {
+                        Some(p) => {
+                            p.as_object().ok_or_else(invalid)?;
+                            p.clone()
+                        }
+                        None => json!({"type": "object", "properties": {}}),
+                    };
+                    let mut tool = json!({"name": name, "input_schema": schema});
+                    if let Some(d) = sub.get("description").filter(|x| !x.is_null()) {
+                        let desc = d.as_str().ok_or_else(invalid)?;
+                        tool["description"] = json!(desc);
+                    }
+                    mapped.push(tool);
+                }
                 continue;
             }
             if kind != "function" {

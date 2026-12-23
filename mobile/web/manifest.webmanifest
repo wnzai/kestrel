@@ -1,1 +1,1 @@
-{"name":"Kestrel Companion","short_name":"Kestrel","start_url":"/","display":"standalone","theme_color":"#096b60","background_color":"#f4f6f3","icons":[{"src":"/logo-mark-192.png","sizes":"192x192","type":"image/png"},{"src":"/logo-mark-512.png","sizes":"512x512","type":"image/png"}]}
+{"name":"Magpie-Rust Companion","short_name":"Magpie-Rust","start_url":"/","display":"standalone","theme_color":"#096b60","background_color":"#f4f6f3","icons":[{"src":"/logo-mark-192.png","sizes":"192x192","type":"image/png"},{"src":"/logo-mark-512.png","sizes":"512x512","type":"image/png"}]}

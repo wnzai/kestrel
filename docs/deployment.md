@@ -24,9 +24,8 @@ run `curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts
 (or `sh scripts/install.sh` from a checkout) on Linux x86_64 or macOS arm64.
 Pass a release tag to select a version, or let the script use the latest
 published version. It checks the downloaded archive against its matching
-`.sha256` file before installing to `~/.local/bin/magpie-rust` (plus the legacy
-`kestrel` compatibility alias). Set `MAGPIE_INSTALL_DIR` (legacy:
-`KESTREL_INSTALL_DIR`) to change the destination.
+`.sha256` file before installing to `~/.local/bin/magpie-rust`. Set
+`MAGPIE_INSTALL_DIR` to change the destination.
 
 ### macOS Desktop DMG (no quarantine or browser download)
 
@@ -81,7 +80,7 @@ doesn't confirm upstream reachability or authorization.
 
 ## Run in a container
 
-Set `MAGPIE_RUST_UPSTREAM` (legacy: `KESTREL_UPSTREAM`) to an HTTP(S) URL
+Set `MAGPIE_RUST_UPSTREAM` to an HTTP(S) URL
 reachable from inside the container. This example uses a reserved placeholder
 that you must replace. The health check still works with the placeholder because
 it runs locally.

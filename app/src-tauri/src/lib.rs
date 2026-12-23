@@ -1,5 +1,5 @@
-//! Kestrel Desktop: a Tauri shell that starts and stops the bundled `kestrel`
-//! gateway, writes its config, and shows `/kestrel/status`.
+//! Magpie-Rust Desktop: a Tauri shell that starts and stops the bundled `magpie-rust`
+//! gateway, writes its config, and shows `/api/status`.
 
 pub mod config;
 pub mod gateway;
@@ -23,7 +23,7 @@ fn load_setup() -> Result<config::Setup, String> {
 fn save_setup(setup: config::SetupInput) -> Result<Value, String> {
     config::validate_listen(&setup.listen)?;
     let path = gateway::init(
-        &gateway::kestrel_binary(),
+        &gateway::magpie_binary(),
         &config_path()?,
         &setup.upstream,
         &setup.listen,
@@ -39,7 +39,7 @@ async fn wiring(
     routes: Option<BTreeMap<String, String>>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let binary = gateway::kestrel_binary();
+        let binary = gateway::magpie_binary();
         let path = config_path()?;
         if let Some(routes) = routes
             && action == "doctor"
@@ -57,7 +57,7 @@ fn save_settings(
     settings: BTreeMap<String, u64>,
     routes: BTreeMap<String, String>,
 ) -> Result<(), String> {
-    gateway::configure(&gateway::kestrel_binary(), &config_path()?, &routes)?;
+    gateway::configure(&gateway::magpie_binary(), &config_path()?, &routes)?;
     config::save_settings(&config_path()?, &settings)
 }
 
@@ -68,7 +68,7 @@ fn gateway_state(gateway: tauri::State<Gateway>) -> GatewayState {
 
 #[tauri::command]
 async fn start_gateway(gateway: tauri::State<'_, Gateway>) -> Result<GatewayState, String> {
-    Ok(gateway.start(&gateway::kestrel_binary(), &config_path()?))
+    Ok(gateway.start(&gateway::magpie_binary(), &config_path()?))
 }
 
 #[tauri::command]
@@ -109,7 +109,7 @@ pub fn run() {
                                 let gateway = app.state::<Gateway>();
                                 if resume {
                                     if let Ok(path) = config_path() {
-                                        gateway.start(&gateway::kestrel_binary(), &path);
+                                        gateway.start(&gateway::magpie_binary(), &path);
                                     }
                                 } else {
                                     gateway.stop();

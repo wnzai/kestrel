@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-const LEASE: &str = "KESTREL_BACKGROUND_LEASE";
+const LEASE: &str = "MAGPIE_RUST_BACKGROUND_LEASE";
 fn open_lock(path: &std::path::Path) -> io::Result<fs::File> {
     fs::File::options()
         .create(true)
@@ -98,7 +98,6 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
         return Err("shutdown requested, still draining".into());
     }
     let addr: SocketAddr = env::var("MAGPIE_RUST_LISTEN")
-        .or_else(|_| env::var("KESTREL_LISTEN"))
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()?;
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -116,7 +115,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 return None;
             }
             let response = http
-                .get(format!("http://{addr}/kestrel/status"))
+                .get(format!("http://{addr}/api/status"))
                 .send()
                 .await
                 .ok()?

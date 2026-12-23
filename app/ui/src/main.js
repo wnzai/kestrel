@@ -37,14 +37,14 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     const message = String(value);
     if (message.includes("configuration or backup changed")) return t("drift");
     if (message.includes("custom Codex provider")) return t("customProvider");
-    if (message.startsWith("Kestrel Desktop only listens")) return t("loopbackOnly");
-    if (message.startsWith("kestrel did not report")) return t("startTimeout");
-    if (message.startsWith("kestrel exited with ")) return t("exited", { status: message.slice("kestrel exited with ".length) });
+    if (message.startsWith("Magpie-Rust Desktop only listens")) return t("loopbackOnly");
+    if (message.startsWith("magpie-rust did not report")) return t("startTimeout");
+    if (message.startsWith("magpie-rust exited with ")) return t("exited", { status: message.slice("magpie-rust exited with ".length) });
     if (message.endsWith("is not an address like 127.0.0.1:8787")) return t("invalidAddress");
     if (message === "timed out after 3 s") return t("timeout");
     if (message.startsWith("cannot find a config directory")) return t("configPath");
     if (message.includes("drop the trailing /v1:")) return t("removeVersion");
-    if (message.includes("is already in use, probably by another kestrel")) return t("addressBusy");
+    if (message.includes("is already in use, probably by another magpie-rust")) return t("addressBusy");
     for (const [prefix, key] of Object.entries({
       "cannot run ": "cannotRun",
       "cannot read ": "readError",
@@ -380,7 +380,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
   return app;
 }
 
-if (typeof window !== "undefined" && document.getElementById("app") && !globalThis.__KESTREL_NO_AUTOSTART__) {
+if (typeof window !== "undefined" && document.getElementById("app") && !globalThis.__MAGPIE_RUST_NO_AUTOSTART__) {
   const params = new URLSearchParams(location.search);
   const app = createApp(document.getElementById("app"), {
     languages: params.get("lang") ? [params.get("lang")] : undefined,

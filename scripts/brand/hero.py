@@ -1,5 +1,5 @@
 """Writes restrained light/dark hero SVGs (assets/hero.svg and assets/hero-dark.svg)
-showing a real Kestrel Desktop dashboard excerpt: current upstream, client wiring,
+showing a real Magpie-Rust Desktop dashboard excerpt: current upstream, client wiring,
 task budgets, and Pause/Stop control.
 
 Run: python3 scripts/brand/hero.py
@@ -54,8 +54,8 @@ MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 
 def render(t):
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 810" width="1440" height="810" role="img" aria-labelledby="title desc">
-  <title id="title">Kestrel Desktop v0.6.0 dashboard excerpt</title>
-  <desc id="desc">Real Kestrel Desktop interface excerpt showing current upstream status, reversible Claude Code, Codex and OpenCode wiring, per-task budgets, blocked duplicate and over-budget requests, and the Stop/Pause gateway button.</desc>
+  <title id="title">Magpie-Rust Desktop v0.8.0 dashboard excerpt</title>
+  <desc id="desc">Real Magpie-Rust Desktop interface excerpt showing current upstream status, reversible Claude Code, Codex and OpenCode wiring, per-task budgets, blocked duplicate and over-budget requests, and the Stop/Pause gateway button.</desc>
   <rect width="1440" height="810" fill="{t['bg']}"/>
 
   <!-- Outer Desktop window frame -->
@@ -66,7 +66,7 @@ def render(t):
 {MARK_BODY}
   </g>
   <g font-family="{FONT}">
-    <text x="138" y="93" font-size="22" font-weight="700" fill="{t['text']}">Kestrel Desktop</text>
+    <text x="138" y="93" font-size="22" font-weight="700" fill="{t['text']}">Magpie-Rust Desktop</text>
     <rect x="330" y="68" width="116" height="36" rx="8" fill="{t['soft']}" stroke="{t['line']}" stroke-width="1"/>
     <text x="388" y="91" font-size="16" font-weight="600" text-anchor="middle" fill="{t['text']}">Dashboard</text>
     <text x="478" y="91" font-size="16" fill="{t['muted']}">Connect clients</text>
@@ -100,7 +100,7 @@ def render(t):
     <rect x="958" y="148" width="394" height="126" rx="14" fill="{t['soft']}" stroke="{t['line']}" stroke-width="1"/>
     <text x="982" y="178" font-size="13" font-weight="600" fill="{t['muted']}" letter-spacing="0.8">GATEWAY CONTROL</text>
     <text x="982" y="212" font-size="22" font-weight="700" fill="{t['text']}">Active · Pause anytime</text>
-    <text x="982" y="240" font-size="15" fill="{t['muted']}" font-family="{MONO}">kestrel 0.6.0 · 127.0.0.1:8787</text>
+    <text x="982" y="240" font-size="15" fill="{t['muted']}" font-family="{MONO}">magpie-rust 0.8.0 · 127.0.0.1:8787</text>
     <text x="982" y="262" font-size="14" fill="{t['muted']}">Desktop tray or paired LAN phone</text>
   </g>
 

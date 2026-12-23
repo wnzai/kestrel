@@ -1,6 +1,6 @@
 [package]
-name = "kestrel"
-version = "0.7.4"
+name = "magpie-rust"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.88"
 default-run = "magpie-rust"
@@ -13,10 +13,6 @@ exclude = ["app/", "docs/screenshots/", "site/", "demo/"]
 [[bin]]
 name = "magpie-rust"
 path = "src/main.rs"
-
-[[bin]]
-name = "kestrel"
-path = "src/bin/kestrel.rs"
 
 [dependencies]
 fs2 = "0.4"

@@ -1,4 +1,4 @@
-const cacheName = "kestrel-shell-2";
+const cacheName = "magpie-rust-shell-3";
 const assets = ["/", "/app.css", "/app.js", "/stats.wasm", "/manifest.webmanifest", "/logo-mark-192.png", "/logo-mark-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(cacheName).then(c => c.addAll(assets))));
 self.addEventListener("fetch", e => {
@@ -8,4 +8,4 @@ self.addEventListener("fetch", e => {
 });
 
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(keys =>
-  Promise.all(keys.filter(k => k.startsWith("kestrel-shell-") && k !== cacheName).map(k => caches.delete(k))))));
+  Promise.all(keys.filter(k => (k.startsWith("magpie-rust-shell-") || k.endsWith("-shell-2")) && k !== cacheName).map(k => caches.delete(k))))));

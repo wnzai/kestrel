@@ -5,7 +5,6 @@ use axum::http::{HeaderMap, header};
 use crate::{digest, usage::Tokens};
 
 pub const HEADER: &str = "x-magpie-task-id";
-pub const LEGACY_HEADER: &str = "x-kestrel-task-id";
 const CAPACITY: usize = 4096;
 type Key = [u8; 32];
 
@@ -18,7 +17,7 @@ pub fn identify(headers: &HeaderMap) -> Result<Option<TaskId>, ()> {
     let mut values = headers
         .get_all(HEADER)
         .iter()
-        .chain(headers.get_all(LEGACY_HEADER).iter());
+        .chain(headers.get_all(crate::legacy::LEGACY_TASK_HEADER).iter());
     let Some(id) = values.next() else {
         return Ok(None);
     };

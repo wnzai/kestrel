@@ -44,7 +44,7 @@
      {
       "tool_use_id": "toolu_1",
       "type": "tool_result",
-      "content": "1\tkestrel-fixture-content-7f3a\n2\n\n<system-reminder>\n<total_tokens>14999985 tokens left</total_tokens>\n</system-reminder>",
+      "content": "1\tmagpie-fixture-content-7f3a\n2\n\n<system-reminder>\n<total_tokens>14999985 tokens left</total_tokens>\n</system-reminder>",
       "cache_control": {
        "type": "ephemeral"
       }

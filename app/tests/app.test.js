@@ -5,7 +5,7 @@ import { initialLocale, messages, systemLocale, translate } from "../ui/src/i18n
 import { snippets } from "../ui/src/snippets.js";
 import { firstRunMock, runningMock } from "./mock-status.js";
 
-globalThis.__KESTREL_NO_AUTOSTART__ = true;
+globalThis.__MAGPIE_RUST_NO_AUTOSTART__ = true;
 const { createApp } = await import("../ui/src/main.js");
 
 const memoryStorage = () => {
@@ -32,7 +32,7 @@ describe("i18n", () => {
   });
   it("prefers a saved choice over the system language", () => {
     const storage = memoryStorage();
-    storage.setItem("kestrel.locale", "zh-CN");
+    storage.setItem("magpie-rust.locale", "zh-CN");
     expect(initialLocale(storage, ["en-US"])).toBe("zh-CN");
   });
   it("provides complete translations and matching placeholders in all eight languages", () => {
@@ -66,8 +66,8 @@ describe("client snippets", () => {
   it("match the README setup for each client", () => {
     const [claude, codex, opencode] = snippets({ listen: "127.0.0.1:9000", model: "m", configDir: "~/.config/magpie-rust" });
     expect(claude.code).toContain("ANTHROPIC_BASE_URL=http://127.0.0.1:9000");
-    expect(codex.code).toContain("kestrel.config.toml");
-    expect(codex.code).toContain("codex --profile kestrel");
+    expect(codex.code).toContain("magpie-rust.config.toml");
+    expect(codex.code).toContain("codex --profile magpie-rust");
     expect(opencode.code).toContain("OPENCODE_CONFIG=~/.config/magpie-rust/opencode.json");
   });
 });
@@ -138,7 +138,7 @@ describe("app", () => {
     expect(root.textContent).toContain(strings.connectIntro);
     root.querySelector('[data-tab="settings"]').click();
     expect(root.textContent).toContain(strings.duplicateWindowMs);
-    app.notice = { kind: "error", text: "Kestrel Desktop only listens on 127.0.0.1 or ::1" };
+    app.notice = { kind: "error", text: "Magpie-Rust Desktop only listens on 127.0.0.1 or ::1" };
     app.render();
     expect(root.querySelector(".notice").textContent).toContain(strings.loopbackOnly);
   });

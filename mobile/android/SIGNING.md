@@ -1,8 +1,8 @@
-# Kestrel Companion Android Release Signing & Upgrades
+# Magpie-Rust Companion Android Release Signing & Upgrades
 
-Kestrel Companion (`io.kestrel.companion`) uses an **offline, local-only release signing key**. Private keys and keystore passwords are never committed to Git, logged, or uploaded to GitHub Actions CI.
+Magpie-Rust Companion (`io.kestrel.companion`, package ID preserved for signing/upgrade continuity) uses an **offline, local-only release signing key**. Private keys and keystore passwords are never committed to Git, logged, or uploaded to GitHub Actions CI.
 
-CI (`mobile.yml`) continues to build ephemeral `kestrel-debug.apk` artifacts for automated checks only.
+CI (`mobile.yml`) continues to build ephemeral `magpie-rust-debug.apk` artifacts for automated checks only.
 
 ## Official Release Certificate (Public Fingerprint)
 
@@ -20,8 +20,8 @@ The pinned SHA-256 digest is stored in [`release-cert.sha256`](release-cert.sha2
 Users can independently verify any downloaded APK:
 
 ```sh
-apksigner verify --verbose --print-certs magpie-rust-android-v0.7.4-vc14-release.apk
-shasum -a 256 -c magpie-rust-android-v0.7.4-vc14-release.apk.sha256
+apksigner verify --verbose --print-certs magpie-rust-android-v0.8.0-vc15-release.apk
+shasum -a 256 -c magpie-rust-android-v0.8.0-vc15-release.apk.sha256
 ```
 
 ## Offline Local Build & Sign Workflow
@@ -31,7 +31,7 @@ shasum -a 256 -c magpie-rust-android-v0.7.4-vc14-release.apk.sha256
 - JDK 17+ (`javac`, `keytool`)
 - Android SDK 35 (`platforms;android-35` and `build-tools;35.0.0`)
 - Local protected keystore at `~/Library/Application Support/wnzai-android-signing/kestrel-release.p12` (`chmod 600` inside `chmod 700` directory)
-- macOS Keychain entry: service `io.kestrel.companion.android-release-keystore`, account `kestrel-release` (or on Linux/offline machines, set `KESTREL_RELEASE_KS_PASS_FILE` to a `0400` file containing the password)
+- macOS Keychain entry: service `io.kestrel.companion.android-release-keystore`, account `kestrel-release` (or on Linux/offline machines, set `MAGPIE_RUST_RELEASE_KS_PASS_FILE` to a `0400` file containing the password)
 
 ### Build and Sign
 
@@ -52,13 +52,13 @@ Outputs (gitignored under `mobile/android/dist/`):
 2. Build and sign with the same `kestrel-release.p12` keystore.
 3. Verify both fresh installation and in-place upgrade (`adb install -r`) on an isolated emulator before publishing.
 
-## Migration from Debug / Test APKs (`kestrel-debug.apk`)
+## Migration from Debug / Test APKs (`magpie-rust-debug.apk`)
 
-Earlier CI builds (`kestrel-debug.apk`) used a disposable per-build debug key (`CN=Kestrel Debug`). Android enforces signature continuity per package name, so installing a release-signed APK directly over `kestrel-debug.apk` fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
+Earlier CI builds used a disposable per-build debug key (`CN=Magpie-Rust Debug`). Android enforces signature continuity per package name, so installing a release-signed APK directly over a debug APK fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 
 **One-time migration steps:**
-1. Open Kestrel Companion and tap **Revoke pairing** (if currently paired). Note: Kestrel Companion keeps pairing sessions only in memory and sets `android:allowBackup="false"`, so no local user data is lost on uninstall.
-2. Uninstall the debug build (`Settings -> Apps -> Kestrel Companion -> Uninstall`, or `adb uninstall io.kestrel.companion`).
+1. Open Magpie-Rust Companion and tap **Revoke pairing** (if currently paired). Note: Magpie-Rust Companion keeps pairing sessions only in memory and sets `android:allowBackup="false"`, so no local user data is lost on uninstall.
+2. Uninstall the debug build (`Settings -> Apps -> Magpie-Rust Companion -> Uninstall`, or `adb uninstall io.kestrel.companion`).
 3. Install the official release-signed APK and pair again using a fresh QR code from the desktop/CLI gateway.
 4. All subsequent release builds signed with the official release key upgrade cleanly in place.
 

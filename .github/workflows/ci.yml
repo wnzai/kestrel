@@ -13,6 +13,22 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
+      - name: Verify no legacy identifiers remain
+        run: |
+          legacy="kes""trel"
+          if git grep -in "$legacy" -- \
+            ':!src/legacy.rs' \
+            ':!tests/legacy.rs' \
+            ':!CHANGELOG.md' \
+            ':!docs/releases/v0.[0-7].*.md' \
+            ':!mobile/android/'; then
+            echo "Found forbidden legacy identifier outside allowed compatibility/history paths" >&2
+            exit 1
+          fi
+          if git grep -in "$legacy" -- mobile/android/ | grep -Ev "(io\.${legacy}\.companion|io/${legacy}/companion|${legacy}-release|CN=.*Android Release)"; then
+            echo "Found forbidden legacy identifier in mobile/android/ outside preserved package/signing ID" >&2
+            exit 1
+          fi
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets
   windows:

@@ -1,5 +1,5 @@
 //! Replays requests captured from Claude Code 2.1.332, codex-cli 0.179.0, and
-//! opencode 1.19.6 (see tests/fixtures/clients/README.md) through Kestrel to a
+//! opencode 1.19.6 (see tests/fixtures/clients/README.md) through Magpie-Rust to a
 //! mock upstream, and checks that each streams back byte-for-byte.
 
 use std::{
@@ -86,14 +86,14 @@ async fn real_client_requests_stream_through_unchanged() {
         axum::serve(listener, app).await.unwrap();
     });
 
-    let mut process = Command::new(env!("CARGO_BIN_EXE_kestrel"));
+    let mut process = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("KESTREL_") || key.starts_with("MAGPIE_RUST_") {
+        if key.starts_with("MAGPIE_RUST_") {
             process.env_remove(key);
         }
     }
     let mut process = process
-        .env("KESTREL_CONFIG", "/nonexistent/kestrel.env")
+        .env("MAGPIE_RUST_CONFIG", "/nonexistent/magpie-rust.env")
         .args(["serve", "--listen", "127.0.0.1:0", "--upstream", &upstream])
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -120,7 +120,7 @@ async fn real_client_requests_stream_through_unchanged() {
             let path = captured["path"].as_str().unwrap();
             let mut request = http
                 .post(format!("http://{address}{path}"))
-                .header("x-kestrel-task-id", format!("fixture-{client}"))
+                .header("x-magpie-task-id", format!("fixture-{client}"))
                 .body(body.clone());
             for (key, value) in captured["headers"].as_object().unwrap() {
                 request = request.header(key, value.as_str().unwrap());
@@ -132,7 +132,7 @@ async fn real_client_requests_stream_through_unchanged() {
             };
             let response = request.send().await.unwrap();
             assert_eq!(response.status(), 200, "{name}");
-            assert!(response.headers().contains_key("x-kestrel-task-requests"));
+            assert!(response.headers().contains_key("x-magpie-task-requests"));
             let mut streamed = Vec::new();
             let mut stream = response.bytes_stream();
             while let Some(chunk) = stream.next().await {
@@ -156,7 +156,7 @@ async fn real_client_requests_stream_through_unchanged() {
             let (seen_path, headers, seen_body) = seen.0.lock().unwrap().pop().unwrap();
             assert_eq!(seen_path, path, "{name}");
             assert_eq!(seen_body, body, "{name} body changed");
-            assert!(!headers.contains_key("x-kestrel-task-id"));
+            assert!(!headers.contains_key("x-magpie-task-id"));
             match captured["auth"].as_str().unwrap() {
                 "x-api-key" => {
                     assert_eq!(headers["x-api-key"], "sk-ant-fixture");

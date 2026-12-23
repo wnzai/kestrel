@@ -1,26 +1,34 @@
-//! Reads and writes the same `kestrel.env` file as `kestrel init`.
+//! Reads and writes the same `magpie-rust.env` file as `magpie-rust init`.
 
 use std::{collections::BTreeMap, fs, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-/// Budget and retry settings the Settings tab edits, with Kestrel's defaults.
+/// Budget and retry settings the Settings tab edits, with Magpie-Rust's defaults.
 pub const SETTINGS: &[(&str, &str, u64)] = &[
-    ("max_request_bytes", "KESTREL_MAX_REQUEST_BYTES", 1_048_576),
-    ("max_task_requests", "KESTREL_MAX_TASK_REQUESTS", 32),
+    (
+        "max_request_bytes",
+        "MAGPIE_RUST_MAX_REQUEST_BYTES",
+        1_048_576,
+    ),
+    ("max_task_requests", "MAGPIE_RUST_MAX_TASK_REQUESTS", 32),
     (
         "max_task_input_bytes",
-        "KESTREL_MAX_TASK_INPUT_BYTES",
+        "MAGPIE_RUST_MAX_TASK_INPUT_BYTES",
         8_388_608,
     ),
-    ("duplicate_window_ms", "KESTREL_DUPLICATE_WINDOW_MS", 2_000),
+    (
+        "duplicate_window_ms",
+        "MAGPIE_RUST_DUPLICATE_WINDOW_MS",
+        2_000,
+    ),
     (
         "max_identical_requests",
-        "KESTREL_MAX_IDENTICAL_REQUESTS",
+        "MAGPIE_RUST_MAX_IDENTICAL_REQUESTS",
         3,
     ),
-    ("max_attempts", "KESTREL_MAX_ATTEMPTS", 1),
-    ("retries", "KESTREL_RETRIES", 0),
+    ("max_attempts", "MAGPIE_RUST_MAX_ATTEMPTS", 1),
+    ("retries", "MAGPIE_RUST_RETRIES", 0),
 ];
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
@@ -63,7 +71,7 @@ fn parse(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Model name stored in the Codex snippet `kestrel init` wrote, if any.
+/// Model name stored in the Codex snippet `magpie-rust init` wrote, if any.
 fn model_from(dir: &Path) -> Option<String> {
     let text = fs::read_to_string(dir.join("codex.config.toml")).ok()?;
     text.lines()
@@ -89,17 +97,20 @@ pub fn load(path: &Path) -> Setup {
         .collect();
     Setup {
         routes: [
-            ("openai-upstream", "KESTREL_OPENAI_UPSTREAM"),
-            ("anthropic-upstream", "KESTREL_ANTHROPIC_UPSTREAM"),
-            ("fallback", "KESTREL_FALLBACK_UPSTREAMS"),
+            ("openai-upstream", "MAGPIE_RUST_OPENAI_UPSTREAM"),
+            ("anthropic-upstream", "MAGPIE_RUST_ANTHROPIC_UPSTREAM"),
+            ("fallback", "MAGPIE_RUST_FALLBACK_UPSTREAMS"),
         ]
         .into_iter()
         .map(|(k, v)| (k.into(), values.get(v).cloned().unwrap_or_default()))
         .collect(),
-        configured: values.contains_key("KESTREL_UPSTREAM"),
-        upstream: values.get("KESTREL_UPSTREAM").cloned().unwrap_or_default(),
+        configured: values.contains_key("MAGPIE_RUST_UPSTREAM"),
+        upstream: values
+            .get("MAGPIE_RUST_UPSTREAM")
+            .cloned()
+            .unwrap_or_default(),
         listen: values
-            .get("KESTREL_LISTEN")
+            .get("MAGPIE_RUST_LISTEN")
             .cloned()
             .unwrap_or_else(|| "127.0.0.1:8787".into()),
         model: model_from(dir).unwrap_or_else(|| "gpt-5.5".into()),
@@ -108,7 +119,7 @@ pub fn load(path: &Path) -> Setup {
     }
 }
 
-/// Rewrites budget settings in `kestrel.env`, keeping other lines and comments.
+/// Rewrites budget settings in `magpie-rust.env`, keeping other lines and comments.
 pub fn save_settings(path: &Path, settings: &BTreeMap<String, u64>) -> Result<(), String> {
     let text =
         fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
@@ -148,13 +159,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loads_defaults_and_values_written_by_kestrel_init() {
+    fn loads_defaults_and_values_written_by_magpie_rust_init() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kestrel.env");
+        let path = dir.path().join("magpie-rust.env");
         assert!(!load(&path).configured);
         fs::write(
             &path,
-            "# comment\nKESTREL_UPSTREAM=http://127.0.0.1:8080\nKESTREL_LISTEN=127.0.0.1:9000\n# KESTREL_MAX_TASK_REQUESTS=32\nKESTREL_RETRIES='2'\n",
+            "# comment\nMAGPIE_RUST_UPSTREAM=http://127.0.0.1:8080\nMAGPIE_RUST_LISTEN=127.0.0.1:9000\n# MAGPIE_RUST_MAX_TASK_REQUESTS=32\nMAGPIE_RUST_RETRIES='2'\n",
         )
         .unwrap();
         fs::write(
@@ -174,8 +185,8 @@ mod tests {
     #[test]
     fn save_settings_replaces_commented_and_existing_lines() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kestrel.env");
-        fs::write(&path, "# keep me\nKESTREL_UPSTREAM=http://x\n# KESTREL_MAX_TASK_REQUESTS=32\nKESTREL_RETRIES=0\n").unwrap();
+        let path = dir.path().join("magpie-rust.env");
+        fs::write(&path, "# keep me\nMAGPIE_RUST_UPSTREAM=http://x\n# MAGPIE_RUST_MAX_TASK_REQUESTS=32\nMAGPIE_RUST_RETRIES=0\n").unwrap();
         let settings = BTreeMap::from([
             ("max_task_requests".to_owned(), 8),
             ("retries".to_owned(), 2),
@@ -184,9 +195,9 @@ mod tests {
         save_settings(&path, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains(
-            "# keep me\nKESTREL_UPSTREAM=http://x\nKESTREL_MAX_TASK_REQUESTS=8\nKESTREL_RETRIES=2\n"
+            "# keep me\nMAGPIE_RUST_UPSTREAM=http://x\nMAGPIE_RUST_MAX_TASK_REQUESTS=8\nMAGPIE_RUST_RETRIES=2\n"
         ));
-        assert!(text.contains("KESTREL_DUPLICATE_WINDOW_MS=0"));
+        assert!(text.contains("MAGPIE_RUST_DUPLICATE_WINDOW_MS=0"));
         assert_eq!(load(&path).settings["max_task_requests"], 8);
     }
 

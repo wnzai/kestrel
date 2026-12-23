@@ -7,7 +7,7 @@ usage() {
         'With --desktop (macOS arm64): downloads the DMG via curl (no browser quarantine),' \
         'verifies SHA-256 against SHA256SUMS.txt, and installs Magpie-Rust Desktop.app' \
         'to /Applications (or ~/Applications if /Applications is not writable).' \
-        'Set MAGPIE_INSTALL_DIR (or legacy KESTREL_INSTALL_DIR) for CLI, or MAGPIE_APP_DIR for --desktop.'
+        'Set MAGPIE_INSTALL_DIR for CLI, or MAGPIE_APP_DIR for --desktop.'
 }
 
 fail() {
@@ -61,10 +61,10 @@ if [ -z "$tag" ]; then
     esac
 fi
 case "$tag" in
-    *[!v0-9.]*) fail "expected a stable release tag such as v0.7.4" ;;
+    *[!v0-9.]*) fail "expected a stable release tag such as v0.8.0" ;;
 esac
 printf '%s\n' "$tag" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+' ||
-    fail "expected a stable release tag such as v0.7.4"
+    fail "expected a stable release tag such as v0.8.0"
 
 work_dir=$(mktemp -d)
 pending=
@@ -116,11 +116,10 @@ if [ "$desktop" -eq 1 ]; then
 fi
 
 case "$tag" in
-    v0.1.0|v0.1.1) archive=kestrel-$tag-$target.tar.gz ;;
     v0.2.0|v0.3.0|v0.4.0|v0.4.1|v0.5.0|v0.5.1|v0.6.0) archive=$platform.tar.gz ;;
     *) archive=magpie-rust-$platform.tar.gz ;;
 esac
-destination=${MAGPIE_INSTALL_DIR:-${KESTREL_INSTALL_DIR:-"$HOME/.local/bin"}}
+destination=${MAGPIE_INSTALL_DIR:-"$HOME/.local/bin"}
 
 download --output "$work_dir/$archive" "$releases/download/$tag/$archive"
 download --output "$work_dir/$archive.sha256" "$releases/download/$tag/$archive.sha256"
@@ -141,28 +140,12 @@ install_bin() {
 
 mkdir -p -- "$destination"
 entries=$(tar -tzf "$work_dir/$archive")
-has_magpie=0
-has_kestrel=0
-printf '%s\n' "$entries" | grep -Fxq 'magpie-rust' && has_magpie=1
-printf '%s\n' "$entries" | grep -Fxq 'kestrel' && has_kestrel=1
+printf '%s\n' "$entries" | grep -Fxq 'magpie-rust' ||
+    fail "archive does not contain magpie-rust executable"
 
-if [ "$has_magpie" -eq 1 ]; then
-    tar -xOzf "$work_dir/$archive" magpie-rust > "$work_dir/magpie-rust"
-    install_bin "$work_dir/magpie-rust" magpie-rust
-    if [ "$has_kestrel" -eq 1 ]; then
-        tar -xOzf "$work_dir/$archive" kestrel > "$work_dir/kestrel"
-        install_bin "$work_dir/kestrel" kestrel
-    fi
-    printf 'Installed %s/magpie-rust (%s)\n' "$destination" "$tag"
-elif [ "$has_kestrel" -eq 1 ]; then
-    # Backward compatibility with <= v0.6.0 archives that only contain kestrel.
-    tar -xOzf "$work_dir/$archive" kestrel > "$work_dir/kestrel"
-    install_bin "$work_dir/kestrel" kestrel
-    install_bin "$work_dir/kestrel" magpie-rust
-    printf 'Installed %s/magpie-rust and %s/kestrel (%s)\n' "$destination" "$destination" "$tag"
-else
-    fail "archive does not contain magpie-rust or kestrel executable"
-fi
+tar -xOzf "$work_dir/$archive" magpie-rust > "$work_dir/magpie-rust"
+install_bin "$work_dir/magpie-rust" magpie-rust
+printf 'Installed %s/magpie-rust (%s)\n' "$destination" "$tag"
 
 case ":${PATH-}:" in
     *":$destination:"*) ;;

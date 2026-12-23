@@ -8,7 +8,7 @@ import puppeteer from "puppeteer-core";
 import { firstRunMock, runningMock } from "./mock-status.js";
 
 const dist = resolve("ui/dist");
-const out = resolve(process.env.KESTREL_SHOTS ?? "../docs/screenshots");
+const out = resolve(process.env.MAGPIE_RUST_SHOTS ?? "../docs/screenshots");
 const candidates = [
   process.env.CHROME,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -60,7 +60,7 @@ async function shot({ name, mock, scheme, lang, tab, width = 1120, height = 780,
   await page.emulateTimezone("UTC");
   await page.setViewport({ width, height, deviceScaleFactor: 2 });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
-  await page.evaluateOnNewDocument((m) => { window.__KESTREL_MOCK__ = m; }, mock);
+  await page.evaluateOnNewDocument((m) => { window.__MAGPIE_RUST_MOCK__ = m; }, mock);
   const query = new URLSearchParams({ lang, static: "1", ...(tab ? { tab } : {}) });
   await page.goto(`${base}?${query}`, { waitUntil: "networkidle0" });
   if (mock.running === false && mock.setup?.configured) {

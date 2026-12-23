@@ -29,14 +29,10 @@ fn magpie_bin() -> &'static str {
     env!("CARGO_BIN_EXE_magpie-rust")
 }
 
-fn kestrel_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_kestrel")
-}
-
 fn run_bin(bin: &str, home: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut cmd = StdCommand::new(bin);
     for (k, _) in std::env::vars() {
-        if k.starts_with("KESTREL_") || k.starts_with("MAGPIE_RUST_") {
+        if k.starts_with("MAGPIE_RUST_") {
             cmd.env_remove(k);
         }
     }
@@ -68,7 +64,7 @@ impl RunningGateway {
     async fn start(home: &Path, extra_args: &[&str], envs: &[(&str, &str)]) -> Self {
         let mut cmd = Command::new(magpie_bin());
         for (k, _) in std::env::vars() {
-            if k.starts_with("KESTREL_") || k.starts_with("MAGPIE_RUST_") {
+            if k.starts_with("MAGPIE_RUST_") {
                 cmd.env_remove(k);
             }
         }
@@ -108,7 +104,7 @@ fn http_client() -> reqwest::Client {
 }
 
 #[test]
-fn magpie_rust_and_kestrel_binaries_both_work_and_redact_keys() {
+fn magpie_rust_binary_works_and_redacts_keys() {
     let home = tempfile::tempdir().unwrap();
     let ver_magpie = StdCommand::new(magpie_bin())
         .arg("--version")
@@ -118,16 +114,6 @@ fn magpie_rust_and_kestrel_binaries_both_work_and_redact_keys() {
     assert_eq!(
         String::from_utf8_lossy(&ver_magpie.stdout).trim(),
         format!("magpie-rust {}", env!("CARGO_PKG_VERSION"))
-    );
-
-    let ver_kestrel = StdCommand::new(kestrel_bin())
-        .arg("--version")
-        .output()
-        .unwrap();
-    assert!(ver_kestrel.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&ver_kestrel.stdout).trim(),
-        format!("kestrel {}", env!("CARGO_PKG_VERSION"))
     );
 
     // Preset + custom providers with inline and env API keys.
@@ -395,8 +381,8 @@ async fn group_failover_429_and_503_cross_protocol_anthropic_to_openai_and_quota
     assert_eq!(ant_hits.load(Ordering::SeqCst), 3);
     assert_eq!(oa_hits.load(Ordering::SeqCst), 2);
 
-    // Verify both /kestrel/status and /api/status expose full multi-provider fields without leaking secrets.
-    for ep in ["/kestrel/status", "/api/status"] {
+    // Verify /api/status exposes full multi-provider fields without leaking secrets.
+    for ep in ["/api/status"] {
         let resp = client.get(gw.url(ep)).send().await.unwrap();
         assert_eq!(resp.status(), 200);
         let text = resp.text().await.unwrap();
@@ -868,9 +854,12 @@ async fn agent_shortcuts_profiles_hot_reload_and_lossless_restore() {
             .contains("deepseek/deepseek-chat")
     );
     let oc_doc: Value = serde_json::from_str(&fs::read_to_string(&opencode_path).unwrap()).unwrap();
-    assert_eq!(oc_doc["model"], "kestrel/deepseek/deepseek-chat");
+    assert_eq!(oc_doc["model"], "magpie-rust/deepseek/deepseek-chat");
     let g_doc: Value = serde_json::from_str(&fs::read_to_string(&gemini_path).unwrap()).unwrap();
-    assert_eq!(g_doc["model"], "deepseek/deepseek-chat");
+    assert_eq!(g_doc["model"]["name"], "deepseek/deepseek-chat");
+    assert_eq!(g_doc["security"]["auth"]["selectedType"], "gemini-api-key");
+    let g_env = fs::read_to_string(home.path().join(".gemini/.env")).unwrap();
+    assert!(g_env.contains("GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8787"));
 
     // Re-bind for budget profile and save via `profile save budget`.
     run_ok(
@@ -2372,8 +2361,7 @@ async fn magpie_task_id_and_failover_on_5xx_new_and_legacy_aliases() {
         let app = Router::new().fallback(move |headers: axum::http::HeaderMap| {
             let seen = Arc::clone(&seen_c);
             async move {
-                let leaked = headers.contains_key("x-magpie-task-id")
-                    || headers.contains_key("x-kestrel-task-id");
+                let leaked = headers.contains_key("x-magpie-task-id");
                 seen.lock().unwrap().push(leaked);
                 Json(json!({
                     "id": "msg_ok",
@@ -2440,13 +2428,9 @@ async fn magpie_task_id_and_failover_on_5xx_new_and_legacy_aliases() {
         "messages": [{"role": "user", "content": "hi"}]
     });
 
-    // Both MAGPIE_RUST_FAILOVER_ON_5XX and legacy KESTREL_FAILOVER_ON_5XX enable 5xx failover,
-    // and both X-Magpie-Task-Id and legacy X-Kestrel-Task-Id enforce per-task request budgets
-    // and are stripped before forwarding upstream.
-    for (env_key, task_header) in [
-        ("MAGPIE_RUST_FAILOVER_ON_5XX", "x-magpie-task-id"),
-        ("KESTREL_FAILOVER_ON_5XX", "x-kestrel-task-id"),
-    ] {
+    // MAGPIE_RUST_FAILOVER_ON_5XX enables 5xx failover, and X-Magpie-Task-Id enforces
+    // per-task request budgets and is stripped before forwarding upstream.
+    for (env_key, task_header) in [("MAGPIE_RUST_FAILOVER_ON_5XX", "x-magpie-task-id")] {
         let gw = RunningGateway::start(
             home.path(),
             &["--duplicate-window-ms", "0", "--max-task-requests", "1"],
@@ -2481,7 +2465,7 @@ async fn magpie_task_id_and_failover_on_5xx_new_and_legacy_aliases() {
     }
 
     let leaked = seen_task_headers.lock().unwrap();
-    assert_eq!(leaked.len(), 2);
+    assert_eq!(leaked.len(), 1);
     assert!(leaked.iter().all(|was_leaked| !was_leaked));
 
     primary_task.abort();
@@ -2774,4 +2758,236 @@ async fn subscription_passthrough_forwards_auth_verbatim_never_logs_and_fails_ov
 
     sub_task.abort();
     backup_task.abort();
+}
+
+#[tokio::test]
+async fn v080_models_discovery_claude_context_opencode_codex_namespace_and_gemini_bridge() {
+    let home = tempfile::tempdir().unwrap();
+    let seen_bodies: Arc<std::sync::Mutex<Vec<Value>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_c = Arc::clone(&seen_bodies);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let app = Router::new().fallback(move |request: axum::extract::Request| {
+            let seen = Arc::clone(&seen_c);
+            async move {
+                let bytes = axum::body::to_bytes(request.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                let stream = body["stream"].as_bool().unwrap_or(false);
+                seen.lock().unwrap().push(body);
+                if stream {
+                    let sse = concat!(
+                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"pong\"}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1}}\n\n",
+                        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                    );
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                        sse,
+                    )
+                        .into_response()
+                } else {
+                    Json(json!({
+                        "id": "msg_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "model": "claude-opus-5-5",
+                        "content": [{"type": "text", "text": "pong"}],
+                        "stop_reason": "end_turn",
+                        "stop_sequence": null,
+                        "usage": {"input_tokens": 10, "output_tokens": 1}
+                    }))
+                    .into_response()
+                }
+            }
+        });
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "lumina",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &upstream_url,
+            "--api-key",
+            "sk-ant-mock",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "group",
+            "add",
+            "opus",
+            "models=lumina/claude-opus-5-5",
+            "routing=failover",
+        ],
+        &[],
+    );
+
+    // Claude Code binding writes gateway model discovery, context window, and modelPicker behavesAs,
+    // and disconnect restores original settings.json byte-for-byte.
+    let claude_path = home.path().join(".claude/settings.json");
+    fs::create_dir_all(claude_path.parent().unwrap()).unwrap();
+    let orig_claude = "{\n  \"theme\": \"dark\"\n}\n";
+    fs::write(&claude_path, orig_claude).unwrap();
+    run_ok(home.path(), &["claude", "group/opus"], &[]);
+    let wired: Value = serde_json::from_str(&fs::read_to_string(&claude_path).unwrap()).unwrap();
+    assert_eq!(wired["env"]["ANTHROPIC_MODEL"], "group/opus");
+    assert_eq!(
+        wired["env"]["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"],
+        "1"
+    );
+    assert_eq!(wired["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000");
+    assert_eq!(wired["modelPicker"]["options"][0]["model"], "group/opus");
+    assert_eq!(
+        wired["modelPicker"]["options"][0]["behavesAs"],
+        "claude-opus-5-5"
+    );
+    run_ok(home.path(), &["disconnect", "claude"], &[]);
+    assert_eq!(fs::read_to_string(&claude_path).unwrap(), orig_claude);
+
+    let gw = RunningGateway::start(home.path(), &["--duplicate-window-ms", "0"], &[]).await;
+    let client = http_client();
+
+    // 1. GET /v1/models in Anthropic format and OpenAI format lists provider/model and group/name.
+    let ant_models: Value = client
+        .get(gw.url("/v1/models?limit=1000"))
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", "local")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ant_models["has_more"], false);
+    let ant_ids: Vec<&str> = ant_models["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(ant_ids.contains(&"lumina/claude-opus-5-5"), "{ant_models}");
+    assert!(ant_ids.contains(&"group/opus"), "{ant_models}");
+    assert_eq!(ant_models["data"][0]["type"], "model");
+
+    let oa_models: Value = client
+        .get(gw.url("/v1/models"))
+        .bearer_auth("local")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(oa_models["object"], "list");
+    let oa_ids: Vec<&str> = oa_models["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(oa_ids.contains(&"lumina/claude-opus-5-5"), "{oa_models}");
+    assert!(oa_ids.contains(&"group/opus"), "{oa_models}");
+
+    // 2. OpenCode Chat Completions with cache_control translates cleanly to Anthropic.
+    let oc_resp = client
+        .post(gw.url("/v1/chat/completions"))
+        .json(&json!({
+            "model": "magpie-rust/lumina/claude-opus-5-5",
+            "max_tokens": 32,
+            "messages": [
+                {"role": "system", "content": "Be brief.", "cache_control": {"type": "ephemeral"}},
+                {"role": "user", "content": "Reply with pong", "cache_control": {"type": "ephemeral"}}
+            ]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(oc_resp.status(), 200);
+    let oc_json: Value = oc_resp.json().await.unwrap();
+    assert_eq!(oc_json["choices"][0]["message"]["content"], "pong");
+
+    // 3. Codex Responses with `type: "namespace"` tools flattens child function tools.
+    let cx_resp = client
+        .post(gw.url("/v1/responses"))
+        .json(&json!({
+            "model": "lumina/claude-opus-5-5",
+            "stream": false,
+            "input": [{"type": "message", "id": "msg_1", "role": "user", "content": [{"type": "input_text", "text": "Reply with pong"}]}],
+            "tools": [
+                {
+                    "type": "namespace",
+                    "name": "message_user",
+                    "description": "Ask user",
+                    "tools": [{
+                        "type": "function",
+                        "name": "ask",
+                        "description": "Ask question",
+                        "strict": false,
+                        "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}
+                    }]
+                }
+            ]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cx_resp.status(), 200);
+    let cx_json: Value = cx_resp.json().await.unwrap();
+    assert_eq!(cx_json["output"][0]["content"][0]["text"], "pong");
+
+    // 4. Gemini GenerateContent (non-streaming JSON and streaming SSE) translates to Anthropic.
+    let gm_json_resp = client
+        .post(gw.url("/v1beta/models/lumina/claude-opus-5-5:generateContent"))
+        .json(&json!({
+            "systemInstruction": {"parts": [{"text": "Be concise."}]},
+            "contents": [{"role": "user", "parts": [{"text": "Reply with pong"}]}],
+            "generationConfig": {"maxOutputTokens": 32}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gm_json_resp.status(), 200);
+    let gm_json: Value = gm_json_resp.json().await.unwrap();
+    assert_eq!(
+        gm_json["candidates"][0]["content"]["parts"][0]["text"],
+        "pong"
+    );
+    assert_eq!(gm_json["candidates"][0]["finishReason"], "STOP");
+
+    let gm_sse_resp = client
+        .post(gw.url("/v1beta/models/lumina/claude-opus-5-5:streamGenerateContent?alt=sse"))
+        .json(&json!({
+            "contents": [{"role": "user", "parts": [{"text": "Reply with pong"}]}],
+            "tools": [{"functionDeclarations": [{"name": "ping", "description": "Ping", "parameters": {"type": "OBJECT", "properties": {"x": {"type": "STRING"}}}}]}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gm_sse_resp.status(), 200);
+    let gm_sse_text = gm_sse_resp.text().await.unwrap();
+    assert!(gm_sse_text.contains("\"text\":\"pong\""), "{gm_sse_text}");
+    assert!(
+        gm_sse_text.contains("\"finishReason\":\"STOP\""),
+        "{gm_sse_text}"
+    );
+
+    server.abort();
 }

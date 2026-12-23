@@ -33,7 +33,7 @@
     "type": "function_call_output",
     "id": "fco_00000000-0000-0000-0000-000000000000",
     "call_id": "call_1",
-    "output": "Chunk ID: acb7c8\nWall time: 0.0003 seconds\nProcess exited with code 0\nOriginal token count: 8\nOutput:\nkestrel-fixture-content-7f3a\n"
+    "output": "Chunk ID: acb7c8\nWall time: 0.0003 seconds\nProcess exited with code 0\nOriginal token count: 8\nOutput:\nmagpie-fixture-content-7f3a\n"
    }
   ],
   "tools": [

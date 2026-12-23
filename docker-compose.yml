@@ -1,7 +1,7 @@
 services:
-  kestrel:
+  magpie-rust:
     build: .
     environment:
-      KESTREL_UPSTREAM: ${KESTREL_UPSTREAM:?Set KESTREL_UPSTREAM to an HTTP(S) upstream reachable from the container}
+      MAGPIE_RUST_UPSTREAM: ${MAGPIE_RUST_UPSTREAM:?Set MAGPIE_RUST_UPSTREAM to an HTTP(S) upstream reachable from the container}
     ports:
       - "127.0.0.1:8787:8787"

@@ -2,7 +2,9 @@ mod background;
 mod bridge;
 mod clients;
 mod gate;
+mod gemini;
 mod ledger;
+mod legacy;
 mod paths;
 mod registry;
 mod routes;
@@ -49,10 +51,8 @@ Single-upstream mode:
   magpie-rust init --upstream http://127.0.0.1:8080 && magpie-rust serve
   ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
 
-Settings come from flags, then MAGPIE_RUST_* environment variables (legacy
-KESTREL_* aliases remain supported), then the config file (MAGPIE_RUST_CONFIG,
-default ~/.config/magpie-rust/magpie-rust.env; legacy ~/.config/kestrel/kestrel.env
-is read automatically if present).";
+Settings come from flags, then MAGPIE_RUST_* environment variables, then
+the config file (MAGPIE_RUST_CONFIG, default ~/.config/magpie-rust/magpie-rust.env).";
 
 /// Pure-Rust multi-provider AI gateway for Claude Code, Codex, OpenCode, and Gemini CLI:
 /// provider pools, failover groups, cross-protocol bridges, request budgets, and usage ledger.
@@ -159,10 +159,10 @@ struct Config {
     /// Largest request body, in bytes, forwarded in a single request.
     #[arg(long, env = "MAGPIE_RUST_MAX_REQUEST_BYTES", default_value_t = 1_048_576, value_parser = clap::value_parser!(u64).range(1..=67_108_864))]
     max_request_bytes: u64,
-    /// Requests allowed per X-Magpie-Task-Id (legacy: X-Kestrel-Task-Id).
+    /// Requests allowed per X-Magpie-Task-Id.
     #[arg(long, env = "MAGPIE_RUST_MAX_TASK_REQUESTS", default_value_t = 32, value_parser = clap::value_parser!(u32).range(1..))]
     max_task_requests: u32,
-    /// Total request-body bytes allowed per X-Magpie-Task-Id (legacy: X-Kestrel-Task-Id).
+    /// Total request-body bytes allowed per X-Magpie-Task-Id.
     #[arg(long, env = "MAGPIE_RUST_MAX_TASK_INPUT_BYTES", default_value_t = 8_388_608, value_parser = clap::value_parser!(u64).range(1..=1_099_511_627_776))]
     max_task_input_bytes: u64,
     /// Window for counting identical requests, in milliseconds. 0 disables duplicate blocking.
@@ -247,11 +247,12 @@ struct Gateway {
 }
 
 pub fn run_cli(bin_name: &'static str) -> ExitCode {
+    // Migrate legacy environment variables before reading any settings.
+    // SAFETY: runs on the main thread before any runtime or threads exist.
+    unsafe { legacy::migrate_env_vars() };
     // Resolve the isolation root before reading any settings.
     let mut args = std::env::args_os().skip(1);
-    let mut home = std::env::var_os("MAGPIE_RUST_HOME")
-        .filter(|v| !v.is_empty())
-        .or_else(|| std::env::var_os("KESTREL_HOME").filter(|v| !v.is_empty()));
+    let mut home = std::env::var_os("MAGPIE_RUST_HOME").filter(|v| !v.is_empty());
     let mut subcommand = None;
     let mut preview = false;
     let mut has_upstream_arg = false;
@@ -276,14 +277,16 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         if home.is_empty() {
             return fatal(bin_name, "empty --home");
         }
-        let cfg =
-            paths::config_path_in_config_dir(&std::path::PathBuf::from(&home).join(".config"));
+        let cfg_base = std::path::PathBuf::from(&home).join(".config");
+        legacy::migrate_config_dir(&cfg_base);
+        let cfg = paths::config_path_in_config_dir(&cfg_base);
         // SAFETY: this runs before creating threads, as below.
         unsafe {
             std::env::set_var("MAGPIE_RUST_HOME", &home);
             std::env::set_var("MAGPIE_RUST_CONFIG", &cfg);
-            std::env::set_var("KESTREL_CONFIG", &cfg);
         }
+    } else {
+        legacy::migrate_default_config_dir();
     }
     let cmd = subcommand.as_deref().and_then(|s| s.to_str());
     let replace = cmd == Some("configure") || (cmd == Some("doctor") && preview);
@@ -298,7 +301,10 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
     if replace {
         // SAFETY: no runtime or threads exist at this point.
         unsafe {
-            for key in setup::ROUTE_KEYS {
+            for key in setup::ROUTE_KEYS
+                .iter()
+                .chain(legacy::LEGACY_ROUTE_KEYS.iter())
+            {
                 std::env::remove_var(key);
             }
         }
@@ -314,18 +320,8 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         }
         path
     });
-    // Propagate legacy KESTREL_* environment variables into canonical MAGPIE_RUST_*
-    // variables when the canonical variable is unset.
-    for (new_key, legacy_key) in setup::ENV_ALIASES {
-        if std::env::var_os(new_key).is_none()
-            && let Some(val) = std::env::var_os(legacy_key)
-        {
-            // SAFETY: no other threads exist yet.
-            unsafe { std::env::set_var(new_key, val) };
-        }
-    }
     let mut registry_error: Option<String> = None;
-    // Allow provider-pool-only setups to run `serve` or `doctor` without a separate `kestrel.env`.
+    // Allow provider-pool-only setups to run `serve` or `doctor` without a separate `magpie-rust.env`.
     if matches!(cmd, Some("serve" | "doctor"))
         && !has_upstream_arg
         && !preview
@@ -513,7 +509,7 @@ async fn serve(
     }
     let app = Router::new()
         .route("/healthz", get(|| async { "ok\n" }))
-        .route("/kestrel/status", get(status::handler))
+        .route(legacy::LEGACY_STATUS_ROUTE, get(status::handler))
         .route("/api/status", get(status::handler))
         .fallback(logged_proxy)
         .with_state(state);
@@ -536,6 +532,7 @@ fn public_path(path: &str) -> &str {
         | "/v1/chat/completions"
         | "/v1/responses"
         | "/v1/models" => stripped,
+        p if gemini::parse_route(p).is_some() => "/v1beta/models:generateContent",
         _ => "/other",
     }
 }
@@ -674,7 +671,7 @@ fn static_reason(reason: &str) -> &'static str {
 }
 
 /// Forwards a request and records it (without query string or body) for
-/// `/kestrel/status` and `/api/status`. Duration is time until response headers are ready.
+/// `/api/status`. Duration is time until response headers are ready.
 async fn logged_proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response {
     let started = Instant::now();
     let method = request.method().as_str().to_owned();
@@ -914,6 +911,60 @@ fn prepare_candidate(
     sessions: &sessions::SessionStore,
 ) -> Result<PreparedCandidate, PrepError> {
     let target = cand.provider.parsed_url().ok_or(PrepError::Translate)?;
+    if let Some((_, gemini_streaming)) = gemini::parse_route(route) {
+        let provider_key = cand.provider.resolve_api_key();
+        return match cand.provider.protocol {
+            registry::Protocol::Anthropic => {
+                if cand.provider.auth == registry::AuthMode::Passthrough {
+                    return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
+                }
+                let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
+                let h = anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?;
+                let translated =
+                    gemini::to_anthropic_request(original_body, &cand.model, gemini_streaming)
+                        .map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
+                Ok(PreparedCandidate {
+                    provider_name: cand.provider.name.clone(),
+                    group_name: cand.group.clone(),
+                    model: cand.model.clone(),
+                    target,
+                    path: "/v1/messages".to_owned(),
+                    mode: Some(bridge::Mode::GeminiToMessages),
+                    body: translated,
+                    headers: h,
+                    streaming: gemini_streaming,
+                    include_usage: false,
+                })
+            }
+            registry::Protocol::Openai | registry::Protocol::OpenaiResponses => {
+                if cand.provider.auth == registry::AuthMode::Passthrough {
+                    return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
+                }
+                let h = if let Some(key) = provider_key {
+                    openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
+                } else if cand.provider.is_loopback() {
+                    openai_noauth_headers(idem)
+                } else {
+                    return Err(PrepError::Auth("missing_provider_credential"));
+                };
+                let translated =
+                    gemini::to_openai_chat_request(original_body, &cand.model, gemini_streaming)
+                        .map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
+                Ok(PreparedCandidate {
+                    provider_name: cand.provider.name.clone(),
+                    group_name: cand.group.clone(),
+                    model: cand.model.clone(),
+                    target,
+                    path: "/v1/chat/completions".to_owned(),
+                    mode: Some(bridge::Mode::GeminiToChat),
+                    body: translated,
+                    headers: h,
+                    streaming: gemini_streaming,
+                    include_usage: false,
+                })
+            }
+        };
+    }
     let ensure_chat_stream_usage = route == "/v1/chat/completions"
         && matches!(
             cand.provider.protocol,
@@ -1103,14 +1154,213 @@ fn infer_agent(route: &str) -> &'static str {
         "/v1/responses" | "/bridge/v1/responses" => "codex",
         r if r.starts_with("/v1/responses/") => "codex",
         "/v1/chat/completions" | "/bridge/v1/chat/completions" => "opencode",
+        r if gemini::parse_route(r).is_some() => "gemini",
         _ => "unknown",
     }
+}
+
+fn models_list_response(
+    reg: &registry::Registry,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Option<Response> {
+    if reg.providers.is_empty() && reg.groups.is_empty() {
+        return None;
+    }
+
+    let mut limit: Option<usize> = None;
+    let mut format_override: Option<&str> = None;
+    if let Some(q) = query {
+        for pair in q.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "limit"
+                    && let Ok(n) = v.parse::<usize>()
+                {
+                    limit = Some(n);
+                } else if k == "format" {
+                    format_override = Some(v);
+                }
+            }
+        }
+    }
+
+    let is_anthropic = match format_override {
+        Some(f) if f.eq_ignore_ascii_case("anthropic") => true,
+        Some(f) if f.eq_ignore_ascii_case("openai") => false,
+        _ => {
+            headers.contains_key("anthropic-version")
+                || headers.contains_key("x-api-key")
+                || headers
+                    .get(header::USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|ua| {
+                        let lower = ua.to_ascii_lowercase();
+                        lower.contains("claude") || lower.contains("anthropic")
+                    })
+        }
+    };
+
+    struct ModelEntry {
+        id: String,
+        display_name: String,
+        description: String,
+        owned_by: String,
+    }
+
+    let mut entries: Vec<ModelEntry> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    let mut providers: Vec<&registry::Provider> =
+        reg.providers.values().filter(|p| p.enabled).collect();
+    providers.sort_by(|a, b| {
+        a.priority
+            .cmp(&b.priority)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    for p in &providers {
+        for m in &p.models {
+            let id = format!("{}/{}", p.name, m);
+            if seen.insert(id.clone()) {
+                entries.push(ModelEntry {
+                    id,
+                    display_name: format!("{m} ({})", p.name),
+                    description: format!("Provider {} ({})", p.name, p.protocol.as_str()),
+                    owned_by: p.name.clone(),
+                });
+            }
+        }
+    }
+
+    // Also include provider/model targets referenced in groups or agent routes even if
+    // the provider was registered without an explicit --models list.
+    for g in reg.groups.values() {
+        for t in &g.targets {
+            if let Some(p) = reg.providers.get(&t.provider).filter(|p| p.enabled) {
+                let id = t.spec();
+                if seen.insert(id.clone()) {
+                    entries.push(ModelEntry {
+                        id,
+                        display_name: format!("{} ({})", t.model, p.name),
+                        description: format!("Provider {} ({})", p.name, p.protocol.as_str()),
+                        owned_by: p.name.clone(),
+                    });
+                }
+            }
+        }
+    }
+    for spec in reg.agent_routes.values() {
+        if !spec.starts_with("group/")
+            && let Some((prov, model)) = spec.split_once('/')
+            && !model.is_empty()
+            && model != "*"
+            && model != "passthrough"
+            && let Some(p) = reg.providers.get(prov).filter(|p| p.enabled)
+        {
+            let id = format!("{prov}/{model}");
+            if seen.insert(id.clone()) {
+                entries.push(ModelEntry {
+                    id,
+                    display_name: format!("{model} ({})", p.name),
+                    description: format!("Provider {} ({})", p.name, p.protocol.as_str()),
+                    owned_by: p.name.clone(),
+                });
+            }
+        }
+    }
+
+    for g in reg.groups.values() {
+        let enabled_targets: Vec<String> = g
+            .targets
+            .iter()
+            .filter(|t| reg.providers.get(&t.provider).is_some_and(|p| p.enabled))
+            .map(registry::GroupTarget::spec)
+            .collect();
+        if enabled_targets.is_empty() {
+            continue;
+        }
+        let id = format!("group/{}", g.name);
+        if seen.insert(id.clone()) {
+            entries.push(ModelEntry {
+                id: id.clone(),
+                display_name: format!("{id} ({})", g.strategy.as_str()),
+                description: format!(
+                    "{} group: {}",
+                    g.strategy.as_str(),
+                    enabled_targets.join(" -> ")
+                ),
+                owned_by: "magpie-rust-group".to_owned(),
+            });
+        }
+    }
+
+    let total = entries.len();
+    let has_more = if let Some(max) = limit {
+        if max < total {
+            entries.truncate(max);
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    let body = if is_anthropic {
+        let first_id = entries.first().map(|e| e.id.clone());
+        let last_id = entries.last().map(|e| e.id.clone());
+        let data: Vec<Value> = entries
+            .into_iter()
+            .map(|e| {
+                json!({
+                    "id": e.id,
+                    "type": "model",
+                    "display_name": e.display_name,
+                    "description": e.description,
+                    "created_at": "2026-01-01T00:00:00Z",
+                })
+            })
+            .collect();
+        json!({
+            "data": data,
+            "has_more": has_more,
+            "first_id": first_id,
+            "last_id": last_id,
+        })
+    } else {
+        let data: Vec<Value> = entries
+            .into_iter()
+            .map(|e| {
+                json!({
+                    "id": e.id,
+                    "object": "model",
+                    "created": 1_767_225_600u64,
+                    "owned_by": e.owned_by,
+                    "display_name": e.display_name,
+                    "description": e.description,
+                })
+            })
+            .collect();
+        json!({
+            "object": "list",
+            "data": data,
+        })
+    };
+
+    Some(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
 }
 
 async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let raw_route = parts.uri.path();
     let (path_agent, route) = strip_agent_prefix(raw_route);
+    if parts.method == Method::GET && route == "/v1/models" {
+        let reg = state.registry.snapshot();
+        if let Some(resp) = models_list_response(&reg, &parts.headers, parts.uri.query()) {
+            log(route, StatusCode::OK, 0, 0, None);
+            return resp;
+        }
+    }
     let raw_path = parts
         .uri
         .path_and_query()
@@ -1124,7 +1374,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     let header_agent = parts
         .headers
         .get("x-magpie-agent")
-        .or_else(|| parts.headers.get("x-kestrel-agent"))
+        .or_else(|| parts.headers.get(legacy::LEGACY_AGENT_HEADER))
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -1194,9 +1444,9 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
 
     let mut headers = end_to_end(&parts.headers);
     headers.remove(task::HEADER);
-    headers.remove(task::LEGACY_HEADER);
+    headers.remove(legacy::LEGACY_TASK_HEADER);
     headers.remove("x-magpie-agent");
-    headers.remove("x-kestrel-agent");
+    headers.remove(legacy::LEGACY_AGENT_HEADER);
     headers.remove(header::HOST);
     headers.remove(header::CONTENT_LENGTH);
     // Inspect SSE as plain text even if the downstream accepts compression.
@@ -1217,9 +1467,12 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         _ => None,
     };
 
-    let request_model = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v["model"].as_str().map(str::to_owned));
+    let gemini_route = gemini::parse_route(route);
+    let request_model = gemini_route.as_ref().map(|(m, _)| m.clone()).or_else(|| {
+        serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| v["model"].as_str().map(str::to_owned))
+    });
     let pending_responses_turn = if parts.method == Method::POST
         && matches!(route, "/v1/responses" | "/bridge/v1/responses")
     {
@@ -1242,15 +1495,16 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     let mut pool_dispatch: Option<(Vec<PreparedCandidate>, bool, Vec<String>)> = None;
     if explicit_mode.is_none()
         && parts.method == Method::POST
-        && matches!(
+        && (matches!(
             route,
             "/v1/messages" | "/v1/chat/completions" | "/v1/responses"
-        )
+        ) || gemini_route.is_some())
     {
         let reg = state.registry.snapshot();
         let normalized_model = request_model.as_deref().map(|m| {
-            m.strip_prefix("kestrel/")
+            m.strip_prefix("magpie-rust/")
                 .or_else(|| m.strip_prefix("magpie/"))
+                .or_else(|| legacy::strip_model_prefix(m))
                 .unwrap_or(m)
         });
         let target_spec: Option<String> = if let Some(m) = normalized_model
@@ -1732,7 +1986,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         false,
                     )
                 }
-                Some(bridge::Mode::MessagesToResponses) => unreachable!(),
+                Some(
+                    bridge::Mode::MessagesToResponses
+                    | bridge::Mode::GeminiToMessages
+                    | bridge::Mode::GeminiToChat,
+                ) => unreachable!(),
                 None => (None, path, body, headers, false, false),
             };
             let targets = state.config.targets(Some(if explicit_mode.is_some() {
@@ -2147,6 +2405,12 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             Some(bridge::Mode::ResponsesToMessages) => {
                 response_stream(bridge::responses_stream(events), report)
             }
+            Some(bridge::Mode::GeminiToMessages) => {
+                response_stream(gemini::from_anthropic_stream(events), report)
+            }
+            Some(bridge::Mode::GeminiToChat) => {
+                response_stream(gemini::from_openai_chat_stream(events), report)
+            }
             None => response_stream(events, report),
         }
     } else if let Some(mode) = active_mode {
@@ -2157,6 +2421,8 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             }
             bridge::Mode::ChatToMessages => bridge::chat_json_body(upstream).await,
             bridge::Mode::ResponsesToMessages => bridge::responses_json_body(upstream).await,
+            bridge::Mode::GeminiToMessages => gemini::from_anthropic_json(upstream).await,
+            bridge::Mode::GeminiToChat => gemini::from_openai_chat_json(upstream).await,
         };
         let Some(bytes) = translated else {
             log(
@@ -2184,12 +2450,12 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         )
     };
     log(original_route, status, estimate, attempts, None);
-    for name in ["x-kestrel-task-requests", "x-kestrel-task-input-bytes"] {
+    for name in ["x-magpie-task-requests", "x-magpie-task-input-bytes"] {
         headers.remove(name);
     }
     if let Some(ticket) = ticket {
-        headers.insert("x-kestrel-task-requests", ticket.requests.into());
-        headers.insert("x-kestrel-task-input-bytes", ticket.input_bytes.into());
+        headers.insert("x-magpie-task-requests", ticket.requests.into());
+        headers.insert("x-magpie-task-input-bytes", ticket.input_bytes.into());
     }
     if let Some((provider, model, group)) = routed_meta {
         if let Ok(val) = provider.parse() {
@@ -2214,10 +2480,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     *response.headers_mut() = headers;
     response
         .headers_mut()
-        .insert("x-kestrel-estimate-bytes", estimate.into());
+        .insert("x-magpie-estimate-bytes", estimate.into());
     response
         .headers_mut()
-        .insert("x-kestrel-limit-bytes", limit.into());
+        .insert("x-magpie-limit-bytes", limit.into());
     response
 }
 

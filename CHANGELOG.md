@@ -1,9 +1,29 @@
 # Changelog
 
-All notable changes to Kestrel are recorded here. The format follows
+All notable changes to Magpie-Rust are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates use UTC.
 
 ## [Unreleased]
+
+## [0.8.0] - 2026-12-24
+
+### Changed
+
+- **Complete Magpie-Rust rename**: unified crate/package (`magpie-rust` / `magpie_rust`), CLI binary (`magpie-rust`), environment variables (`MAGPIE_RUST_*`), request/response headers (`X-Magpie-*`), config/backup/gate paths (`~/.config/magpie-rust/`, `.magpie-rust.bak`, `.magpie-rust.json`, `magpie-rust.gate`), status route (`/api/status`), Docker/Compose, `install.sh`, release archives, Tauri desktop app (`io.github.wnzai.magpie-rust`, `binaries/magpie-rust`), Companion (`Magpie-Rust Companion`, `__Host-magpie`, `magpie-rust-debug.apk`; Android package ID preserved for signing continuity), docs, website, and 8-language READMEs.
+- **Removed legacy `kestrel` binary alias** and `install.sh` alias installation.
+- **Automatic one-time migration (`src/legacy.rs`)**: first run automatically migrates legacy `~/.config/kestrel/`, `*.kestrel.bak`, `*.kestrel.json`, and `KESTREL_*` environment variables (emitting a one-line stderr notice) so upgrading users can still restore configs byte-for-byte with `magpie-rust disconnect`. Added a CI `git grep -i kestrel` gate enforcing zero legacy references outside `src/legacy.rs`, `tests/legacy.rs`, and historical changelog/release entries (plus preserved Android package/signing IDs).
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode=15`, `versionName=0.8.0`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.8.0`.
+
+### Added
+
+- **`GET /v1/models` gateway model discovery**: returns configured `provider/model` entries and `group/<name>` pools in both Anthropic and OpenAI formats.
+- **Claude Code gateway discovery & context window configuration**: `magpie-rust claude <target>` sets `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, and `modelPicker.options` (`behavesAs`) for custom/group routes, eliminating unrecognized-model context window warnings; `disconnect` restores everything byte-for-byte.
+- **Gemini GenerateContent ingress bridge (`src/gemini.rs`)**: translates `/v1beta/models/<model>:generateContent` and `:streamGenerateContent?alt=sse` (JSON & SSE, tools, system instructions) to Anthropic Messages and OpenAI Chat Completions, paired with valid `~/.gemini/settings.json` + lossless `~/.gemini/.env` wiring.
+
+### Fixed
+
+- **Codex CLI 0.180.0 compatibility**: `magpie-rust codex <target>` configures a `[model_providers.magpie-rust]` HTTP Responses provider (`requires_openai_auth = false`) avoiding WebSocket fallback loops, and the Responses → Anthropic bridge flattens Codex `type: "namespace"` tools.
+- **OpenCode 1.19.6 compatibility**: Chat Completions → Anthropic bridge accepts `cache_control` fields on `system`, `user`, `assistant`, and `tool` messages, and `magpie-rust opencode <target>` writes a local placeholder `apiKey` in `provider.magpie-rust.options`.
 
 ## [0.7.4] - 2026-12-23
 

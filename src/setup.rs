@@ -1,4 +1,4 @@
-//! First-run setup: the config file (`kestrel.env`) and `magpie-rust init`.
+//! First-run setup: the config file (`magpie-rust.env`) and `magpie-rust init`.
 
 use std::{
     fs,
@@ -14,65 +14,11 @@ use reqwest::Url;
 /// `KEY`, `VALUE` pairs read from the config file.
 pub type Settings = Vec<(String, String)>;
 
-/// Canonical `MAGPIE_RUST_*` environment variable paired with its legacy `KESTREL_*` alias.
-pub const ENV_ALIASES: &[(&str, &str)] = &[
-    ("MAGPIE_RUST_HOME", "KESTREL_HOME"),
-    ("MAGPIE_RUST_CONFIG", "KESTREL_CONFIG"),
-    ("MAGPIE_RUST_LISTEN", "KESTREL_LISTEN"),
-    ("MAGPIE_RUST_UPSTREAM", "KESTREL_UPSTREAM"),
-    (
-        "MAGPIE_RUST_ANTHROPIC_UPSTREAM",
-        "KESTREL_ANTHROPIC_UPSTREAM",
-    ),
-    ("MAGPIE_RUST_OPENAI_UPSTREAM", "KESTREL_OPENAI_UPSTREAM"),
-    (
-        "MAGPIE_RUST_FALLBACK_UPSTREAMS",
-        "KESTREL_FALLBACK_UPSTREAMS",
-    ),
-    ("MAGPIE_RUST_MAX_REQUEST_BYTES", "KESTREL_MAX_REQUEST_BYTES"),
-    ("MAGPIE_RUST_MAX_TASK_REQUESTS", "KESTREL_MAX_TASK_REQUESTS"),
-    (
-        "MAGPIE_RUST_MAX_TASK_INPUT_BYTES",
-        "KESTREL_MAX_TASK_INPUT_BYTES",
-    ),
-    (
-        "MAGPIE_RUST_DUPLICATE_WINDOW_MS",
-        "KESTREL_DUPLICATE_WINDOW_MS",
-    ),
-    (
-        "MAGPIE_RUST_MAX_IDENTICAL_REQUESTS",
-        "KESTREL_MAX_IDENTICAL_REQUESTS",
-    ),
-    (
-        "MAGPIE_RUST_SHARED_IDEMPOTENCY",
-        "KESTREL_SHARED_IDEMPOTENCY",
-    ),
-    ("MAGPIE_RUST_FAILOVER_ON_5XX", "KESTREL_FAILOVER_ON_5XX"),
-    ("MAGPIE_RUST_MAX_ATTEMPTS", "KESTREL_MAX_ATTEMPTS"),
-    ("MAGPIE_RUST_RETRIES", "KESTREL_RETRIES"),
-    ("MAGPIE_RUST_ANTHROPIC_API_KEY", "KESTREL_ANTHROPIC_API_KEY"),
-    ("MAGPIE_RUST_OPENAI_API_KEY", "KESTREL_OPENAI_API_KEY"),
-    ("MAGPIE_RUST_SESSION_TTL_SECS", "KESTREL_SESSION_TTL_SECS"),
-    (
-        "MAGPIE_RUST_SESSION_MAX_ENTRIES",
-        "KESTREL_SESSION_MAX_ENTRIES",
-    ),
-    ("MAGPIE_RUST_PERSIST_SESSIONS", "KESTREL_PERSIST_SESSIONS"),
-    (
-        "MAGPIE_RUST_SESSION_STORE_PATH",
-        "KESTREL_SESSION_STORE_PATH",
-    ),
-];
-
 pub const ROUTE_KEYS: &[&str] = &[
     "MAGPIE_RUST_UPSTREAM",
     "MAGPIE_RUST_ANTHROPIC_UPSTREAM",
     "MAGPIE_RUST_OPENAI_UPSTREAM",
     "MAGPIE_RUST_FALLBACK_UPSTREAMS",
-    "KESTREL_UPSTREAM",
-    "KESTREL_ANTHROPIC_UPSTREAM",
-    "KESTREL_OPENAI_UPSTREAM",
-    "KESTREL_FALLBACK_UPSTREAMS",
 ];
 
 pub const KEYS: &[&str] = &[
@@ -94,47 +40,18 @@ pub const KEYS: &[&str] = &[
     "MAGPIE_RUST_SESSION_MAX_ENTRIES",
     "MAGPIE_RUST_PERSIST_SESSIONS",
     "MAGPIE_RUST_SESSION_STORE_PATH",
-    "KESTREL_LISTEN",
-    "KESTREL_UPSTREAM",
-    "KESTREL_ANTHROPIC_UPSTREAM",
-    "KESTREL_OPENAI_UPSTREAM",
-    "KESTREL_FALLBACK_UPSTREAMS",
-    "KESTREL_MAX_REQUEST_BYTES",
-    "KESTREL_MAX_TASK_REQUESTS",
-    "KESTREL_MAX_TASK_INPUT_BYTES",
-    "KESTREL_DUPLICATE_WINDOW_MS",
-    "KESTREL_MAX_IDENTICAL_REQUESTS",
-    "KESTREL_SHARED_IDEMPOTENCY",
-    "KESTREL_FAILOVER_ON_5XX",
-    "KESTREL_MAX_ATTEMPTS",
-    "KESTREL_RETRIES",
-    "KESTREL_SESSION_TTL_SECS",
-    "KESTREL_SESSION_MAX_ENTRIES",
-    "KESTREL_PERSIST_SESSIONS",
-    "KESTREL_SESSION_STORE_PATH",
 ];
 
 pub use crate::paths::config_path;
 
-/// Returns the canonical `MAGPIE_RUST_*` name for either a new or legacy key.
+/// Returns the canonical `MAGPIE_RUST_*` name for either a canonical or migrated legacy key.
 pub fn canonical_key(key: &str) -> &str {
-    ENV_ALIASES
-        .iter()
-        .find_map(|(new_key, legacy_key)| {
-            (key == *new_key || key == *legacy_key).then_some(*new_key)
-        })
-        .unwrap_or(key)
+    crate::legacy::canonicalize_key(key).unwrap_or(key)
 }
 
-/// Returns true if either the canonical `MAGPIE_RUST_*` or legacy `KESTREL_*`
-/// environment variable is already set.
+/// Returns true if the canonical `MAGPIE_RUST_*` environment variable is already set.
 pub fn env_is_set(key: &str) -> bool {
-    let canonical = canonical_key(key);
-    if let Some((new_key, legacy_key)) = ENV_ALIASES.iter().find(|(n, _)| *n == canonical) {
-        std::env::var_os(new_key).is_some() || std::env::var_os(legacy_key).is_some()
-    } else {
-        std::env::var_os(key).is_some()
-    }
+    std::env::var_os(canonical_key(key)).is_some()
 }
 
 /// Parses `KEY=VALUE` lines. Blank lines and `#` comments are skipped, and a
@@ -151,7 +68,8 @@ pub fn parse(text: &str) -> Result<Settings, String> {
             return Err(format!("line {}: expected KEY=VALUE", number + 1));
         };
         let key = key.trim();
-        if !KEYS.contains(&key) {
+        let canonical = canonical_key(key);
+        if !KEYS.contains(&canonical) {
             return Err(format!(
                 "line {}: unknown setting {key}. Valid settings: {}",
                 number + 1,
@@ -163,7 +81,7 @@ pub fn parse(text: &str) -> Result<Settings, String> {
             .iter()
             .find_map(|(open, close)| value.strip_prefix(*open)?.strip_suffix(*close))
             .unwrap_or(value);
-        settings.push((key.to_owned(), value.to_owned()));
+        settings.push((canonical.to_owned(), value.to_owned()));
     }
     Ok(settings)
 }
@@ -227,8 +145,8 @@ pub fn init(args: Init) -> Result<(), String> {
             format!(
                 "# Magpie-Rust settings, read by `magpie-rust serve`. Environment variables and
 # command-line flags override these. See `magpie-rust serve --help`.
-KESTREL_UPSTREAM={upstream}
-KESTREL_LISTEN={listen}
+MAGPIE_RUST_UPSTREAM={upstream}
+MAGPIE_RUST_LISTEN={listen}
 {routes}# MAGPIE_RUST_MAX_REQUEST_BYTES=1048576
 # MAGPIE_RUST_MAX_TASK_REQUESTS=32
 # MAGPIE_RUST_MAX_TASK_INPUT_BYTES=8388608
@@ -245,12 +163,12 @@ KESTREL_LISTEN={listen}
             dir.join("codex.config.toml"),
             format!(
                 "# Codex profile. Install with:
-#   cp codex.config.toml \"${{CODEX_HOME:-$HOME/.codex}}/kestrel.config.toml\"
-# then run `codex --profile kestrel`. The key comes from $OPENAI_API_KEY.
+#   cp codex.config.toml \"${{CODEX_HOME:-$HOME/.codex}}/magpie-rust.config.toml\"
+# then run `codex --profile magpie-rust`. The key comes from $OPENAI_API_KEY.
 model = \"{model}\"
-model_provider = \"kestrel\"
+model_provider = \"magpie-rust\"
 
-[model_providers.kestrel]
+[model_providers.magpie-rust]
 name = \"Magpie-Rust\"
 base_url = \"{base}/v1\"
 env_key = \"OPENAI_API_KEY\"
@@ -264,7 +182,7 @@ wire_api = \"responses\"
                 r#"{{
   "$schema": "https://opencode.ai/config.json",
   "provider": {{
-    "kestrel": {{
+    "magpie-rust": {{
       "npm": "@ai-sdk/openai-compatible",
       "name": "Magpie-Rust",
       "options": {{
@@ -276,7 +194,7 @@ wire_api = \"responses\"
       }}
     }}
   }},
-  "model": "kestrel/{model}"
+  "model": "magpie-rust/{model}"
 }}
 "#
             ),
@@ -306,8 +224,8 @@ Next:
   1. magpie-rust serve             # reads {path}
   2. Point a client at {base}:
      Claude Code:  ANTHROPIC_BASE_URL={base} claude
-     Codex:        cp {dir}/codex.config.toml \"${{CODEX_HOME:-$HOME/.codex}}/kestrel.config.toml\"
-                   codex --profile kestrel
+     Codex:        cp {dir}/codex.config.toml \"${{CODEX_HOME:-$HOME/.codex}}/magpie-rust.config.toml\"
+                   codex --profile magpie-rust
      OpenCode:     OPENCODE_CONFIG={dir}/opencode.json opencode
   3. curl {base}/healthz
 ",
@@ -331,7 +249,7 @@ pub fn configure(upstream: Url, routes: crate::routes::Routes) -> Result<(), Str
         }
     }
     lines.push_str(&format!(
-        "KESTREL_UPSTREAM={upstream}\n{}",
+        "MAGPIE_RUST_UPSTREAM={upstream}\n{}",
         routes.settings()
     ));
     crate::clients::write(&path, lines.as_bytes(), false).map_err(|e| e.to_string())
@@ -344,23 +262,26 @@ mod tests {
     #[test]
     fn parses_comments_quotes_and_export() {
         let settings = parse(
-            "# comment\n\nexport KESTREL_UPSTREAM=\"http://127.0.0.1:8080\"\nKESTREL_RETRIES = '2'\n",
+            "# comment\n\nexport MAGPIE_RUST_UPSTREAM=\"http://127.0.0.1:8080\"\nMAGPIE_RUST_RETRIES = '2'\n",
         )
         .unwrap();
         assert_eq!(
             settings,
             [
-                ("KESTREL_UPSTREAM".into(), "http://127.0.0.1:8080".into()),
-                ("KESTREL_RETRIES".into(), "2".into()),
+                (
+                    "MAGPIE_RUST_UPSTREAM".into(),
+                    "http://127.0.0.1:8080".into()
+                ),
+                ("MAGPIE_RUST_RETRIES".into(), "2".into()),
             ]
         );
     }
 
     #[test]
     fn rejects_unknown_keys_and_bad_lines() {
-        let err = parse("KESTREL_UPSTREM=http://x\n").unwrap_err();
+        let err = parse("MAGPIE_RUST_UPSTREM=http://x\n").unwrap_err();
         assert!(
-            err.contains("line 1: unknown setting KESTREL_UPSTREM"),
+            err.contains("line 1: unknown setting MAGPIE_RUST_UPSTREM"),
             "{err}"
         );
         assert!(parse("just text\n").unwrap_err().contains("KEY=VALUE"));

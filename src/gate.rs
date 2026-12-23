@@ -14,7 +14,9 @@ fn read(dir: &Path) -> Gate {
         mode: "open",
         epoch: 0,
     };
-    let Ok(text) = std::fs::read_to_string(dir.join("kestrel.gate")) else {
+    let Ok(text) = std::fs::read_to_string(dir.join("magpie-rust.gate"))
+        .or_else(|_| crate::legacy::read_legacy_gate(dir).ok_or(()))
+    else {
         return closed;
     };
     let Some((mode, epoch)) = text.trim().split_once(' ') else {
@@ -60,7 +62,7 @@ pub fn watch(dir: &Path) -> watch::Receiver<Gate> {
 
 fn blocked(mode: &str) -> Response {
     let mut response=(StatusCode::SERVICE_UNAVAILABLE,[("x-should-retry","false")],Json(json!({
-        "type":"error","error":{"type":"api_error","message":format!("Kestrel gateway is {mode}")}
+        "type":"error","error":{"type":"api_error","message":format!("Magpie-Rust gateway is {mode}")}
     }))).into_response();
     response
         .extensions_mut()
