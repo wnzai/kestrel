@@ -367,10 +367,14 @@ fn format_human(data: &Value, mode: Option<bool>, clients_only: bool) -> String 
                     out.push_str(&format!("  ✗ Port {listen} is already in use\n"));
                 }
                 let configured = data["configured"].as_bool().unwrap_or(false);
+                let registry_error = data["registry_error"].as_str();
                 if configured {
                     out.push_str("  ✓ Upstream configured\n");
-                } else {
+                } else if registry_error.is_none() {
                     out.push_str("  ✗ No upstream or provider configured\n");
+                }
+                if let Some(err) = registry_error {
+                    out.push_str(&format!("  ✗ {err}\n"));
                 }
                 if let Some(upstreams) = data["upstreams"].as_array()
                     && !upstreams.is_empty()
@@ -564,6 +568,15 @@ pub fn report(
                 .unwrap()
                 .push(json!("magpie-rust serve --listen 127.0.0.1:8788"));
         }
+        let registry_error = crate::registry::load().err();
+        if let Some(err) = &registry_error {
+            report["registry_error"] = json!(err);
+            let fix = crate::registry::registry_path().map_or_else(
+                || "Fix magpie.json or restore it from a backup".to_owned(),
+                |p| format!("Fix {} or restore magpie.json from a backup", p.display()),
+            );
+            report["fixes"].as_array_mut().unwrap().push(json!(fix));
+        }
         if let Ok(Cli {
             command: Command::Serve(config),
             ..
@@ -593,13 +606,15 @@ pub fn report(
             report["configured"] = json!(true);
         } else {
             report["configured"] = json!(false);
-            report["fixes"].as_array_mut().unwrap().push(json!(
-                "magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY"
-            ));
-            report["fixes"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!("magpie-rust init --upstream http://127.0.0.1:8080"));
+            if registry_error.is_none() {
+                report["fixes"].as_array_mut().unwrap().push(json!(
+                    "magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY"
+                ));
+                report["fixes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("magpie-rust init --upstream http://127.0.0.1:8080"));
+            }
         }
     }
     Ok(report)

@@ -5,6 +5,17 @@ All notable changes to Kestrel are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-23
+
+### Fixed
+
+- **Explicit parse errors for corrupted `magpie.json`**: `serve`, `up`, `status`, `quota`, `use`, `profile`, `provider`, `group`, `save`, and agent shortcut commands (`claude`/`codex`/`opencode`/`gemini`) now all fail non-zero with the consistent `invalid <path>: <serde error> at line N column M` message plus recovery guidance (fix the file or restore `magpie.json` from a backup), instead of treating a broken registry as empty configuration or pointing users to `init` / logs. Corrupted `magpie.json` files are never overwritten or modified.
+- **`magpie-rust doctor` resilience on corrupted `magpie.json`**: `doctor` continues running all checks without aborting, prints a dedicated `✗` line reporting the unparseable `magpie.json` path and line/column (and exposes `registry_error` under `--json`), stops falsely claiming `No upstream or provider configured`, and preserves existing behavior when `magpie.json` does not exist.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode=14`, `versionName=0.7.4`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.7.4`.
+
 ## [0.7.3] - 2026-12-23
 
 ### Fixed

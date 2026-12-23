@@ -324,15 +324,21 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             unsafe { std::env::set_var(new_key, val) };
         }
     }
+    let mut registry_error: Option<String> = None;
     // Allow provider-pool-only setups to run `serve` or `doctor` without a separate `kestrel.env`.
     if matches!(cmd, Some("serve" | "doctor"))
         && !has_upstream_arg
         && !preview
         && std::env::var_os("MAGPIE_RUST_UPSTREAM").is_none()
-        && let Some(default_upstream) = registry::load_default_upstream()
     {
-        // SAFETY: no other threads exist yet.
-        unsafe { std::env::set_var("MAGPIE_RUST_UPSTREAM", default_upstream) };
+        match registry::load_default_upstream() {
+            Ok(Some(default_upstream)) => {
+                // SAFETY: no other threads exist yet.
+                unsafe { std::env::set_var("MAGPIE_RUST_UPSTREAM", default_upstream) };
+            }
+            Ok(None) => {}
+            Err(err) => registry_error = Some(err),
+        }
     }
     let matches = match Cli::command()
         .name(bin_name)
@@ -344,6 +350,9 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             if err.kind() == ErrorKind::MissingRequiredArgument
                 && err.to_string().contains("--upstream") =>
         {
+            if let Some(reg_err) = registry_error {
+                return fatal(bin_name, &reg_err);
+            }
             let place = setup::config_path().map_or_else(
                 || "a config file".to_owned(),
                 |path| path.display().to_string(),
@@ -435,6 +444,7 @@ async fn serve(
     config: Config,
     config_file: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
+    let registry = Arc::new(registry::RegistryStore::open(registry::registry_path())?);
     let _managed = background::running_lock()?;
     let listener = match tokio::net::TcpListener::bind(config.listen).await {
         Ok(listener) => listener,
@@ -454,7 +464,6 @@ async fn serve(
         .connect_timeout(Duration::from_secs(10))
         .build()?;
     let address = listener.local_addr()?;
-    let registry = Arc::new(registry::RegistryStore::open(registry::registry_path()));
     let usage_ledger = Arc::new(ledger::UsageLedger::open(ledger::ledger_dir()));
     let persist_path = config.session_store_path.clone().or_else(|| {
         config

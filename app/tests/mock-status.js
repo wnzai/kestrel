@@ -3,7 +3,7 @@
 const now = Date.UTC(2026, 11, 22, 9, 30, 0);
 
 export const mockStatus = {
-  version: "0.7.3",
+  version: "0.7.4",
   upstreams: [
     { url: "https://api.anthropic.com/", reachable:true, connect_ms:24 },
     { url: "https://api.deepseek.com/", reachable:true, connect_ms:32 },

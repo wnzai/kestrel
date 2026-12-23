@@ -392,16 +392,16 @@ pub struct RegistryStore {
 }
 
 impl RegistryStore {
-    pub fn open(path: Option<PathBuf>) -> Self {
+    pub fn open(path: Option<PathBuf>) -> Result<Self, String> {
         let (stamp, registry) = match path.as_deref() {
-            Some(p) => load_with_stamp(p).unwrap_or((None, Registry::default())),
+            Some(p) => load_with_stamp(p)?,
             None => (None, Registry::default()),
         };
-        Self {
+        Ok(Self {
             path,
             state: Mutex::new((stamp, registry)),
             rr_counters: Mutex::new(HashMap::new()),
-        }
+        })
     }
 
     pub fn snapshot(&self) -> Registry {
@@ -515,18 +515,24 @@ pub fn registry_path() -> Option<PathBuf> {
     )
 }
 
-pub fn load_default_upstream() -> Option<String> {
-    let path = registry_path()?;
-    let (_, reg) = load_with_stamp(&path).ok()?;
-    reg.primary_provider().map(|p| p.base_url.clone())
+pub fn load_default_upstream() -> Result<Option<String>, String> {
+    let Some(path) = registry_path() else {
+        return Ok(None);
+    };
+    let (_, reg) = load_with_stamp(&path)?;
+    Ok(reg.primary_provider().map(|p| p.base_url.clone()))
 }
 
 fn load_with_stamp(path: &Path) -> Result<(Option<FileStamp>, Registry), String> {
     match fs::read_to_string(path) {
         Ok(text) => {
             let stamp = file_stamp(path);
-            let reg: Registry = serde_json::from_str(&text)
-                .map_err(|e| format!("invalid {}: {e}", path.display()))?;
+            let reg: Registry = serde_json::from_str(&text).map_err(|e| {
+                format!(
+                    "invalid {}: {e}. Fix this file or restore magpie.json from a backup.",
+                    path.display()
+                )
+            })?;
             Ok((stamp, reg))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((None, Registry::default())),

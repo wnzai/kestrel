@@ -324,6 +324,7 @@ fn now_ms() -> u128 {
 }
 
 pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
+    crate::registry::load()?;
     let dir = ledger_dir();
     let jsonl = dir.as_ref().map(|d| d.join("usage.jsonl"));
     let state = dir.as_ref().map(|d| d.join("usage-state.json"));

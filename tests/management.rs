@@ -365,3 +365,224 @@ fn config_path_uses_magpie_rust_on_fresh_home_and_reads_legacy_kestrel_dir() {
         serde_json::from_str(&run(&legacy_home, &["status", "--json"], true)).unwrap();
     assert_eq!(legacy_via_flag["listen"], "127.0.0.1:8792");
 }
+
+#[test]
+fn corrupt_magpie_json_reports_parse_error_across_all_commands_without_overwriting() {
+    let home = tempfile::tempdir().unwrap();
+    let run_raw = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("KESTREL_")
+                || k.starts_with("MAGPIE_RUST_")
+                || k == "XDG_CONFIG_HOME"
+                || k == "APPDATA"
+            {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("MAGPIE_RUST_HOME", home.path());
+        cmd.args(args).output().unwrap()
+    };
+
+    // Baseline: when magpie.json does not exist, existing behavior is preserved.
+    let missing_doctor = run_raw(&["doctor"]);
+    assert!(missing_doctor.status.success());
+    let missing_doctor_out = String::from_utf8(missing_doctor.stdout).unwrap();
+    assert!(
+        missing_doctor_out.contains("✗ No upstream or provider configured"),
+        "{missing_doctor_out}"
+    );
+    let missing_status = run_raw(&["status"]);
+    assert!(missing_status.status.success());
+    let missing_status_out = String::from_utf8(missing_status.stdout).unwrap();
+    assert!(
+        missing_status_out.contains("Upstreams:\n  (none)"),
+        "{missing_status_out}"
+    );
+    assert!(run_raw(&["quota"]).status.success());
+    let missing_serve = run_raw(&["serve"]);
+    assert!(!missing_serve.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing_serve.stderr).contains("no upstream configured"),
+        "{}",
+        String::from_utf8_lossy(&missing_serve.stderr)
+    );
+
+    // Seed a valid provider, then corrupt magpie.json.
+    let seed = run_raw(&[
+        "provider",
+        "add",
+        "good",
+        "--protocol",
+        "openai",
+        "--base-url",
+        "http://127.0.0.1:19502",
+        "--api-key",
+        "k",
+        "--models",
+        "m",
+    ]);
+    assert!(
+        seed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&seed.stderr)
+    );
+
+    let reg_path = home.path().join(".config/magpie-rust/magpie.json");
+    assert!(reg_path.is_file());
+    let corrupt_bytes = br#"{"providers": [ broken"#;
+    fs::write(&reg_path, corrupt_bytes).unwrap();
+    let expected_prefix = format!("invalid {}:", reg_path.display());
+
+    // Every command reading magpie.json must fail non-zero with the same parse error + hint
+    // and never modify or overwrite the corrupt file.
+    let failing_commands: &[&[&str]] = &[
+        &["serve"],
+        &["serve", "--upstream", "http://127.0.0.1:19502"],
+        &["up"],
+        &["status"],
+        &["status", "--json"],
+        &["quota"],
+        &["quota", "--json"],
+        &["use", "claude", "good/m"],
+        &["use", "work"],
+        &["save", "work"],
+        &["profile", "list"],
+        &["profile", "save", "work"],
+        &["profile", "use", "work"],
+        &["profile", "remove", "work"],
+        &["provider", "list"],
+        &["provider", "show", "good"],
+        &["provider", "remove", "good"],
+        &[
+            "provider",
+            "add",
+            "x",
+            "--protocol",
+            "openai",
+            "--base-url",
+            "http://127.0.0.1:19502",
+            "--api-key",
+            "k",
+            "--models",
+            "m",
+        ],
+        &["group", "list"],
+        &["group", "add", "pool", "--models", "good/m"],
+        &["group", "remove", "pool"],
+        &["claude"],
+        &["codex"],
+        &["opencode"],
+        &["gemini"],
+    ];
+
+    for args in failing_commands {
+        let out = run_raw(args);
+        assert!(
+            !out.status.success(),
+            "{args:?} should fail on corrupt magpie.json; stdout={}, stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&expected_prefix),
+            "{args:?} stderr missing '{expected_prefix}': {stderr}"
+        );
+        assert!(
+            stderr.contains("at line 1 column"),
+            "{args:?} stderr missing line/column: {stderr}"
+        );
+        assert!(
+            stderr.contains("restore magpie.json from a backup"),
+            "{args:?} stderr missing next-step hint: {stderr}"
+        );
+        assert_eq!(
+            fs::read(&reg_path).unwrap(),
+            corrupt_bytes,
+            "{args:?} must not overwrite or modify corrupt magpie.json"
+        );
+    }
+
+    // doctor must NOT abort (rc=0), must list a dedicated ✗ line with path & line/column,
+    // must NOT claim "No upstream or provider configured", and must keep corrupt file intact.
+    let doc = run_raw(&["doctor"]);
+    assert!(
+        doc.status.success(),
+        "doctor should not abort: {}",
+        String::from_utf8_lossy(&doc.stderr)
+    );
+    let doc_out = String::from_utf8(doc.stdout).unwrap();
+    assert!(
+        doc_out
+            .lines()
+            .any(|line| line.trim_start().starts_with('✗')
+                && line.contains(&expected_prefix)
+                && line.contains("at line 1 column")),
+        "doctor missing dedicated ✗ parse error line:\n{doc_out}"
+    );
+    assert!(
+        !doc_out.contains("No upstream"),
+        "doctor must not say No upstream when magpie.json is corrupt:\n{doc_out}"
+    );
+    assert!(
+        !doc_out.contains("magpie-rust init --upstream"),
+        "doctor must not tell user to run init when magpie.json is corrupt:\n{doc_out}"
+    );
+    assert!(
+        doc_out.contains("restore magpie.json from a backup"),
+        "doctor missing recovery hint:\n{doc_out}"
+    );
+    assert_eq!(fs::read(&reg_path).unwrap(), corrupt_bytes);
+
+    // doctor --json exposes registry_error and avoids misleading init/provider fixes.
+    let doc_json_out = run_raw(&["doctor", "--json"]);
+    assert!(doc_json_out.status.success());
+    let doc_json: serde_json::Value =
+        serde_json::from_slice(&doc_json_out.stdout).expect("valid doctor json");
+    let reg_err = doc_json["registry_error"]
+        .as_str()
+        .expect("registry_error string");
+    assert!(reg_err.contains(&expected_prefix), "{reg_err}");
+    assert!(reg_err.contains("at line 1 column"), "{reg_err}");
+    let fixes: Vec<&str> = doc_json["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        fixes.iter().any(|f| f.contains("magpie.json")),
+        "doctor --json fixes missing magpie.json guidance: {fixes:?}"
+    );
+    assert!(
+        fixes.iter().all(|f| !f.contains("magpie-rust init")),
+        "doctor --json fixes must not suggest init: {fixes:?}"
+    );
+    assert_eq!(fs::read(&reg_path).unwrap(), corrupt_bytes);
+
+    // Even when a separate magpie-rust.env upstream is configured, doctor still flags the
+    // corrupt magpie.json on its own ✗ line rather than silently ignoring it.
+    let init = run_raw(&["init", "--upstream", "http://127.0.0.1:1"]);
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let doc_with_env = run_raw(&["doctor"]);
+    assert!(doc_with_env.status.success());
+    let doc_with_env_out = String::from_utf8(doc_with_env.stdout).unwrap();
+    assert!(
+        doc_with_env_out.contains("✓ Upstream configured"),
+        "{doc_with_env_out}"
+    );
+    assert!(
+        doc_with_env_out
+            .lines()
+            .any(|line| line.trim_start().starts_with('✗')
+                && line.contains(&expected_prefix)
+                && line.contains("at line 1 column")),
+        "doctor with env upstream still missing ✗ parse error line:\n{doc_with_env_out}"
+    );
+    assert_eq!(fs::read(&reg_path).unwrap(), corrupt_bytes);
+}

@@ -69,6 +69,9 @@ fn isolate_pipes() -> io::Result<()> {
 }
 
 pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    if matches!(cmd, Command::Status { .. } | Command::Up) {
+        crate::registry::load()?;
+    }
     let path = setup::config_path()
         .ok_or("missing config path")?
         .with_extension("pid");

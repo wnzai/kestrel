@@ -706,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-stream",
  "axum",
