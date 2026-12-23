@@ -342,9 +342,10 @@ async fn group_failover_429_and_503_cross_protocol_anthropic_to_openai_and_quota
     );
 
     // Start without --upstream: auto-derives default upstream from highest-priority provider!
+    // Enable --shared-idempotency so keyed 503 failover is allowed while unkeyed 503 stays protected.
     let gw = RunningGateway::start(
         home.path(),
-        &["--duplicate-window-ms", "0"],
+        &["--duplicate-window-ms", "0", "--shared-idempotency"],
         &[("TEST_OA_POOL_KEY", "sk-oa-pool-key")],
     )
     .await;
@@ -362,7 +363,7 @@ async fn group_failover_429_and_503_cross_protocol_anthropic_to_openai_and_quota
             }))
     };
 
-    // 1st request: Anthropic 429 -> seamless cross-protocol failover to OpenAI!
+    // 1st request: Anthropic 429 -> seamless cross-protocol failover to OpenAI (no Idempotency-Key needed)!
     let r1 = send_msg("turn 1").send().await.unwrap();
     assert_eq!(r1.status(), 200);
     assert_eq!(r1.headers()["x-magpie-provider"], "openai");
@@ -373,8 +374,12 @@ async fn group_failover_429_and_503_cross_protocol_anthropic_to_openai_and_quota
     assert_eq!(b1["usage"]["input_tokens"], 42);
     assert_eq!(b1["usage"]["output_tokens"], 18);
 
-    // 2nd request: Anthropic 503 -> seamless cross-protocol failover to OpenAI!
-    let r2 = send_msg("turn 2").send().await.unwrap();
+    // 2nd request: Anthropic 503 with Idempotency-Key -> safe cross-protocol failover to OpenAI!
+    let r2 = send_msg("turn 2")
+        .header("idempotency-key", "turn-2-key")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r2.status(), 200);
     assert_eq!(r2.headers()["x-magpie-provider"], "openai");
     let b2: Value = r2.json().await.unwrap();
@@ -549,10 +554,15 @@ async fn group_failover_openai_chat_and_responses_to_anthropic_respects_stateful
         &[],
     );
 
-    let gw = RunningGateway::start(home.path(), &["--duplicate-window-ms", "0"], &[]).await;
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--duplicate-window-ms", "0", "--shared-idempotency"],
+        &[],
+    )
+    .await;
     let client = http_client();
 
-    // Chat Completions 429 -> Anthropic failover!
+    // Chat Completions 429 -> Anthropic failover (no Idempotency-Key needed)!
     let r_chat = client
         .post(gw.url("/v1/chat/completions"))
         .header("authorization", "Bearer sk-client-oa")
@@ -571,10 +581,32 @@ async fn group_failover_openai_chat_and_responses_to_anthropic_respects_stateful
         "ant-backup-reply"
     );
 
-    // Stateless Responses 503 -> Anthropic failover!
+    // Stateless Responses 503 WITHOUT Idempotency-Key MUST NOT replay!
+    let r_resp_unkeyed = client
+        .post(gw.url("/v1/responses"))
+        .header("authorization", "Bearer sk-client-oa")
+        .json(&json!({
+            "model": "group/omni-pool",
+            "input": "hello unkeyed"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_resp_unkeyed.status(), 503);
+    assert!(
+        r_resp_unkeyed
+            .headers()
+            .get("x-magpie-failover-skipped")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.contains("requires_idempotency_or_failover_on_5xx"))
+    );
+    assert_eq!(ant_hits.load(Ordering::SeqCst), 1);
+
+    // Stateless Responses 503 WITH Idempotency-Key -> Anthropic failover!
     let r_resp = client
         .post(gw.url("/v1/responses"))
         .header("authorization", "Bearer sk-client-oa")
+        .header("idempotency-key", "resp-key-1")
         .json(&json!({
             "model": "group/omni-pool",
             "input": "hello stateless"
@@ -592,10 +624,12 @@ async fn group_failover_openai_chat_and_responses_to_anthropic_respects_stateful
     );
     assert_eq!(ant_hits.load(Ordering::SeqCst), 2);
 
-    // Stateful Responses (`previous_response_id`) MUST NOT fail over to Anthropic!
+    // Stateful Responses (`previous_response_id`) MUST NOT fail over to Anthropic,
+    // and must expose why the Anthropic backup was skipped!
     let r_stateful = client
         .post(gw.url("/v1/responses"))
         .header("authorization", "Bearer sk-client-oa")
+        .header("idempotency-key", "resp-stateful-key")
         .json(&json!({
             "model": "group/omni-pool",
             "previous_response_id": "resp_prev_123",
@@ -605,6 +639,16 @@ async fn group_failover_openai_chat_and_responses_to_anthropic_respects_stateful
         .await
         .unwrap();
     assert_eq!(r_stateful.status(), 503);
+    assert_eq!(
+        r_stateful.headers()["x-magpie-skipped-targets"],
+        "anthropic:unsupported_stateful_responses"
+    );
+    assert!(
+        r_stateful.headers()["x-magpie-failover-skipped"]
+            .to_str()
+            .unwrap()
+            .contains("anthropic:unsupported_stateful_responses")
+    );
     assert_eq!(ant_hits.load(Ordering::SeqCst), 2);
 
     oa_task.abort();
@@ -1168,4 +1212,661 @@ async fn direct_provider_model_sse_bridge_and_cli_list_commands() {
     assert_eq!(quota["by_provider"]["openai"]["output_tokens"], 6);
 
     oa_task.abort();
+}
+
+fn load_client_fixture(name: &str) -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/clients")
+        .join(name);
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn claude_code_fixture_query_string_uses_group_routing_and_503_failover() {
+    let home = tempfile::tempdir().unwrap();
+    let fixture = load_client_fixture("claude_code_first.json");
+    let fixture_path = fixture["path"].as_str().unwrap();
+    assert_eq!(fixture_path, "/v1/messages?beta=true");
+
+    // Default upstream should NEVER be hit when routing to group/g-ant!
+    let default_hits = Arc::new(AtomicUsize::new(0));
+    let default_hits_c = Arc::clone(&default_hits);
+    let default_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let default_url = format!("http://{}", default_listener.local_addr().unwrap());
+    let default_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |_req: Request| {
+            let hits = Arc::clone(&default_hits_c);
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error":{"message":"model group/g-ant not found"}})),
+                )
+                    .into_response()
+            }
+        });
+        axum::serve(default_listener, app).await.unwrap();
+    });
+
+    // Primary Anthropic returns 503, verifying `?beta=true` is forwarded verbatim.
+    let ant1_hits = Arc::new(AtomicUsize::new(0));
+    let ant1_hits_c = Arc::clone(&ant1_hits);
+    let ant1_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ant1_url = format!("http://{}", ant1_listener.local_addr().unwrap());
+    let ant1_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| {
+            let hits = Arc::clone(&ant1_hits_c);
+            async move {
+                assert_eq!(req.uri().path_and_query().unwrap().as_str(), "/v1/messages?beta=true");
+                let body = axum::body::to_bytes(req.into_body(), 1024 * 1024).await.unwrap();
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["model"], "claude-opus-4-6");
+                hits.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({"type":"error","error":{"type":"overloaded_error","message":"overloaded"}})),
+                )
+                    .into_response()
+            }
+        });
+        axum::serve(ant1_listener, app).await.unwrap();
+    });
+
+    // Backup Anthropic returns 200 SSE, verifying `?beta=true` is forwarded verbatim.
+    let ant2_hits = Arc::new(AtomicUsize::new(0));
+    let ant2_hits_c = Arc::clone(&ant2_hits);
+    let ant2_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ant2_url = format!("http://{}", ant2_listener.local_addr().unwrap());
+    let ant2_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| {
+            let hits = Arc::clone(&ant2_hits_c);
+            async move {
+                assert_eq!(req.uri().path_and_query().unwrap().as_str(), "/v1/messages?beta=true");
+                let body = axum::body::to_bytes(req.into_body(), 1024 * 1024).await.unwrap();
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["model"], "claude-sonnet-4-6");
+                hits.fetch_add(1, Ordering::SeqCst);
+                let sse = concat!(
+                    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ant2\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-6\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":20,\"output_tokens\":1}}}\n\n",
+                    "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"backup-ok\"}}\n\n",
+                    "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                    "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":4}}\n\n",
+                    "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                );
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    sse,
+                )
+                    .into_response()
+            }
+        });
+        axum::serve(ant2_listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "ant1",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &ant1_url,
+            "--api-key",
+            "sk-ant-1",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "ant2",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &ant2_url,
+            "--api-key",
+            "sk-ant-2",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "group",
+            "add",
+            "g-ant",
+            "models=ant1/claude-opus-4-6,ant2/claude-sonnet-4-6",
+            "routing=failover",
+        ],
+        &[],
+    );
+    run_ok(home.path(), &["claude", "group/g-ant"], &[]);
+    let claude_cfg: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(claude_cfg["env"]["ANTHROPIC_MODEL"], "group/g-ant");
+
+    let gw = RunningGateway::start(
+        home.path(),
+        &[
+            "--upstream",
+            &default_url,
+            "--duplicate-window-ms",
+            "0",
+            "--failover-on-5xx",
+        ],
+        &[],
+    )
+    .await;
+    let client = http_client();
+
+    let mut body = fixture["body"].clone();
+    body["model"] = json!("group/g-ant");
+    let resp = client
+        .post(gw.url(fixture_path))
+        .header("x-api-key", "sk-client")
+        .header("anthropic-version", "2023-06-01")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers()["x-magpie-provider"], "ant2");
+    assert_eq!(resp.headers()["x-magpie-group"], "g-ant");
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("backup-ok"), "{text}");
+    assert_eq!(default_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(ant1_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(ant2_hits.load(Ordering::SeqCst), 1);
+
+    default_task.abort();
+    ant1_task.abort();
+    ant2_task.abort();
+}
+
+#[tokio::test]
+async fn claude_code_and_codex_0179_cross_protocol_sse_failover_and_skip_diagnostics() {
+    let home = tempfile::tempdir().unwrap();
+    let claude_first = load_client_fixture("claude_code_first.json");
+    let claude_tool_result = load_client_fixture("claude_code_tool_result.json");
+    let codex_first = load_client_fixture("codex_first.json");
+    let codex_tool_result = load_client_fixture("codex_tool_result.json");
+
+    // 1) Claude Code (/v1/messages?beta=true, array system, cache_control, thinking, metadata,
+    //    context_management, output_config, tools, stream:true) -> Anthropic 503 -> OpenAI Chat SSE!
+    let ant_fail_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ant_fail_url = format!("http://{}", ant_fail_listener.local_addr().unwrap());
+    let ant_fail_task = tokio::spawn(async move {
+        let app = Router::new().fallback(|req: Request| async move {
+            let status = if req.headers().contains_key("x-test-429") {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            (
+                status,
+                Json(json!({"type":"error","error":{"type":"overloaded_error","message":"down"}})),
+            )
+                .into_response()
+        });
+        axum::serve(ant_fail_listener, app).await.unwrap();
+    });
+
+    let oa_backup_hits = Arc::new(AtomicUsize::new(0));
+    let oa_backup_hits_c = Arc::clone(&oa_backup_hits);
+    let oa_backup_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let oa_backup_url = format!("http://{}", oa_backup_listener.local_addr().unwrap());
+    let oa_backup_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| {
+            let hits = Arc::clone(&oa_backup_hits_c);
+            async move {
+                assert_eq!(req.uri().path(), "/v1/chat/completions");
+                assert_eq!(req.headers()["authorization"], "Bearer sk-oa-cc");
+                assert!(!req.headers().contains_key("x-api-key"));
+                let body = axum::body::to_bytes(req.into_body(), 1024 * 1024).await.unwrap();
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["model"], "gpt-5.5");
+                assert_eq!(v["reasoning_effort"], "high");
+                assert!(v.get("thinking").is_none());
+                assert!(v.get("metadata").is_none());
+                assert!(v.get("context_management").is_none());
+                assert!(v.get("output_config").is_none());
+                assert!(v.get("cache_control").is_none());
+                assert_eq!(v["messages"][0]["role"], "system");
+                assert!(
+                    v["messages"][0]["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("fixture system prompt")
+                );
+                assert!(v["tools"].as_array().unwrap().len() >= 2);
+                hits.fetch_add(1, Ordering::SeqCst);
+
+                let sse = concat!(
+                    "data: {\"id\":\"chatcmpl_cc\",\"model\":\"gpt-5.5\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"hello from openai\"},\"finish_reason\":null}]}\n\n",
+                    "data: {\"id\":\"chatcmpl_cc\",\"model\":\"gpt-5.5\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":8}}\n\n",
+                    "data: [DONE]\n\n",
+                );
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    sse,
+                )
+                    .into_response()
+            }
+        });
+        axum::serve(oa_backup_listener, app).await.unwrap();
+    });
+
+    // 2) Codex CLI 0.179.0 (/v1/responses with reasoning:{effort:"medium"},
+    //    include:["reasoning.encrypted_content"], text:{verbosity:"low"}, prompt_cache_key,
+    //    client_metadata, stream:true) -> OpenAI 503 -> Anthropic Messages SSE (with thinking block)!
+    let oa_fail_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let oa_fail_url = format!("http://{}", oa_fail_listener.local_addr().unwrap());
+    let oa_fail_task = tokio::spawn(async move {
+        let app = Router::new().fallback(|| async {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error":{"message":"openai down"}})),
+            )
+                .into_response()
+        });
+        axum::serve(oa_fail_listener, app).await.unwrap();
+    });
+
+    let ant_backup_hits = Arc::new(AtomicUsize::new(0));
+    let ant_backup_hits_c = Arc::clone(&ant_backup_hits);
+    let ant_backup_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ant_backup_url = format!("http://{}", ant_backup_listener.local_addr().unwrap());
+    let ant_backup_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| {
+            let hits = Arc::clone(&ant_backup_hits_c);
+            async move {
+                assert_eq!(req.uri().path(), "/v1/messages");
+                assert_eq!(req.headers()["x-api-key"], "sk-ant-codex");
+                assert!(!req.headers().contains_key("authorization"));
+                let body = axum::body::to_bytes(req.into_body(), 1024 * 1024).await.unwrap();
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["model"], "claude-opus-4-6");
+                assert_eq!(
+                    v["thinking"],
+                    json!({"type": "enabled", "budget_tokens": 4096})
+                );
+                assert!(v["max_tokens"].as_u64().unwrap() > 4096);
+                assert!(v.get("include").is_none());
+                assert!(v.get("prompt_cache_key").is_none());
+                assert!(v.get("client_metadata").is_none());
+                assert!(v.get("text").is_none());
+                hits.fetch_add(1, Ordering::SeqCst);
+
+                // Emit an Anthropic thinking block at index 0 BEFORE text block at index 1!
+                let sse = concat!(
+                    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_cdx\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-6\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":25,\"output_tokens\":1}}}\n\n",
+                    "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+                    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"pondering...\"}}\n\n",
+                    "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                    "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello from anthropic\"}}\n\n",
+                    "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+                    "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":9}}\n\n",
+                    "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                );
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    sse,
+                )
+                    .into_response()
+            }
+        });
+        axum::serve(ant_backup_listener, app).await.unwrap();
+    });
+
+    for args in [
+        vec![
+            "provider",
+            "add",
+            "ant-fail",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &ant_fail_url,
+            "--api-key",
+            "sk-ant-fail",
+        ],
+        vec![
+            "provider",
+            "add",
+            "oa-backup",
+            "--protocol",
+            "openai",
+            "--base-url",
+            &oa_backup_url,
+            "--api-key",
+            "sk-oa-cc",
+        ],
+        vec![
+            "provider",
+            "add",
+            "oa-fail",
+            "--protocol",
+            "openai-responses",
+            "--base-url",
+            &oa_fail_url,
+            "--api-key",
+            "sk-oa-fail",
+        ],
+        vec![
+            "provider",
+            "add",
+            "ant-backup",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &ant_backup_url,
+            "--api-key",
+            "sk-ant-codex",
+        ],
+        vec![
+            "group",
+            "add",
+            "cc-cross",
+            "models=ant-fail/claude-opus-4-6,oa-backup/gpt-5.5",
+            "routing=failover",
+        ],
+        vec![
+            "group",
+            "add",
+            "cdx-cross",
+            "models=oa-fail/gpt-5.5,ant-backup/claude-opus-4-6",
+            "routing=failover",
+        ],
+    ] {
+        run_ok(home.path(), &args, &[]);
+    }
+
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--duplicate-window-ms", "0", "--failover-on-5xx"],
+        &[],
+    )
+    .await;
+    let client = http_client();
+
+    // Test both claude_code_first.json and claude_code_tool_result.json on /v1/messages?beta=true!
+    for (idx, fixture) in [&claude_first, &claude_tool_result].into_iter().enumerate() {
+        let mut body = fixture["body"].clone();
+        body["model"] = json!("group/cc-cross");
+        let resp = client
+            .post(gw.url(fixture["path"].as_str().unwrap()))
+            .header("x-api-key", "sk-client-cc")
+            .header("anthropic-version", "2023-06-01")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "claude fixture {idx}");
+        assert_eq!(resp.headers()["x-magpie-provider"], "oa-backup");
+        assert_eq!(resp.headers()["x-magpie-group"], "cc-cross");
+        let sse = resp.text().await.unwrap();
+        assert!(sse.contains("event: message_start"), "{sse}");
+        assert!(sse.contains("hello from openai"), "{sse}");
+        assert!(sse.contains("event: message_stop"), "{sse}");
+    }
+    assert_eq!(oa_backup_hits.load(Ordering::SeqCst), 2);
+
+    // Test both codex_first.json and codex_tool_result.json on /v1/responses!
+    for (idx, fixture) in [&codex_first, &codex_tool_result].into_iter().enumerate() {
+        let mut body = fixture["body"].clone();
+        body["model"] = json!("group/cdx-cross");
+        let resp = client
+            .post(gw.url(fixture["path"].as_str().unwrap()))
+            .header("authorization", "Bearer sk-client-cdx")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "codex fixture {idx}");
+        assert_eq!(resp.headers()["x-magpie-provider"], "ant-backup");
+        assert_eq!(resp.headers()["x-magpie-group"], "cdx-cross");
+        let sse = resp.text().await.unwrap();
+        assert!(sse.contains("event: response.created"), "{sse}");
+        assert!(
+            sse.contains("\"output_index\":0"),
+            "thinking block must not shift output_index: {sse}"
+        );
+        assert!(sse.contains("hello from anthropic"), "{sse}");
+        assert!(sse.contains("event: response.completed"), "{sse}");
+    }
+    assert_eq!(ant_backup_hits.load(Ordering::SeqCst), 2);
+
+    // Non-silent skip diagnostics: an Anthropic request with an image block cannot bridge to OpenAI Chat.
+    // Primary returns 429; response MUST expose x-magpie-skipped-targets and x-magpie-failover-skipped.
+    let r_img = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("x-api-key", "sk-client-cc")
+        .header("x-test-429", "1")
+        .json(&json!({
+            "model": "group/cc-cross",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}}]}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_img.status(), 429);
+    assert_eq!(
+        r_img.headers()["x-magpie-skipped-targets"],
+        "oa-backup:unsupported_messages_content"
+    );
+    assert!(
+        r_img.headers()["x-magpie-failover-skipped"]
+            .to_str()
+            .unwrap()
+            .contains("oa-backup:unsupported_messages_content")
+    );
+    assert_eq!(oa_backup_hits.load(Ordering::SeqCst), 2);
+
+    ant_fail_task.abort();
+    oa_backup_task.abort();
+    oa_fail_task.abort();
+    ant_backup_task.abort();
+}
+
+#[tokio::test]
+async fn group_5xx_failover_requires_idempotency_or_explicit_opt_in() {
+    let home = tempfile::tempdir().unwrap();
+    let status_seq = Arc::new(AtomicUsize::new(0));
+    let status_seq_c = Arc::clone(&status_seq);
+    let primary_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary_url = format!("http://{}", primary_listener.local_addr().unwrap());
+    let primary_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| {
+            let seq = Arc::clone(&status_seq_c);
+            async move {
+                let code = req
+                    .headers()
+                    .get("x-force-status")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.parse::<u16>().ok())
+                    .unwrap_or_else(|| {
+                        let _ = seq.fetch_add(1, Ordering::SeqCst);
+                        503
+                    });
+                (
+                    StatusCode::from_u16(code).unwrap(),
+                    Json(json!({"error":{"message":"primary error"}})),
+                )
+                    .into_response()
+            }
+        });
+        axum::serve(primary_listener, app).await.unwrap();
+    });
+
+    let backup_hits = Arc::new(AtomicUsize::new(0));
+    let backup_hits_c = Arc::clone(&backup_hits);
+    let backup_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backup_url = format!("http://{}", backup_listener.local_addr().unwrap());
+    let backup_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move || {
+            let hits = Arc::clone(&backup_hits_c);
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                Json(json!({
+                    "id": "msg_b",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "m2",
+                    "content": [{"type": "text", "text": "backup"}],
+                    "stop_reason": "end_turn",
+                    "stop_sequence": null,
+                    "usage": {"input_tokens": 5, "output_tokens": 3}
+                }))
+                .into_response()
+            }
+        });
+        axum::serve(backup_listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "p1",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &primary_url,
+            "--api-key",
+            "k1",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "p2",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &backup_url,
+            "--api-key",
+            "k2",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "group",
+            "add",
+            "safe-g",
+            "models=p1/m1,p2/m2",
+            "routing=failover",
+        ],
+        &[],
+    );
+
+    let client = http_client();
+    let make_body = || {
+        json!({
+            "model": "group/safe-g",
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "ping"}]
+        })
+    };
+
+    // 1. Default gateway: 500/502/503/504 MUST NOT replay POST; 429 MUST fail over automatically.
+    {
+        let gw = RunningGateway::start(home.path(), &["--duplicate-window-ms", "0"], &[]).await;
+        for code in [500u16, 502, 503, 504] {
+            let r = client
+                .post(gw.url("/v1/messages"))
+                .header("x-force-status", code.to_string())
+                .json(&make_body())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status().as_u16(), code);
+            assert!(
+                r.headers()["x-magpie-failover-skipped"]
+                    .to_str()
+                    .unwrap()
+                    .contains("requires_idempotency_or_failover_on_5xx")
+            );
+        }
+        assert_eq!(backup_hits.load(Ordering::SeqCst), 0);
+
+        let r429 = client
+            .post(gw.url("/v1/messages"))
+            .header("x-force-status", "429")
+            .json(&make_body())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r429.status(), 200);
+        assert_eq!(r429.headers()["x-magpie-provider"], "p2");
+        assert_eq!(backup_hits.load(Ordering::SeqCst), 1);
+    }
+
+    // 2. With --shared-idempotency: 503 requires non-empty Idempotency-Key.
+    {
+        let gw = RunningGateway::start(
+            home.path(),
+            &["--duplicate-window-ms", "0", "--shared-idempotency"],
+            &[],
+        )
+        .await;
+        let r_no_key = client
+            .post(gw.url("/v1/messages"))
+            .header("x-force-status", "503")
+            .json(&make_body())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_no_key.status(), 503);
+        assert_eq!(backup_hits.load(Ordering::SeqCst), 1);
+
+        let r_with_key = client
+            .post(gw.url("/v1/messages"))
+            .header("x-force-status", "503")
+            .header("idempotency-key", "idem-503-ok")
+            .json(&make_body())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_with_key.status(), 200);
+        assert_eq!(r_with_key.headers()["x-magpie-provider"], "p2");
+        assert_eq!(backup_hits.load(Ordering::SeqCst), 2);
+    }
+
+    // 3. With explicit --failover-on-5xx: 503 fails over even without Idempotency-Key.
+    {
+        let gw = RunningGateway::start(
+            home.path(),
+            &["--duplicate-window-ms", "0", "--failover-on-5xx"],
+            &[],
+        )
+        .await;
+        let r_opt_in = client
+            .post(gw.url("/v1/messages"))
+            .header("x-force-status", "503")
+            .json(&make_body())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_opt_in.status(), 200);
+        assert_eq!(r_opt_in.headers()["x-magpie-provider"], "p2");
+        assert_eq!(backup_hits.load(Ordering::SeqCst), 3);
+    }
+
+    primary_task.abort();
+    backup_task.abort();
 }

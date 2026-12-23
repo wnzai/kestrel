@@ -67,83 +67,343 @@ pub fn mode_error(mode: Mode, status: StatusCode) -> Response {
         Mode::ResponsesToMessages => responses_error(status),
     }
 }
+pub type BridgeReject = (&'static str, &'static str);
+
 fn fields(v: &V, allowed: &str) -> Option<()> {
     v.as_object()?
         .keys()
         .all(|k| allowed.split_whitespace().any(|a| a == k))
         .then_some(())
 }
-pub fn request(bytes: &Bytes) -> Option<(Bytes, bool)> {
-    let mut v: V = serde_json::from_slice(bytes).ok()?;
-    fields(
+
+fn extract_anthropic_text_blocks(v: &V, sep: &str) -> Result<String, BridgeReject> {
+    if v.is_null() {
+        return Ok(String::new());
+    }
+    if let Some(s) = v.as_str() {
+        return Ok(s.to_owned());
+    }
+    let blocks = v.as_array().ok_or((
+        "invalid_messages_request",
+        "content must be a string or array of content blocks",
+    ))?;
+    let mut parts = Vec::with_capacity(blocks.len());
+    for b in blocks {
+        let kind = b.get("type").and_then(V::as_str).ok_or((
+            "invalid_messages_request",
+            "content block is missing string type",
+        ))?;
+        if kind != "text" {
+            return Err((
+                "unsupported_messages_content",
+                "non-text content blocks cannot be translated to Chat Completions",
+            ));
+        }
+        if fields(b, "type text cache_control citations").is_none() {
+            return Err((
+                "unsupported_messages_content",
+                "text block contains unsupported fields",
+            ));
+        }
+        let text = b.get("text").and_then(V::as_str).ok_or((
+            "invalid_messages_request",
+            "text content block is missing text field",
+        ))?;
+        parts.push(text);
+    }
+    Ok(parts.join(sep))
+}
+
+fn anthropic_thinking_to_effort(
+    thinking: Option<&V>,
+    output_config: Option<&V>,
+) -> Result<Option<&'static str>, BridgeReject> {
+    let output_effort = match output_config.filter(|x| !x.is_null()) {
+        Some(cfg) => {
+            let obj = cfg.as_object().ok_or((
+                "invalid_messages_request",
+                "output_config must be a JSON object",
+            ))?;
+            match obj.get("effort").and_then(V::as_str) {
+                Some("low") => Some("low"),
+                Some("medium") => Some("medium"),
+                Some("high" | "max") => Some("high"),
+                _ => None,
+            }
+        }
+        None => None,
+    };
+    match thinking.filter(|x| !x.is_null()) {
+        None => Ok(output_effort),
+        Some(t) => {
+            let obj = t
+                .as_object()
+                .ok_or(("invalid_messages_request", "thinking must be a JSON object"))?;
+            match obj.get("type").and_then(V::as_str) {
+                Some("disabled") => Ok(None),
+                Some("adaptive") => Ok(Some(output_effort.unwrap_or("medium"))),
+                Some("enabled") => {
+                    if let Some(eff) = output_effort {
+                        return Ok(Some(eff));
+                    }
+                    let budget = obj.get("budget_tokens").and_then(V::as_u64);
+                    let mapped = match budget {
+                        Some(n) if n <= 2048 => "low",
+                        Some(n) if n <= 8192 => "medium",
+                        Some(_) => "high",
+                        None => "medium",
+                    };
+                    Ok(Some(mapped))
+                }
+                _ => Err((
+                    "unsupported_messages_field",
+                    "unsupported thinking configuration",
+                )),
+            }
+        }
+    }
+}
+
+fn effort_to_anthropic_thinking(
+    effort: &str,
+    max_tokens: &mut u64,
+    explicit_max_tokens: bool,
+) -> Result<Option<V>, BridgeReject> {
+    let budget = match effort {
+        "none" => return Ok(None),
+        "minimal" | "low" => 1024u64,
+        "medium" => 4096u64,
+        "high" | "xhigh" => 8192u64,
+        _ => {
+            return Err((
+                "unsupported_responses_field",
+                "unsupported reasoning effort level",
+            ));
+        }
+    };
+    if !explicit_max_tokens && *max_tokens <= budget {
+        *max_tokens = budget + 4096;
+    }
+    if *max_tokens > budget {
+        Ok(Some(json!({"type": "enabled", "budget_tokens": budget})))
+    } else if *max_tokens > 1024 {
+        Ok(Some(
+            json!({"type": "enabled", "budget_tokens": *max_tokens - 1}),
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn request(bytes: &Bytes) -> Result<(Bytes, bool), BridgeReject> {
+    let invalid = || {
+        (
+            "invalid_messages_request",
+            "request is malformed or missing required fields",
+        )
+    };
+    let mut v: V = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    if fields(
         &v,
-        "model messages system max_tokens temperature top_p stream tools stop_sequences",
-    )?;
-    v["model"].as_str()?;
-    if v["max_tokens"].as_u64()? == 0 {
-        return None;
+        "model messages system max_tokens temperature top_p top_k stream tools tool_choice stop_sequences thinking output_config metadata context_management cache_control service_tier speed",
+    )
+    .is_none()
+    {
+        return Err((
+            "unsupported_messages_field",
+            "request contains fields that cannot be translated to Chat Completions",
+        ));
+    }
+    if v["model"].as_str().filter(|s| !s.is_empty()).is_none() {
+        return Err(invalid());
+    }
+    if v["max_tokens"].as_u64().is_none_or(|n| n == 0) {
+        return Err(invalid());
     }
     let mut messages = vec![];
-    let obj = v.as_object_mut()?;
-    let stream = obj.get("stream").map_or(Some(false), V::as_bool)?;
+    let obj = v.as_object_mut().ok_or_else(invalid)?;
+    // Drop Anthropic-only metadata/caching/context controls that degrade safely.
+    for dropped in [
+        "cache_control",
+        "metadata",
+        "context_management",
+        "top_k",
+        "service_tier",
+        "speed",
+    ] {
+        obj.remove(dropped);
+    }
+    let thinking = obj.remove("thinking");
+    let output_config = obj.remove("output_config");
+    if let Some(effort) = anthropic_thinking_to_effort(thinking.as_ref(), output_config.as_ref())? {
+        obj.insert("reasoning_effort".into(), json!(effort));
+    }
+    let stream = obj
+        .get("stream")
+        .map_or(Some(false), V::as_bool)
+        .ok_or_else(invalid)?;
     if stream {
         obj.insert("stream_options".into(), json!({"include_usage":true}));
     }
     if let Some(s) = obj.remove("system") {
-        messages.push(json!({"role":"system","content":s.as_str()?}));
+        let sys_text = extract_anthropic_text_blocks(&s, "\n\n").map_err(|(code, detail)| {
+            if code == "invalid_messages_request" {
+                (
+                    "unsupported_messages_system",
+                    "system must be a string or array of text blocks",
+                )
+            } else {
+                (code, detail)
+            }
+        })?;
+        if !sys_text.is_empty() {
+            messages.push(json!({"role":"system","content":sys_text}));
+        }
     }
     if let Some(s) = obj.remove("stop_sequences") {
         obj.insert("stop".into(), s);
     }
-    if let Some(tools) = obj.get_mut("tools") {
-        for t in tools.as_array_mut()? {
-            fields(t, "name description input_schema")?;
-            let mut f =
-                json!({"name":t["name"].as_str()?,"parameters":t["input_schema"].as_object()?});
-            if let Some(d) = t.get("description") {
-                f["description"] = json!(d.as_str()?);
+    if let Some(tc) = obj.remove("tool_choice").filter(|x| !x.is_null()) {
+        let tc_obj = tc.as_object().ok_or_else(invalid)?;
+        let disable_parallel = tc_obj
+            .get("disable_parallel_tool_use")
+            .and_then(V::as_bool)
+            .unwrap_or(false);
+        let mapped = match tc_obj.get("type").and_then(V::as_str) {
+            Some("auto") => json!("auto"),
+            Some("any") => json!("required"),
+            Some("none") => json!("none"),
+            Some("tool") => {
+                let name = tc_obj
+                    .get("name")
+                    .and_then(V::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(invalid)?;
+                json!({"type":"function","function":{"name":name}})
             }
-            *t = json!({"type":"function","function":f});
+            _ => {
+                return Err((
+                    "unsupported_messages_tool",
+                    "unsupported tool_choice mode for Chat Completions",
+                ));
+            }
+        };
+        obj.insert("tool_choice".into(), mapped);
+        if disable_parallel {
+            obj.insert("parallel_tool_calls".into(), json!(false));
         }
     }
-    let input = obj.remove("messages")?;
-    if input.as_array()?.is_empty() {
-        return None;
+    if let Some(tools) = obj.get_mut("tools") {
+        let arr = tools.as_array_mut().ok_or_else(invalid)?;
+        if arr.is_empty() {
+            obj.remove("tools");
+        } else {
+            for t in arr {
+                if fields(
+                    t,
+                    "name description input_schema cache_control type strict defer_loading",
+                )
+                .is_none()
+                {
+                    return Err((
+                        "unsupported_messages_tool",
+                        "tool contains unsupported fields for Chat Completions",
+                    ));
+                }
+                if let Some(kind) = t.get("type").and_then(V::as_str)
+                    && kind != "custom"
+                {
+                    return Err((
+                        "unsupported_messages_tool",
+                        "only custom function tools with input_schema can be translated to Chat Completions",
+                    ));
+                }
+                let name = t.get("name").and_then(V::as_str).ok_or_else(invalid)?;
+                let schema = t.get("input_schema").and_then(V::as_object).ok_or((
+                    "unsupported_messages_tool",
+                    "tool is missing input_schema object",
+                ))?;
+                let mut f = json!({"name":name,"parameters":schema});
+                if let Some(d) = t.get("description").filter(|x| !x.is_null()) {
+                    f["description"] = json!(d.as_str().ok_or_else(invalid)?);
+                }
+                *t = json!({"type":"function","function":f});
+            }
+        }
     }
-    for m in input.as_array()? {
-        fields(m, "role content")?;
-        let role = m["role"].as_str()?;
+    let input = obj.remove("messages").ok_or_else(invalid)?;
+    let input_arr = input.as_array().ok_or_else(invalid)?;
+    if input_arr.is_empty() {
+        return Err(invalid());
+    }
+    for m in input_arr {
+        if fields(m, "role content cache_control").is_none() {
+            return Err((
+                "unsupported_messages_field",
+                "message contains unsupported fields",
+            ));
+        }
+        let role = m["role"].as_str().ok_or_else(invalid)?;
         if !matches!(role, "assistant" | "user") {
-            return None;
+            return Err(invalid());
         }
-        if m["content"].is_string() {
-            messages.push(m.clone());
+        if let Some(s) = m["content"].as_str() {
+            messages.push(json!({"role": role, "content": s}));
             continue;
         }
         let mut text = vec![];
         let mut calls = vec![];
-        let blocks = m["content"].as_array()?;
+        let mut tool_msgs = vec![];
+        let blocks = m["content"].as_array().ok_or_else(invalid)?;
         if blocks.is_empty() {
-            return None;
+            return Err(invalid());
         }
         for b in blocks {
-            match b["type"].as_str()? {
-                "text" if calls.is_empty() => {
-                    fields(b, "type text")?;
-                    text.push(b["text"].as_str()?);
+            match b["type"].as_str().ok_or_else(invalid)? {
+                "text" => {
+                    if fields(b, "type text cache_control citations").is_none() {
+                        return Err((
+                            "unsupported_messages_content",
+                            "text block contains unsupported fields",
+                        ));
+                    }
+                    text.push(b["text"].as_str().ok_or_else(invalid)?);
+                }
+                "thinking" | "redacted_thinking" if role == "assistant" => {
+                    // Safely degrade prior Anthropic thinking blocks when bridging to OpenAI Chat.
                 }
                 "tool_use" if role == "assistant" => {
-                    fields(b, "type id name input")?;
-                    b["input"].as_object()?;
-                    calls.push(json!({"id":b["id"].as_str()?,"type":"function","function":{"name":b["name"].as_str()?,"arguments":b["input"].to_string()}}));
+                    if fields(b, "type id name input cache_control").is_none() {
+                        return Err((
+                            "unsupported_messages_content",
+                            "tool_use block contains unsupported fields",
+                        ));
+                    }
+                    b["input"].as_object().ok_or_else(invalid)?;
+                    calls.push(json!({"id":b["id"].as_str().ok_or_else(invalid)?,"type":"function","function":{"name":b["name"].as_str().ok_or_else(invalid)?,"arguments":b["input"].to_string()}}));
                 }
-                "tool_result" if role == "user" && text.is_empty() => {
-                    fields(b, "type tool_use_id content")?;
-                    messages.push(json!({"role":"tool","tool_call_id":b["tool_use_id"].as_str()?,"content":b["content"].as_str()?}));
+                "tool_result" if role == "user" => {
+                    if fields(b, "type tool_use_id content is_error cache_control").is_none() {
+                        return Err((
+                            "unsupported_messages_content",
+                            "tool_result block contains unsupported fields",
+                        ));
+                    }
+                    let content_text = match b.get("content") {
+                        Some(c) => extract_anthropic_text_blocks(c, "\n")?,
+                        None => String::new(),
+                    };
+                    tool_msgs.push(json!({"role":"tool","tool_call_id":b["tool_use_id"].as_str().ok_or_else(invalid)?,"content":content_text}));
                 }
-                _ => return None,
+                _ => {
+                    return Err((
+                        "unsupported_messages_content",
+                        "content block type cannot be translated to Chat Completions",
+                    ));
+                }
             }
         }
+        messages.extend(tool_msgs);
         if !text.is_empty() || !calls.is_empty() {
             let mut out = json!({"role":role,"content":text.concat()});
             if !calls.is_empty() {
@@ -152,8 +412,11 @@ pub fn request(bytes: &Bytes) -> Option<(Bytes, bool)> {
             messages.push(out);
         }
     }
+    if messages.is_empty() {
+        return Err(invalid());
+    }
     obj.insert("messages".into(), json!(messages));
-    Some((v.to_string().into(), stream))
+    Ok((v.to_string().into(), stream))
 }
 fn reason(v: &V, tools: bool) -> Option<&'static str> {
     match v.as_str()? {
@@ -452,8 +715,13 @@ pub fn chat_request(bytes: &Bytes) -> Option<(Bytes, bool, bool)> {
     let v: V = serde_json::from_slice(bytes).ok()?;
     fields(
         &v,
-        "model messages max_tokens max_completion_tokens temperature top_p stream stream_options stop tools tool_choice parallel_tool_calls n",
+        "model messages max_tokens max_completion_tokens temperature top_p stream stream_options stop tools tool_choice parallel_tool_calls n reasoning_effort user metadata store prompt_cache_key",
     )?;
+    if let Some(store) = v.get("store").filter(|x| !x.is_null())
+        && store.as_bool()?
+    {
+        return None;
+    }
     let model = v["model"].as_str()?;
     if model.is_empty() {
         return None;
@@ -471,12 +739,20 @@ pub fn chat_request(bytes: &Bytes) -> Option<(Bytes, bool, bool)> {
         Some(x) => Some(x.as_u64()?),
         None => None,
     };
-    let max_tokens = match (max_t, max_ct) {
+    let explicit_max_tokens = max_t.is_some() || max_ct.is_some();
+    let mut max_tokens = match (max_t, max_ct) {
         (Some(a), Some(b)) if a == b && a > 0 => a,
         (Some(_), Some(_)) => return None,
         (Some(a), None) | (None, Some(a)) if a > 0 => a,
         (Some(_), None) | (None, Some(_)) => return None,
         (None, None) => 4096,
+    };
+    let thinking = match v.get("reasoning_effort").filter(|x| !x.is_null()) {
+        Some(eff) => {
+            effort_to_anthropic_thinking(eff.as_str()?, &mut max_tokens, explicit_max_tokens)
+                .ok()?
+        }
+        None => None,
     };
     let stream = match v.get("stream").filter(|x| !x.is_null()) {
         Some(x) => x.as_bool()?,
@@ -496,6 +772,9 @@ pub fn chat_request(bytes: &Bytes) -> Option<(Bytes, bool, bool)> {
     let mut out = serde_json::Map::new();
     out.insert("model".into(), json!(model));
     out.insert("max_tokens".into(), json!(max_tokens));
+    if let Some(th) = thinking {
+        out.insert("thinking".into(), th);
+    }
     if stream {
         out.insert("stream".into(), json!(true));
     }
@@ -740,10 +1019,14 @@ fn chat_answer(v: V) -> Option<V> {
                     }
                 }));
             }
+            "thinking" | "redacted_thinking" => {}
             _ => return None,
         }
     }
     let has_tools = !tool_calls.is_empty();
+    if !has_text && !has_tools {
+        return None;
+    }
     let finish_reason = chat_finish_reason(&v["stop_reason"], has_tools)?;
     let mut msg = json!({
         "role": "assistant",
@@ -787,6 +1070,9 @@ pub async fn chat_json_body(mut r: reqwest::Response) -> Option<Bytes> {
 }
 
 enum ActiveBlock {
+    Thinking {
+        block_index: usize,
+    },
     Text {
         block_index: usize,
     },
@@ -909,6 +1195,10 @@ impl ChatEvents {
                 self.next_block += 1;
                 let cb = &v["content_block"];
                 match cb["type"].as_str()? {
+                    "thinking" | "redacted_thinking" => {
+                        self.active = Some(ActiveBlock::Thinking { block_index: idx });
+                        Some(out)
+                    }
                     "text" => {
                         let initial = cb["text"].as_str()?;
                         self.has_text = true;
@@ -973,6 +1263,10 @@ impl ChatEvents {
                 let delta = &v["delta"];
                 let active = self.active.as_mut()?;
                 match (active, delta["type"].as_str()?) {
+                    (
+                        ActiveBlock::Thinking { block_index },
+                        "thinking_delta" | "signature_delta",
+                    ) if *block_index == idx => Some(out),
                     (ActiveBlock::Text { block_index }, "text_delta") if *block_index == idx => {
                         let text = delta["text"].as_str()?;
                         if !text.is_empty() {
@@ -1028,6 +1322,7 @@ impl ChatEvents {
                 let idx = usize::try_from(v["index"].as_u64()?).ok()?;
                 let active = self.active.take()?;
                 match active {
+                    ActiveBlock::Thinking { block_index } if block_index == idx => Some(out),
                     ActiveBlock::Text { block_index } if block_index == idx => Some(out),
                     ActiveBlock::Tool {
                         block_index,
@@ -1233,7 +1528,7 @@ pub fn responses_request(bytes: &Bytes) -> Result<(Bytes, bool), ResponsesReject
         }
     }
 
-    const ALLOWED: &str = "model input instructions max_output_tokens temperature top_p stream tools tool_choice parallel_tool_calls store background text previous_response_id conversation";
+    const ALLOWED: &str = "model input instructions max_output_tokens temperature top_p stream tools tool_choice parallel_tool_calls store background text previous_response_id conversation reasoning include prompt_cache_key prompt_cache_retention client_metadata metadata service_tier truncation";
     if fields(&v, ALLOWED).is_none() {
         return Err((
             "unsupported_responses_field",
@@ -1241,17 +1536,58 @@ pub fn responses_request(bytes: &Bytes) -> Result<(Bytes, bool), ResponsesReject
         ));
     }
 
+    if let Some(trunc) = obj.get("truncation").filter(|x| !x.is_null())
+        && trunc.as_str() != Some("disabled")
+    {
+        return Err((
+            "unsupported_responses_field",
+            "truncation other than disabled cannot be translated to Anthropic Messages",
+        ));
+    }
+
+    if let Some(include) = obj.get("include").filter(|x| !x.is_null()) {
+        let items = include.as_array().ok_or_else(invalid)?;
+        for item in items {
+            let name = item.as_str().ok_or_else(invalid)?;
+            // Codex CLI 0.179+ sends include:["reasoning.encrypted_content"]; degrade safely.
+            if name != "reasoning.encrypted_content" {
+                return Err((
+                    "unsupported_responses_field",
+                    "unsupported include option cannot be translated to Anthropic Messages",
+                ));
+            }
+        }
+    }
+
     let model = obj
         .get("model")
         .and_then(V::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(invalid)?;
-    let max_tokens = match obj.get("max_output_tokens").filter(|x| !x.is_null()) {
+    let explicit_max_tokens = obj.get("max_output_tokens").is_some_and(|x| !x.is_null());
+    let mut max_tokens = match obj.get("max_output_tokens").filter(|x| !x.is_null()) {
         Some(x) => match x.as_u64() {
             Some(n) if n > 0 => n,
             _ => return Err(invalid()),
         },
         None => 4096,
+    };
+    let thinking = match obj.get("reasoning").filter(|x| !x.is_null()) {
+        Some(r) => {
+            if fields(r, "effort summary generate_summary").is_none() {
+                return Err((
+                    "unsupported_responses_field",
+                    "reasoning contains unsupported fields for Anthropic Messages",
+                ));
+            }
+            if let Some(eff) = r.get("effort").filter(|x| !x.is_null()) {
+                let eff_str = eff.as_str().ok_or_else(invalid)?;
+                effort_to_anthropic_thinking(eff_str, &mut max_tokens, explicit_max_tokens)?
+            } else {
+                None
+            }
+        }
+        None => None,
     };
     let stream = match obj.get("stream").filter(|x| !x.is_null()) {
         Some(x) => x.as_bool().ok_or_else(invalid)?,
@@ -1259,11 +1595,16 @@ pub fn responses_request(bytes: &Bytes) -> Result<(Bytes, bool), ResponsesReject
     };
 
     if let Some(text_cfg) = obj.get("text").filter(|x| !x.is_null()) {
-        if fields(text_cfg, "format").is_none() {
+        if fields(text_cfg, "format verbosity").is_none() {
             return Err((
                 "unsupported_responses_field",
-                "text options other than plain text format cannot be translated to Anthropic Messages",
+                "text options other than plain text format or verbosity cannot be translated to Anthropic Messages",
             ));
+        }
+        if let Some(verb) = text_cfg.get("verbosity").filter(|x| !x.is_null())
+            && verb.as_str().is_none()
+        {
+            return Err(invalid());
         }
         if let Some(fmt) = text_cfg.get("format").filter(|x| !x.is_null())
             && (fields(fmt, "type").is_none() || fmt["type"].as_str() != Some("text"))
@@ -1278,6 +1619,9 @@ pub fn responses_request(bytes: &Bytes) -> Result<(Bytes, bool), ResponsesReject
     let mut out = serde_json::Map::new();
     out.insert("model".into(), json!(model));
     out.insert("max_tokens".into(), json!(max_tokens));
+    if let Some(th) = thinking {
+        out.insert("thinking".into(), th);
+    }
     if stream {
         out.insert("stream".into(), json!(true));
     }
@@ -1526,6 +1870,9 @@ pub fn responses_request(bytes: &Bytes) -> Result<(Bytes, bool), ResponsesReject
                         ],
                     );
                 }
+                Some("reasoning") => {
+                    // Codex echoes prior encrypted reasoning items in multi-turn input; degrade safely.
+                }
                 Some("item_reference") => {
                     return Err((
                         "unsupported_stateful_responses",
@@ -1645,8 +1992,12 @@ fn responses_answer(v: V) -> Option<V> {
                     "status": "completed",
                 }));
             }
+            "thinking" | "redacted_thinking" => {}
             _ => return None,
         }
+    }
+    if output.is_empty() {
+        return None;
     }
     let (status, incomplete_reason) = responses_stop_status(&v["stop_reason"], has_tools)?;
     let usage = match v.get("usage").filter(|x| !x.is_null()) {
@@ -1682,12 +2033,17 @@ pub async fn responses_json_body(mut r: reqwest::Response) -> Option<Bytes> {
 }
 
 enum ActiveResponsesBlock {
+    Thinking {
+        block_index: usize,
+    },
     Text {
+        block_index: usize,
         output_index: usize,
         item_id: String,
         text: String,
     },
     Tool {
+        block_index: usize,
         output_index: usize,
         item_id: String,
         call_id: String,
@@ -1705,6 +2061,7 @@ struct ResponsesEvents {
     model: String,
     seq: u64,
     next_block: usize,
+    next_output_index: usize,
     active: Option<ActiveResponsesBlock>,
     output: Vec<V>,
     text_bytes: usize,
@@ -1791,18 +2148,24 @@ impl ResponsesEvents {
                 self.next_block += 1;
                 let cb = &v["content_block"];
                 match cb["type"].as_str()? {
+                    "thinking" | "redacted_thinking" => {
+                        self.active = Some(ActiveResponsesBlock::Thinking { block_index: idx });
+                        Some(out)
+                    }
                     "text" => {
                         let initial = cb["text"].as_str()?;
                         self.text_bytes += initial.len();
                         if self.text_bytes > 4 * 1024 * 1024 {
                             return None;
                         }
-                        let item_id = format!("msg_{}_{idx}", self.id);
+                        let out_idx = self.next_output_index;
+                        self.next_output_index += 1;
+                        let item_id = format!("msg_{}_{out_idx}", self.id);
                         self.emit_event(
                             &mut out,
                             "response.output_item.added",
                             json!({
-                                "output_index": idx,
+                                "output_index": out_idx,
                                 "item": {
                                     "type": "message",
                                     "id": item_id,
@@ -1817,7 +2180,7 @@ impl ResponsesEvents {
                             "response.content_part.added",
                             json!({
                                 "item_id": item_id,
-                                "output_index": idx,
+                                "output_index": out_idx,
                                 "content_index": 0,
                                 "part": {
                                     "type": "output_text",
@@ -1832,14 +2195,15 @@ impl ResponsesEvents {
                                 "response.output_text.delta",
                                 json!({
                                     "item_id": item_id,
-                                    "output_index": idx,
+                                    "output_index": out_idx,
                                     "content_index": 0,
                                     "delta": initial,
                                 }),
                             );
                         }
                         self.active = Some(ActiveResponsesBlock::Text {
-                            output_index: idx,
+                            block_index: idx,
+                            output_index: out_idx,
                             item_id,
                             text: initial.to_owned(),
                         });
@@ -1864,12 +2228,14 @@ impl ResponsesEvents {
                             return None;
                         }
                         self.tool_count += 1;
-                        let item_id = format!("fc_{}_{idx}", self.id);
+                        let out_idx = self.next_output_index;
+                        self.next_output_index += 1;
+                        let item_id = format!("fc_{}_{out_idx}", self.id);
                         self.emit_event(
                             &mut out,
                             "response.output_item.added",
                             json!({
-                                "output_index": idx,
+                                "output_index": out_idx,
                                 "item": {
                                     "type": "function_call",
                                     "id": item_id,
@@ -1881,7 +2247,8 @@ impl ResponsesEvents {
                             }),
                         );
                         self.active = Some(ActiveResponsesBlock::Tool {
-                            output_index: idx,
+                            block_index: idx,
+                            output_index: out_idx,
                             item_id,
                             call_id: call_id.to_owned(),
                             name: name.to_owned(),
@@ -1903,13 +2270,18 @@ impl ResponsesEvents {
                 let active = self.active.as_mut()?;
                 match (active, delta["type"].as_str()?) {
                     (
+                        ActiveResponsesBlock::Thinking { block_index },
+                        "thinking_delta" | "signature_delta",
+                    ) if *block_index == idx => Some(out),
+                    (
                         ActiveResponsesBlock::Text {
+                            block_index,
                             output_index,
                             item_id,
                             text,
                         },
                         "text_delta",
-                    ) if *output_index == idx => {
+                    ) if *block_index == idx => {
                         let part = delta["text"].as_str()?;
                         if !part.is_empty() {
                             self.text_bytes += part.len();
@@ -1918,12 +2290,13 @@ impl ResponsesEvents {
                             }
                             text.push_str(part);
                             let id_clone = item_id.clone();
+                            let out_idx = *output_index;
                             self.emit_event(
                                 &mut out,
                                 "response.output_text.delta",
                                 json!({
                                     "item_id": id_clone,
-                                    "output_index": idx,
+                                    "output_index": out_idx,
                                     "content_index": 0,
                                     "delta": part,
                                 }),
@@ -1933,6 +2306,7 @@ impl ResponsesEvents {
                     }
                     (
                         ActiveResponsesBlock::Tool {
+                            block_index,
                             output_index,
                             item_id,
                             args,
@@ -1941,7 +2315,7 @@ impl ResponsesEvents {
                             ..
                         },
                         "input_json_delta",
-                    ) if *output_index == idx => {
+                    ) if *block_index == idx => {
                         let part = delta["partial_json"].as_str()?;
                         if !part.is_empty() {
                             if !initial_input.as_object().is_some_and(|m| m.is_empty()) {
@@ -1955,12 +2329,13 @@ impl ResponsesEvents {
                             *saw_delta = true;
                             args.push_str(part);
                             let id_clone = item_id.clone();
+                            let out_idx = *output_index;
                             self.emit_event(
                                 &mut out,
                                 "response.function_call_arguments.delta",
                                 json!({
                                     "item_id": id_clone,
-                                    "output_index": idx,
+                                    "output_index": out_idx,
                                     "delta": part,
                                 }),
                             );
@@ -1977,11 +2352,15 @@ impl ResponsesEvents {
                 let idx = usize::try_from(v["index"].as_u64()?).ok()?;
                 let active = self.active.take()?;
                 match active {
+                    ActiveResponsesBlock::Thinking { block_index } if block_index == idx => {
+                        Some(out)
+                    }
                     ActiveResponsesBlock::Text {
+                        block_index,
                         output_index,
                         item_id,
                         text,
-                    } if output_index == idx => {
+                    } if block_index == idx => {
                         let part = json!({
                             "type": "output_text",
                             "text": text,
@@ -1999,7 +2378,7 @@ impl ResponsesEvents {
                             "response.output_text.done",
                             json!({
                                 "item_id": item_id,
-                                "output_index": idx,
+                                "output_index": output_index,
                                 "content_index": 0,
                                 "text": text,
                             }),
@@ -2009,7 +2388,7 @@ impl ResponsesEvents {
                             "response.content_part.done",
                             json!({
                                 "item_id": item_id,
-                                "output_index": idx,
+                                "output_index": output_index,
                                 "content_index": 0,
                                 "part": part,
                             }),
@@ -2018,7 +2397,7 @@ impl ResponsesEvents {
                             &mut out,
                             "response.output_item.done",
                             json!({
-                                "output_index": idx,
+                                "output_index": output_index,
                                 "item": item,
                             }),
                         );
@@ -2026,6 +2405,7 @@ impl ResponsesEvents {
                         Some(out)
                     }
                     ActiveResponsesBlock::Tool {
+                        block_index,
                         output_index,
                         item_id,
                         call_id,
@@ -2033,7 +2413,7 @@ impl ResponsesEvents {
                         args,
                         initial_input,
                         saw_delta,
-                    } if output_index == idx => {
+                    } if block_index == idx => {
                         let final_args = if saw_delta {
                             args
                         } else {
@@ -2043,7 +2423,7 @@ impl ResponsesEvents {
                                 "response.function_call_arguments.delta",
                                 json!({
                                     "item_id": item_id,
-                                    "output_index": idx,
+                                    "output_index": output_index,
                                     "delta": serialized,
                                 }),
                             );
@@ -2063,7 +2443,7 @@ impl ResponsesEvents {
                             "response.function_call_arguments.done",
                             json!({
                                 "item_id": item_id,
-                                "output_index": idx,
+                                "output_index": output_index,
                                 "arguments": final_args,
                             }),
                         );
@@ -2071,7 +2451,7 @@ impl ResponsesEvents {
                             &mut out,
                             "response.output_item.done",
                             json!({
-                                "output_index": idx,
+                                "output_index": output_index,
                                 "item": item,
                             }),
                         );
@@ -2162,7 +2542,7 @@ mod tests {
         assert!(arguments("{").is_none());
         assert!(answer(json!({"choices":[]})).is_none());
         let v = json!({"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"type":"image"}]}]});
-        assert!(request(&v.to_string().into()).is_none());
+        assert!(request(&v.to_string().into()).is_err());
     }
 
     #[tokio::test]
@@ -2499,17 +2879,35 @@ mod tests {
             assert_eq!(code, "unsupported_stateful_responses", "{stateful}");
         }
 
-        // Unsupported / non-equivalent fields, tools, and items must never be silently dropped.
+        // Real Codex CLI 0.179+ fields: reasoning.effort -> Anthropic thinking,
+        // include:["reasoning.encrypted_content"], text.verbosity, prompt_cache_key, client_metadata.
+        let codex = json!({
+            "model": "claude-sonnet-4-5",
+            "input": "hi",
+            "reasoning": {"effort": "medium"},
+            "include": ["reasoning.encrypted_content"],
+            "text": {"verbosity": "low"},
+            "prompt_cache_key": "fixture",
+            "client_metadata": {},
+            "metadata": {"k": "v"}
+        });
+        let (codex_bytes, _) = responses_request(&codex.to_string().into()).unwrap();
+        let codex_out: V = serde_json::from_slice(&codex_bytes).unwrap();
+        assert_eq!(
+            codex_out["thinking"],
+            json!({"type": "enabled", "budget_tokens": 4096})
+        );
+        assert!(codex_out["max_tokens"].as_u64().unwrap() > 4096);
+        assert!(codex_out.get("include").is_none());
+        assert!(codex_out.get("prompt_cache_key").is_none());
+
+        // Unsupported / non-equivalent fields, tools, and items must still fail closed.
         for unsupported in [
-            json!({"model": "m", "input": "hi", "reasoning": {"effort": "medium"}}),
-            json!({"model": "m", "input": "hi", "include": ["reasoning.encrypted_content"]}),
-            json!({"model": "m", "input": "hi", "text": {"verbosity": "low"}}),
+            json!({"model": "m", "input": "hi", "include": ["file_search_call.results"]}),
             json!({"model": "m", "input": "hi", "text": {"format": {"type": "json_schema", "name": "x"}}}),
             json!({"model": "m", "input": "hi", "truncation": "auto"}),
-            json!({"model": "m", "input": "hi", "metadata": {"k": "v"}}),
             json!({"model": "m", "input": "hi", "tools": [{"type": "web_search_preview"}]}),
             json!({"model": "m", "input": "hi", "tools": [{"type": "function", "name": "f", "strict": true}]}),
-            json!({"model": "m", "input": [{"type": "reasoning", "summary": []}]}),
             json!({"model": "m", "input": [{"type": "message", "role": "user", "content": [{"type": "input_image", "image_url": "https://example.invalid/a.png"}]}]}),
             json!({"model": "m", "input": [{"type": "message", "role": "user", "content": "hi"}, {"type": "message", "role": "developer", "content": "late"}]}),
             json!({"model": "m", "input": "hi", "max_output_tokens": 0}),

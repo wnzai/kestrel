@@ -172,6 +172,10 @@ struct Config {
     /// Allow keyed writes to fail over only when every target shares deduplication.
     #[arg(long, env = "KESTREL_SHARED_IDEMPOTENCY")]
     shared_idempotency: bool,
+    /// Explicitly allow group POST requests to fail over on ambiguous 5xx / timeout errors
+    /// without an Idempotency-Key (may double-bill if the first upstream already processed it).
+    #[arg(long, env = "KESTREL_FAILOVER_ON_5XX")]
+    failover_on_5xx: bool,
     /// Upper bound on connection attempts per request.
     #[arg(long, env = "KESTREL_MAX_ATTEMPTS", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=10))]
     max_attempts: u32,
@@ -791,7 +795,7 @@ struct PreparedCandidate {
     group_name: Option<String>,
     model: String,
     target: Url,
-    path: &'static str,
+    path: String,
     mode: Option<bridge::Mode>,
     body: Bytes,
     headers: HeaderMap,
@@ -802,7 +806,28 @@ struct PreparedCandidate {
 enum PrepError {
     Auth(&'static str),
     ResponsesReject(&'static str, &'static str),
+    BridgeReject(&'static str, &'static str),
     Translate,
+}
+
+impl PrepError {
+    fn describe(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Auth(r) => (
+                r,
+                "provider API key is missing for cross-protocol translation",
+            ),
+            Self::ResponsesReject(r, d) | Self::BridgeReject(r, d) => (r, d),
+            Self::Translate => (
+                "bridge_translation_failed",
+                "request could not be translated for target provider protocol",
+            ),
+        }
+    }
+}
+
+fn is_safe_unprocessed_failover(reason: &str) -> bool {
+    matches!(reason, "http_429" | "quota_exhausted")
 }
 
 fn rewrite_model(body: &Bytes, new_model: &str) -> Option<Bytes> {
@@ -814,6 +839,7 @@ fn rewrite_model(body: &Bytes, new_model: &str) -> Option<Bytes> {
 
 fn prepare_candidate(
     route: &str,
+    path: &str,
     original_body: &Bytes,
     client_headers: &HeaderMap,
     idem: Option<&HeaderValue>,
@@ -839,7 +865,7 @@ fn prepare_candidate(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 target,
-                path: "/v1/messages",
+                path: path.to_owned(),
                 mode: None,
                 body: rewritten,
                 headers: h,
@@ -864,7 +890,7 @@ fn prepare_candidate(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 target,
-                path: "/v1/chat/completions",
+                path: path.to_owned(),
                 mode: None,
                 body: rewritten,
                 headers: h,
@@ -886,7 +912,7 @@ fn prepare_candidate(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 target,
-                path: "/v1/responses",
+                path: path.to_owned(),
                 mode: None,
                 body: rewritten,
                 headers: h,
@@ -904,13 +930,13 @@ fn prepare_candidate(
                 return Err(PrepError::Auth("missing_provider_credential"));
             };
             let (translated, streaming) =
-                bridge::request(&rewritten).ok_or(PrepError::Translate)?;
+                bridge::request(&rewritten).map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
             Ok(PreparedCandidate {
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 target,
-                path: "/v1/chat/completions",
+                path: "/v1/chat/completions".to_owned(),
                 mode: Some(bridge::Mode::MessagesToChat),
                 body: translated,
                 headers: h,
@@ -929,7 +955,7 @@ fn prepare_candidate(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 target,
-                path: "/v1/messages",
+                path: "/v1/messages".to_owned(),
                 mode: Some(bridge::Mode::ChatToMessages),
                 body: translated,
                 headers: h,
@@ -948,7 +974,7 @@ fn prepare_candidate(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 target,
-                path: "/v1/messages",
+                path: "/v1/messages".to_owned(),
                 mode: Some(bridge::Mode::ResponsesToMessages),
                 body: translated,
                 headers: h,
@@ -1093,10 +1119,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     let mut attempts = 0;
 
     // Check multi-provider / routing-group / agent-route dispatch first.
-    let mut pool_dispatch: Option<(Vec<PreparedCandidate>, bool)> = None;
+    // Match on path only so query parameters such as Claude Code's `?beta=true` are preserved.
+    let mut pool_dispatch: Option<(Vec<PreparedCandidate>, bool, Vec<String>)> = None;
     if explicit_mode.is_none()
         && parts.method == Method::POST
-        && parts.uri.query().is_none()
         && matches!(
             route,
             "/v1/messages" | "/v1/chat/completions" | "/v1/responses"
@@ -1142,11 +1168,27 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 }
                 Ok(Some((candidates, is_group))) => {
                     let mut prepared = Vec::new();
+                    let mut skipped_targets = Vec::new();
                     let mut first_err: Option<PrepError> = None;
                     for cand in &candidates {
-                        match prepare_candidate(route, &body, &headers, idem.as_ref(), cand) {
+                        match prepare_candidate(route, path, &body, &headers, idem.as_ref(), cand) {
                             Ok(p) => prepared.push(p),
                             Err(e) => {
+                                let (code, detail) = e.describe();
+                                eprintln!(
+                                    "{}",
+                                    json!({
+                                        "event": "candidate_skipped",
+                                        "group": cand.group,
+                                        "provider": cand.provider.name,
+                                        "model": cand.model,
+                                        "protocol": cand.provider.protocol.as_str(),
+                                        "route": public_path(route),
+                                        "reason": code,
+                                        "detail": detail,
+                                    })
+                                );
+                                skipped_targets.push(format!("{}:{code}", cand.provider.name));
                                 if first_err.is_none() {
                                     first_err = Some(e);
                                 }
@@ -1154,37 +1196,60 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         }
                     }
                     if prepared.is_empty() {
-                        match first_err {
+                        let skipped_hdr = skipped_targets.join(",");
+                        let mut resp = match first_err {
                             Some(PrepError::ResponsesReject(reason, detail)) => {
                                 log(route, REJECTED, estimate, 0, Some(reason));
-                                return bridge::responses_reject(reason, detail);
+                                bridge::responses_reject(reason, detail)
+                            }
+                            Some(PrepError::BridgeReject(reason, detail)) => {
+                                log(route, REJECTED, estimate, 0, Some(reason));
+                                (
+                                    REJECTED,
+                                    [("x-should-retry", "false")],
+                                    Json(json!({
+                                        "type": "error",
+                                        "error": {
+                                            "type": "invalid_request_error",
+                                            "code": reason,
+                                            "message": format!("Magpie-Rust: cross-protocol bridge rejected request: {detail}"),
+                                        }
+                                    })),
+                                )
+                                    .into_response()
                             }
                             Some(PrepError::Auth(reason)) => {
                                 log(route, StatusCode::UNAUTHORIZED, estimate, 0, Some(reason));
-                                return failure(
-                                    StatusCode::UNAUTHORIZED,
-                                    reason,
-                                    0,
-                                    0,
-                                    "credentials",
-                                );
+                                failure(StatusCode::UNAUTHORIZED, reason, 0, 0, "credentials")
                             }
                             _ => {
                                 let reason = "bridge_translation_failed";
                                 log(route, REJECTED, estimate, 0, Some(reason));
-                                return failure(REJECTED, reason, 0, 0, "request");
+                                failure(REJECTED, reason, 0, 0, "request")
                             }
+                        };
+                        if !skipped_hdr.is_empty()
+                            && let Ok(val) = skipped_hdr.parse()
+                        {
+                            resp.headers_mut().insert("x-magpie-skipped-targets", val);
                         }
+                        return resp;
                     }
-                    pool_dispatch = Some((prepared, is_group));
+                    pool_dispatch = Some((prepared, is_group, skipped_targets));
                 }
                 Ok(None) => {}
             }
         }
     }
 
+    let allow_5xx_replay = replay || state.config.failover_on_5xx;
+    let mut failover_diag_headers: Vec<(&'static str, String)> = Vec::new();
+
     let (upstream, active_mode, active_streaming, active_include_usage, ledger_ctx, routed_meta) =
-        if let Some((prepared, is_group)) = pool_dispatch {
+        if let Some((prepared, is_group, skipped_targets)) = pool_dispatch {
+            if !skipped_targets.is_empty() {
+                failover_diag_headers.push(("x-magpie-skipped-targets", skipped_targets.join(",")));
+            }
             let mut idx = 0usize;
             let mut local_attempts = 0u32;
             let total_targets = prepared.len();
@@ -1217,7 +1282,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 let sent = match tokio::time::timeout(Duration::from_secs(120), req).await {
                     Ok(result) => result,
                     Err(_) => {
-                        if let Some(next_cand) = next.filter(|_| replay) {
+                        if let Some(next_cand) = next.filter(|_| allow_5xx_replay) {
                             state.usage_ledger.record_failover(&cand_ctx, 504);
                             state.history.lock().unwrap().change_named(
                                 &cand.target,
@@ -1261,24 +1326,55 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 match sent {
                     Ok(response) => {
                         let status_code = response.status().as_u16();
-                        let (response, reason) = if (is_group || replay) && next.is_some() {
+                        let (response, reason) = if (is_group || allow_5xx_replay) && next.is_some()
+                        {
                             routes::classify(response).await
                         } else {
                             (response, None)
                         };
                         if let (Some(next_cand), Some(reason)) = (next, reason) {
-                            state.usage_ledger.record_failover(&cand_ctx, status_code);
-                            state.history.lock().unwrap().change_named(
-                                &cand.target,
-                                &next_cand.target,
-                                reason,
-                                cand.group_name.as_deref(),
-                                &cand.provider_name,
-                                &next_cand.provider_name,
+                            let can_failover = if is_group {
+                                is_safe_unprocessed_failover(reason) || allow_5xx_replay
+                            } else {
+                                allow_5xx_replay
+                            };
+                            if can_failover {
+                                state.usage_ledger.record_failover(&cand_ctx, status_code);
+                                state.history.lock().unwrap().change_named(
+                                    &cand.target,
+                                    &next_cand.target,
+                                    reason,
+                                    cand.group_name.as_deref(),
+                                    &cand.provider_name,
+                                    &next_cand.provider_name,
+                                );
+                                idx += 1;
+                                local_attempts = 0;
+                                continue;
+                            }
+                            eprintln!(
+                                "{}",
+                                json!({
+                                    "event": "failover_blocked",
+                                    "group": cand.group_name,
+                                    "provider": cand.provider_name,
+                                    "next_provider": next_cand.provider_name,
+                                    "reason": reason,
+                                    "detail": "5xx_requires_idempotency_or_failover_on_5xx",
+                                })
                             );
-                            idx += 1;
-                            local_attempts = 0;
-                            continue;
+                            failover_diag_headers.push((
+                                "x-magpie-failover-skipped",
+                                format!("{reason}:requires_idempotency_or_failover_on_5xx"),
+                            ));
+                        } else if next.is_none()
+                            && !skipped_targets.is_empty()
+                            && (status_code == 429 || status_code >= 500)
+                        {
+                            failover_diag_headers.push((
+                                "x-magpie-failover-skipped",
+                                format!("backup_skipped:{}", skipped_targets.join(",")),
+                            ));
                         }
                         state.history.lock().unwrap().current = Some(cand.target.to_string());
                         break (response, idx, cand_ctx);
@@ -1286,7 +1382,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
                     Err(err) => {
                         if let Some(next_cand) = next
-                            && (err.is_connect() || (replay && err.is_timeout()))
+                            && (err.is_connect() || (allow_5xx_replay && err.is_timeout()))
                         {
                             let reason = if err.is_timeout() {
                                 "timeout"
@@ -1370,7 +1466,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     if parts.method != Method::POST || parts.uri.query().is_some() {
                         return bridge::error(REJECTED);
                     }
-                    let Some((converted, streaming)) = bridge::request(&body) else {
+                    let Ok((converted, streaming)) = bridge::request(&body) else {
                         return bridge::error(REJECTED);
                     };
                     let bridge_headers =
@@ -1514,78 +1610,76 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             } else {
                 route
             }));
-            let cross_plan: Option<CrossPlan<'_>> = if explicit_mode.is_none()
-                && parts.method == Method::POST
-                && parts.uri.query().is_none()
-            {
-                match route {
-                    "/v1/chat/completions" => state
-                        .config
-                        .routes
-                        .anthropic_upstream
-                        .as_ref()
-                        .filter(|url| !targets.contains(url))
-                        .and_then(|url| {
-                            let key = configured_key(&state.config.anthropic_api_key)?;
-                            let ant_headers = anthropic_bridge_headers(key, idem.as_ref())?;
-                            let (translated, streaming, include_usage) =
-                                bridge::chat_request(&req_body)?;
-                            Some(CrossPlan {
-                                target: url,
-                                path: "/v1/messages",
-                                mode: bridge::Mode::ChatToMessages,
-                                body: translated,
-                                headers: ant_headers,
-                                streaming,
-                                include_usage,
-                            })
-                        }),
-                    "/v1/messages" => state
-                        .config
-                        .routes
-                        .openai_upstream
-                        .as_ref()
-                        .filter(|url| !targets.contains(url))
-                        .and_then(|url| {
-                            let key = configured_key(&state.config.openai_api_key)?;
-                            let oa_headers = openai_bridge_headers(key, idem.as_ref())?;
-                            let (translated, streaming) = bridge::request(&req_body)?;
-                            Some(CrossPlan {
-                                target: url,
-                                path: "/v1/chat/completions",
-                                mode: bridge::Mode::MessagesToChat,
-                                body: translated,
-                                headers: oa_headers,
-                                streaming,
-                                include_usage: false,
-                            })
-                        }),
-                    "/v1/responses" => state
-                        .config
-                        .routes
-                        .anthropic_upstream
-                        .as_ref()
-                        .filter(|url| !targets.contains(url))
-                        .and_then(|url| {
-                            let key = configured_key(&state.config.anthropic_api_key)?;
-                            let ant_headers = anthropic_bridge_headers(key, idem.as_ref())?;
-                            let (translated, streaming) =
-                                bridge::responses_request(&req_body).ok()?;
-                            Some(CrossPlan {
-                                target: url,
-                                path: "/v1/messages",
-                                mode: bridge::Mode::ResponsesToMessages,
-                                body: translated,
-                                headers: ant_headers,
-                                streaming,
-                                include_usage: false,
-                            })
-                        }),
-                    _ => None,
-                }
-            } else {
-                None
-            };
+            let cross_plan: Option<CrossPlan<'_>> =
+                if explicit_mode.is_none() && parts.method == Method::POST {
+                    match route {
+                        "/v1/chat/completions" if parts.uri.query().is_none() => state
+                            .config
+                            .routes
+                            .anthropic_upstream
+                            .as_ref()
+                            .filter(|url| !targets.contains(url))
+                            .and_then(|url| {
+                                let key = configured_key(&state.config.anthropic_api_key)?;
+                                let ant_headers = anthropic_bridge_headers(key, idem.as_ref())?;
+                                let (translated, streaming, include_usage) =
+                                    bridge::chat_request(&req_body)?;
+                                Some(CrossPlan {
+                                    target: url,
+                                    path: "/v1/messages",
+                                    mode: bridge::Mode::ChatToMessages,
+                                    body: translated,
+                                    headers: ant_headers,
+                                    streaming,
+                                    include_usage,
+                                })
+                            }),
+                        "/v1/messages" => state
+                            .config
+                            .routes
+                            .openai_upstream
+                            .as_ref()
+                            .filter(|url| !targets.contains(url))
+                            .and_then(|url| {
+                                let key = configured_key(&state.config.openai_api_key)?;
+                                let oa_headers = openai_bridge_headers(key, idem.as_ref())?;
+                                let (translated, streaming) = bridge::request(&req_body).ok()?;
+                                Some(CrossPlan {
+                                    target: url,
+                                    path: "/v1/chat/completions",
+                                    mode: bridge::Mode::MessagesToChat,
+                                    body: translated,
+                                    headers: oa_headers,
+                                    streaming,
+                                    include_usage: false,
+                                })
+                            }),
+                        "/v1/responses" if parts.uri.query().is_none() => state
+                            .config
+                            .routes
+                            .anthropic_upstream
+                            .as_ref()
+                            .filter(|url| !targets.contains(url))
+                            .and_then(|url| {
+                                let key = configured_key(&state.config.anthropic_api_key)?;
+                                let ant_headers = anthropic_bridge_headers(key, idem.as_ref())?;
+                                let (translated, streaming) =
+                                    bridge::responses_request(&req_body).ok()?;
+                                Some(CrossPlan {
+                                    target: url,
+                                    path: "/v1/messages",
+                                    mode: bridge::Mode::ResponsesToMessages,
+                                    body: translated,
+                                    headers: ant_headers,
+                                    streaming,
+                                    include_usage: false,
+                                })
+                            }),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
             let mut index = 0;
             let mut used_cross = false;
             let mut local_attempts = 0;
@@ -1964,6 +2058,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             && let Ok(val) = g.parse()
         {
             headers.insert("x-magpie-group", val);
+        }
+    }
+    for (name, value) in failover_diag_headers {
+        if let Ok(val) = value.parse() {
+            headers.insert(name, val);
         }
     }
     let mut response = Response::new(body);

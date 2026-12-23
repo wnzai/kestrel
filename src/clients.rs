@@ -92,7 +92,10 @@ model_provider = "kestrel"
         }
         return Ok(format!("# Kestrel managed endpoint\n{doc}").into_bytes());
     }
-    let mut doc: Value = serde_json::from_slice(original.unwrap_or(b"{}"))?;
+    let slice = original
+        .filter(|b| !b.iter().all(u8::is_ascii_whitespace))
+        .unwrap_or(b"{}");
+    let mut doc: Value = serde_json::from_slice(slice)?;
     let mut set = |keys: &[&str], value: Value| -> io::Result<()> {
         let mut node = &mut doc;
         for k in keys {

@@ -1993,7 +1993,7 @@ async fn cross_protocol_503_failover_enforces_credentials_replay_and_responses_b
     for (idx, stateful) in [
         json!({"model": "claude-fo", "input": "fail", "previous_response_id": "resp_prev"}),
         json!({"model": "claude-fo", "input": "fail", "store": true}),
-        json!({"model": "claude-fo", "input": "fail", "reasoning": {"effort": "high"}}),
+        json!({"model": "claude-fo", "input": "fail", "text": {"format": {"type": "json_object"}}}),
         json!({"model": "claude-fo", "input": "fail", "tools": [{"type": "web_search_preview"}]}),
     ]
     .into_iter()
@@ -2392,7 +2392,7 @@ async fn responses_bridge_maps_stateless_multi_tools_stream_and_rejects_stateful
             "unsupported_responses_tool",
         ),
         (
-            json!({"model": "claude-mock", "input": "hi", "reasoning": {"effort": "high"}}),
+            json!({"model": "claude-mock", "input": "hi", "text": {"format": {"type": "json_object"}}}),
             "unsupported_responses_field",
         ),
     ] {
