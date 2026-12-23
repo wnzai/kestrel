@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" role="img" aria-labelledby="t">
+  <title id="t">Magpie-Rust adaptive foreground</title>
+  <g transform="translate(54 54) scale(0.29) translate(-136 -130)"><g fill="none" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M112 138 L86 112 L34 112" stroke="#0B0B0E"/>
+ <path d="M112 138 L86 164 L34 164" stroke="#0B0B0E"/>
+ <path d="M112 138 L34 138" stroke="#F74C00"/></g><path d="M100 140 C100 104 132 78 170 78 C196 78 214 96 214 118 L238 126 L212 134 C206 164 178 182 146 182 C118 182 100 164 100 140 Z" fill="#0B0B0E"/><path d="M126 160 C150 152 176 146 202 142 C194 160 174 170 150 170 C140 170 131 166 126 160 Z" fill="#FFFFFF"/><path d="M128 126 C138 112 156 104 178 104 C168 116 150 126 128 126 Z" fill="#FFFFFF"/><circle cx="190" cy="106" r="7" fill="#FFFFFF"/></g>
+</svg>

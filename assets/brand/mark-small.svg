@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">Magpie-Rust (16-32 px)</title>
+  <rect width="256" height="256" rx="56" fill="#FFFFFF"/><g fill="none" stroke-width="32" stroke-linecap="butt" stroke-linejoin="miter">
+ <path d="M112 128 L80 80 L16 80" stroke="#0B0B0E"/>
+ <path d="M112 128 L80 176 L16 176" stroke="#0B0B0E"/>
+ <path d="M120 128 L16 128" stroke="#F74C00"/></g><path d="M96 136 C96 92 128 64 168 64 C200 64 220 84 222 112 L248 128 L220 140 C212 176 184 200 148 200 C116 200 96 172 96 136 Z" fill="#0B0B0E"/><path d="M128 152 L208 140 C200 168 180 184 152 184 C140 184 132 172 128 152 Z" fill="#FFFFFF"/>
+</svg>

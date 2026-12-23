@@ -1,0 +1,4 @@
+cairosvg==2.*
+pillow>=11
+fonttools>=4.50
+uharfbuzz>=0.40
