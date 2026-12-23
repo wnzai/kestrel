@@ -95,7 +95,10 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        return Err("shutdown requested, still draining".into());
+        return Err(
+            "shutdown requested, still draining. Wait a moment and check `magpie-rust status`."
+                .into(),
+        );
     }
     let addr: SocketAddr = env::var("MAGPIE_RUST_LISTEN")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
@@ -175,6 +178,22 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                     data["failover_count"].as_u64().unwrap_or(0),
                     data["recent_requests"].as_array().map_or(0, Vec::len),
                 );
+                let priv_enabled = data["privacy"]["enabled"]
+                    .as_bool()
+                    .unwrap_or_else(|| crate::registry::load().is_ok_and(|r| r.privacy_enabled));
+                let priv_redacted = data["privacy"]["redacted_count"].as_u64().unwrap_or(0);
+                let priv_restored = data["privacy"]["restored_count"].as_u64().unwrap_or(0);
+                if priv_enabled {
+                    if running {
+                        println!(
+                            "\nPrivacy:\n  ✓ Enabled  ({priv_redacted} redacted, {priv_restored} restored this session)"
+                        );
+                    } else {
+                        println!("\nPrivacy:\n  ✓ Enabled  (start gateway with `magpie-rust up`)");
+                    }
+                } else {
+                    println!("\nPrivacy:\n  · Disabled  (enable with `magpie-rust privacy on`)");
+                }
                 println!("\nClients:");
                 if let Some(clients) = data["clients"].as_object() {
                     for name in ["claude", "codex", "opencode", "gemini"] {
@@ -192,14 +211,20 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
         }
         Command::Up => {
             if !addr.ip().is_loopback() || addr.port() == 0 {
-                return Err("up requires fixed loopback listen address".into());
+                return Err(
+                    "up requires a fixed loopback listen address. Set `MAGPIE_RUST_LISTEN=127.0.0.1:8787` or run `magpie-rust setup`."
+                        .into(),
+                );
             }
             if let Some(data) = status {
                 println!("Already running http://{addr} PID {}", data["pid"]);
                 return Ok(());
             }
             if path.exists() {
-                return Err("existing lease, run magpie-rust down before restarting".into());
+                return Err(
+                    "existing gateway lease found. Run `magpie-rust down` before restarting with `magpie-rust up`."
+                        .into(),
+                );
             }
             let log = fs::OpenOptions::new()
                 .create(true)
@@ -249,7 +274,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::other(format!(
-                "gateway failed to start, see {}",
+                "gateway failed to start. Check {} or run `magpie-rust doctor`.",
                 path.with_extension("log").display()
             ))
             .into());

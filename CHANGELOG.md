@@ -5,6 +5,21 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
+### Added
+
+- **Interactive onboarding wizard (`magpie-rust setup`)**: guides provider selection (built-in presets + custom), API key input or detected environment variable selection, installed coding-agent auto-detection (`claude`, `codex`, `opencode`, `gemini`), direct model or failover/usage routing group creation, automatic `up` + short live smoke test, and 3 actionable next steps. Supports `--yes` + flags for scripts and CI.
+- **In-memory privacy redaction (`magpie-rust privacy on|off|status`, off by default)**: replaces API keys, PEM private keys, JWT/Bearer tokens, emails, Luhn-validated payment cards, and checksum-validated ID numbers with stable session-scoped placeholders (`{{API_KEY_xxxx}}`, `{{EMAIL_xxxx}}`, etc.) so prompt caches stay warm, then restores original values across JSON, split-chunk SSE streams, streamed tool-call arguments, and cross-protocol bridges. Original values live strictly in memory (never written to disk or logs). Session redaction/restoration counts appear in `status`, `quota`, and `/api/status`.
+- **Built-in model pricing table & cost tracking (`magpie-rust price list|set|remove`, `quota`)**: ships public list prices (Anthropic, OpenAI, DeepSeek, Google Gemini, Moonshot Kimi, Zhipu GLM, Ollama) with per-`<provider>/<model>` overrides (`magpie-rust price set <provider/model> --input $/M --output $/M`). Adds a `COST` column to `quota` across Totals, By Provider, By Group, and By Agent, plus `cost_usd` in `quota --json`.
+- **Least-used routing strategy (`routing=usage`)**: new `usage` group strategy routes each request to the enabled target with the lowest accumulated token usage (falling over automatically on `429` / `503` / connect errors).
+
+### Changed
+
+- **Streamlined CLI & actionable errors**: `--help` now shows only the primary workflow grouped into **Start**, **Routing**, and **Observe**; legacy overlapping commands (`init`, `configure`, `connect`, `profile`, `serve`) remain available as hidden aliases with stderr tips pointing to the new commands. All error paths include the next command to run (e.g., port-in-use suggests `magpie-rust down` or `--listen`).
+- **README & website polish**: shortened the 2 AM intro across all 8 languages to 2 concise sentences (details moved into the body), replaced the duplicate H1 inside `assets/banner-*.svg` with selling-point metrics, ensured crisp full-vector `mark.svg` rendering in the site nav, removed unused `assets/hero-*` and `scripts/brand/hero.py`, and updated all 8-language comparison tables with Privacy Redaction, Cost Tracking, and `usage` Routing.
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 16 → 17, `versionName=0.9.0`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.9.0`.
+
 ## [0.8.1] - 2026-12-24
 
 ### Changed
