@@ -7,12 +7,14 @@ Run: python3 scripts/brand/hero.py
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-MARK = (ROOT / "assets/logo-mark.svg").read_text()
-MARK_BODY = MARK[MARK.index("<rect"):MARK.rindex("</svg>")]
-MARK_BODY = "\n".join(line for line in MARK_BODY.splitlines() if "<!--" not in line)
+def mark_body(name):
+    """Inner drawing of an assets/brand mark (256-unit tile), without the <svg>/<title> wrapper."""
+    svg = (ROOT / "assets/brand" / name).read_text()
+    return svg[svg.index("<rect"):svg.rindex("</svg>")].strip()
 
 THEMES = {
     "hero.svg": dict(
+        mark="mark.svg",
         bg="#FBF7F1",
         panel="#FFFFFF",
         soft="#F4EFE6",
@@ -30,6 +32,7 @@ THEMES = {
         track="#E9E2D7",
     ),
     "hero-dark.svg": dict(
+        mark="mark-dark.svg",
         bg="#0F1620",
         panel="#17212C",
         soft="#121B25",
@@ -54,7 +57,7 @@ MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 
 def render(t):
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 810" width="1440" height="810" role="img" aria-labelledby="title desc">
-  <title id="title">Magpie-Rust Desktop v0.8.0 dashboard excerpt</title>
+  <title id="title">Magpie-Rust Desktop v0.8.1 dashboard excerpt</title>
   <desc id="desc">Real Magpie-Rust Desktop interface excerpt showing current upstream status, reversible Claude Code, Codex and OpenCode wiring, per-task budgets, blocked duplicate and over-budget requests, and the Stop/Pause gateway button.</desc>
   <rect width="1440" height="810" fill="{t['bg']}"/>
 
@@ -62,15 +65,15 @@ def render(t):
   <rect x="56" y="44" width="1328" height="722" rx="20" fill="{t['panel']}" stroke="{t['line']}" stroke-width="1.5"/>
 
   <!-- Top bar -->
-  <g transform="translate(88 68) scale(0.5625)">
-{MARK_BODY}
+  <g transform="translate(88 68) scale(0.140625)">
+{mark_body(t['mark'])}
   </g>
   <g font-family="{FONT}">
     <text x="138" y="93" font-size="22" font-weight="700" fill="{t['text']}">Magpie-Rust Desktop</text>
-    <rect x="330" y="68" width="116" height="36" rx="8" fill="{t['soft']}" stroke="{t['line']}" stroke-width="1"/>
-    <text x="388" y="91" font-size="16" font-weight="600" text-anchor="middle" fill="{t['text']}">Dashboard</text>
-    <text x="478" y="91" font-size="16" fill="{t['muted']}">Connect clients</text>
-    <text x="632" y="91" font-size="16" fill="{t['muted']}">Settings</text>
+    <rect x="380" y="68" width="116" height="36" rx="8" fill="{t['soft']}" stroke="{t['line']}" stroke-width="1"/>
+    <text x="438" y="91" font-size="16" font-weight="600" text-anchor="middle" fill="{t['text']}">Dashboard</text>
+    <text x="522" y="91" font-size="16" fill="{t['muted']}">Connect clients</text>
+    <text x="672" y="91" font-size="16" fill="{t['muted']}">Settings</text>
 
     <rect x="860" y="68" width="268" height="36" rx="18" fill="{t['ok_bg']}" stroke="{t['ok_line']}" stroke-width="1.5"/>
     <text x="994" y="91" font-size="15" font-weight="600" text-anchor="middle" fill="{t['ok']}" font-family="{MONO}">Running on 127.0.0.1:8787</text>
@@ -100,7 +103,7 @@ def render(t):
     <rect x="958" y="148" width="394" height="126" rx="14" fill="{t['soft']}" stroke="{t['line']}" stroke-width="1"/>
     <text x="982" y="178" font-size="13" font-weight="600" fill="{t['muted']}" letter-spacing="0.8">GATEWAY CONTROL</text>
     <text x="982" y="212" font-size="22" font-weight="700" fill="{t['text']}">Active · Pause anytime</text>
-    <text x="982" y="240" font-size="15" fill="{t['muted']}" font-family="{MONO}">magpie-rust 0.8.0 · 127.0.0.1:8787</text>
+    <text x="982" y="240" font-size="15" fill="{t['muted']}" font-family="{MONO}">magpie-rust 0.8.1 · 127.0.0.1:8787</text>
     <text x="982" y="262" font-size="14" fill="{t['muted']}">Desktop tray or paired LAN phone</text>
   </g>
 

@@ -62,7 +62,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     const state = app.busy ? t("starting") : g.running ? t("running", { address: g.address }) : t("stopped");
     return `
       <header class="bar">
-        <div class="brand"><img src="logo-mark.svg" alt="" width="26" height="26"><span>${t("appName")}</span></div>
+        <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="mark-dark.svg"><img src="mark.svg" alt="" width="26" height="26"></picture><span>${t("appName")}</span></div>
         <nav class="tabs" role="tablist">
           ${["dashboard", "setup", "settings"].map((tab) => `<button role="tab" data-tab="${tab}" aria-selected="${app.tab === tab}">${t(tab === "dashboard" ? "tabDashboard" : tab === "setup" ? "tabSetup" : "tabSettings")}</button>`).join("")}
         </nav>

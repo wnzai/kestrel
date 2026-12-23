@@ -56,6 +56,25 @@ launch the desktop app, open a visible browser or record the screen.
 To build installers without starting the app, run `npx tauri build --ci`
 from `app/` after setting up the sidecar.
 
+## Release steps
+
+1. Bump the version in `Cargo.toml`, `app/package.json`, `app/package-lock.json`,
+   `app/src-tauri/Cargo.toml`, `app/src-tauri/tauri.conf.json`, `scripts/install.sh`,
+   the website and the eight READMEs. In `mobile/android/AndroidManifest.xml`, set
+   `android:versionName` to the same version and increase `android:versionCode` by one.
+   Add `docs/releases/vX.Y.Z.md` and a changelog entry. Refresh `Cargo.lock` files.
+2. Merge the release PR after `test`, `windows` and `msrv` pass, then tag `main`:
+   `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. Wait for the Release workflow to create the GitHub Release.
+4. On the signing machine (keystore and Keychain entry as in
+   [SIGNING.md](mobile/android/SIGNING.md)), run `scripts/release-apk.sh vX.Y.Z`.
+   It builds the APK from the tag, checks the pinned certificate, uploads the APK and
+   its `.sha256`, and verifies the uploaded copy.
+5. The Release workflow's `android-apk` job waits up to 30 minutes for the APK and fails
+   if it is missing or signed by another key. If you upload later, run the Release
+   workflow manually with `tag=vX.Y.Z` to re-check.
+6. Confirm the Homebrew tap update (`wnzai/homebrew-tap`) and the Pages deployment.
+
 ## Pull request checklist
 
 - [ ] Describe the user-visible change, reproduction and checks run. Include

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 810" width="1440" height="810" role="img" aria-labelledby="title desc">
-  <title id="title">Magpie-Rust Desktop v0.8.0 dashboard excerpt</title>
+  <title id="title">Magpie-Rust Desktop v0.8.1 dashboard excerpt</title>
   <desc id="desc">Real Magpie-Rust Desktop interface excerpt showing current upstream status, reversible Claude Code, Codex and OpenCode wiring, per-task budgets, blocked duplicate and over-budget requests, and the Stop/Pause gateway button.</desc>
   <rect width="1440" height="810" fill="#0F1620"/>
 
@@ -7,26 +7,15 @@
   <rect x="56" y="44" width="1328" height="722" rx="20" fill="#17212C" stroke="#2C3A49" stroke-width="1.5"/>
 
   <!-- Top bar -->
-  <g transform="translate(88 68) scale(0.5625)">
-<rect width="64" height="64" rx="15" fill="url(#bg)"/>
-  <path d="M27 38 L9 55 L14 56 L32 42 Z" fill="#0B0F17"/>
-  <path d="M25 41 L12 53.5 L14.5 54 L28.5 43 Z" fill="url(#sheen)"/>
-  <path d="M33 21 C40 19 47 23 47 30 C47 37 41 42 33 42 L26 41 C27 33 28 25 33 21 Z" fill="#0B0F17"/>
-  <path d="M36 31 C41 30 45 32 45 34 C43 39 38 41 33 41 C33 36 34 33 36 31 Z" fill="#FFFFFF"/>
-  <path d="M29 27 C33 25 38 27 40 31 L30 37 C28 34 28 30 29 27 Z" fill="url(#sheen)"/>
-  <path d="M31 29 C33 28.5 35 29 36.5 30.5 L31.5 33 Z" fill="#FFFFFF" opacity=".9"/>
-  <circle cx="42" cy="18" r="7" fill="#0B0F17"/>
-  <path d="M48 16 L56 18.5 L48 21 Z" fill="#0B0F17"/>
-  <circle cx="44.2" cy="16.6" r="1.6" fill="#FFFFFF"/>
-  <rect x="22" y="47" width="34" height="5" rx="2.5" fill="#FFF4E6"/>
-  <path d="M36 42 L35 47 M40 41 L40 47" stroke="#0B0F17" stroke-width="2" stroke-linecap="round"/>
+  <g transform="translate(88 68) scale(0.140625)">
+<rect width="256" height="256" rx="56" fill="#0B0B0E"/><g transform="translate(4.71 7.90) scale(0.7967)"><g transform="rotate(10 128 128)"><path d="M154.7 119.5 L219.4 180.2 L211.2 191.5 L133.5 148.7 Z" fill="#FFFFFF"/><path d="M158.8 113.9 L255.6 191.6 L247.4 202.9 L143.5 134.9 Z" fill="#FFFFFF"/><path d="M178.8 154.4 L214.4 180.2" stroke="#0B0B0E" stroke-width="3.2" stroke-linecap="round"/><path d="M251.5 197.3 L287.3 201.0" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round"/><path d="M251.5 197.3 L283.9 220.8" stroke="#F74C00" stroke-width="8" stroke-linecap="round"/><path d="M251.5 197.3 L266.1 230.2" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round"/><path d="M76 56 C104 56 128 72 142 94 C146 101 150 106 169.6 122.9 L145.7 155.7 C146 150 128 156 108 156 C82 156 60 142 50 120 C44 106 46 90 52 80 Z" fill="#FFFFFF"/><circle cx="70" cy="80" r="26" fill="#FFFFFF"/><path d="M47 70 L24 83 L48 94 Z" fill="#FFFFFF"/><path d="M60 122 C84 130 118 132 152 124 C144 140 128 148 106 148 C84 148 68 138 60 122 Z" fill="#FFFFFF" stroke="#0B0B0E" stroke-width="4" stroke-linejoin="round"/><path d="M98 86 C114 86 128 96 136 110 C120 108 106 100 98 86 Z" fill="#FFFFFF" stroke="#0B0B0E" stroke-width="3.5" stroke-linejoin="round"/><circle cx="64" cy="75" r="4.5" fill="#0B0B0E"/></g></g>
   </g>
   <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
     <text x="138" y="93" font-size="22" font-weight="700" fill="#F5E6CF">Magpie-Rust Desktop</text>
-    <rect x="330" y="68" width="116" height="36" rx="8" fill="#121B25" stroke="#2C3A49" stroke-width="1"/>
-    <text x="388" y="91" font-size="16" font-weight="600" text-anchor="middle" fill="#F5E6CF">Dashboard</text>
-    <text x="478" y="91" font-size="16" fill="#A9B4BF">Connect clients</text>
-    <text x="632" y="91" font-size="16" fill="#A9B4BF">Settings</text>
+    <rect x="380" y="68" width="116" height="36" rx="8" fill="#121B25" stroke="#2C3A49" stroke-width="1"/>
+    <text x="438" y="91" font-size="16" font-weight="600" text-anchor="middle" fill="#F5E6CF">Dashboard</text>
+    <text x="522" y="91" font-size="16" fill="#A9B4BF">Connect clients</text>
+    <text x="672" y="91" font-size="16" fill="#A9B4BF">Settings</text>
 
     <rect x="860" y="68" width="268" height="36" rx="18" fill="#13261A" stroke="#285838" stroke-width="1.5"/>
     <text x="994" y="91" font-size="15" font-weight="600" text-anchor="middle" fill="#3FB950" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Running on 127.0.0.1:8787</text>
@@ -56,7 +45,7 @@
     <rect x="958" y="148" width="394" height="126" rx="14" fill="#121B25" stroke="#2C3A49" stroke-width="1"/>
     <text x="982" y="178" font-size="13" font-weight="600" fill="#A9B4BF" letter-spacing="0.8">GATEWAY CONTROL</text>
     <text x="982" y="212" font-size="22" font-weight="700" fill="#F5E6CF">Active · Pause anytime</text>
-    <text x="982" y="240" font-size="15" fill="#A9B4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">magpie-rust 0.8.0 · 127.0.0.1:8787</text>
+    <text x="982" y="240" font-size="15" fill="#A9B4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">magpie-rust 0.8.1 · 127.0.0.1:8787</text>
     <text x="982" y="262" font-size="14" fill="#A9B4BF">Desktop tray or paired LAN phone</text>
   </g>
 

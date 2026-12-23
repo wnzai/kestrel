@@ -20,8 +20,8 @@ The pinned SHA-256 digest is stored in [`release-cert.sha256`](release-cert.sha2
 Users can independently verify any downloaded APK:
 
 ```sh
-apksigner verify --verbose --print-certs magpie-rust-android-v0.8.0-vc15-release.apk
-shasum -a 256 -c magpie-rust-android-v0.8.0-vc15-release.apk.sha256
+apksigner verify --verbose --print-certs magpie-rust-android-v0.8.1-vc16-release.apk
+shasum -a 256 -c magpie-rust-android-v0.8.1-vc16-release.apk.sha256
 ```
 
 ## Offline Local Build & Sign Workflow
@@ -45,6 +45,28 @@ bash mobile/android/build-release.sh
 Outputs (gitignored under `mobile/android/dist/`):
 - `magpie-rust-android-v<versionName>-vc<versionCode>-release.apk`
 - `magpie-rust-android-v<versionName>-vc<versionCode>-release.apk.sha256`
+
+## Publishing the APK with a release
+
+The keystore and its password never go to GitHub Actions. After the Release workflow has
+created the GitHub Release for a tag, run this on the signing machine:
+
+```sh
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17
+export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+scripts/release-apk.sh v0.8.1
+```
+
+The script checks out the tag into a temporary worktree, runs `build-release.sh` (password
+read from the Keychain, never printed or written to disk), verifies the signer against
+`release-cert.sha256`, uploads `magpie-rust-android-v<version>-vc<code>-release.apk` and
+its `.sha256` with `gh release upload`, then downloads both and re-checks the checksum.
+
+The Release workflow's `android-apk` job waits up to 30 minutes after a tag push for these
+two assets, verifies the checksum and the pinned certificate, and fails the release if they
+are missing. To re-check after a late upload, run the Release workflow manually with
+`tag=v<version>`.
 
 ## Version Upgrades
 
