@@ -51,7 +51,7 @@ public class Main extends Activity {
         panel.setPadding(dp(22),dp(46),dp(22),dp(42));
         panel.setBackgroundColor(Color.rgb(244,246,243));
         screen.addView(panel);
-        label("Kestrel Companion",26);
+        label("Magpie-Rust Companion",26);
         state = label("Offline · Not paired",20);
         state.setTextColor(Color.rgb(9,107,96));
         host = label("Last upstream  —",18);

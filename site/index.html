@@ -10,13 +10,13 @@
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0B0B0E" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
-<meta property="og:title" content="Magpie-Rust v0.7.0 · Pure-Rust rewrite of 51K-star Magpie">
+<meta property="og:title" content="Magpie-Rust v0.7.1 · Pure-Rust rewrite of 51K-star Magpie">
 <meta property="og:description" content="4.7 MiB single binary, 3.8 MiB RAM, +61 µs p50. 429 auto-failover, OpenAI ↔ Anthropic bridge, 5xx anti-double-billing, anti-loop budgets, and a one-tap phone kill-switch.">
 <meta property="og:image" content="https://wnzai.github.io/magpie-rust/social-preview.png?v=070">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<title>Magpie-Rust v0.7.0 · Pure-Rust rewrite of 51K-star Magpie</title>
+<title>Magpie-Rust v0.7.1 · Pure-Rust rewrite of 51K-star Magpie</title>
 <script>try{const t=localStorage.getItem("magpie.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}</script>
 <style>
 :root {
@@ -516,7 +516,7 @@ footer a:hover { color: var(--text); }
 <a class="skip" href="#main"><span data-i18n="skip">Skip to content</span></a>
 <header class="top">
   <div class="wrap-wide top-inner">
-    <a class="brand" href="./"><img src="logo-mark.svg" width="28" height="28" alt=""><span>Magpie-Rust</span><span class="brand-ver">v0.7.0</span></a>
+    <a class="brand" href="./"><img src="logo-mark.svg" width="28" height="28" alt=""><span>Magpie-Rust</span><span class="brand-ver">v0.7.1</span></a>
     <nav>
       <a href="#live-demo"><span data-i18n="navDemo">Live Demo</span></a>
       <a href="#compare"><span data-i18n="navCompare">Compare</span></a>
@@ -556,11 +556,11 @@ footer a:hover { color: var(--text); }
         <p class="lead"><span data-i18n="headline">Pool every API account, point Claude Code, Codex, OpenCode or Gemini CLI at any provider/model or failover group, with automatic failover on 429 / quota / connect failures and zero silent double-billing on 5xx (requires Idempotency-Key or --failover-on-5xx). One 4.7 MiB binary with per-task budgets, local loop blocking, and a phone kill-switch.</span></p>
         <div class="install-bar" role="group" aria-label="Install">
           <span class="prompt" aria-hidden="true">$</span>
-          <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.0/scripts/install.sh | sh -s -- v0.7.0</code>
+          <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.1/scripts/install.sh | sh -s -- v0.7.1</code>
           <button type="button" id="copy" class="copy-btn"><span data-i18n="copyInstall">Copy</span></button>
         </div>
         <div class="cta-row">
-          <a class="btn primary" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.0</a>
+          <a class="btn primary" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.1</a>
           <a class="btn hero-star-btn" href="https://github.com/wnzai/magpie-rust" target="_blank" rel="noopener">
             <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>
             <span data-i18n="starHero">Star on GitHub</span>
@@ -714,7 +714,7 @@ footer a:hover { color: var(--text); }
     <div class="wrap-wide">
       <div class="metric-head">
         <p class="metric-kicker" data-i18n="bandKicker">MAGPIE (51K★) vs MAGPIE-RUST — VERIFIED NUMBERS</p>
-        <p class="metric-src"><a href="#verified" data-i18n="bandSource">v0.7.0 release assets · v0.5.0 local mock baseline · yetone/magpie v0.1.7170 ↗</a></p>
+        <p class="metric-src"><a href="#verified" data-i18n="bandSource">v0.7.1 release assets · v0.5.0 local mock baseline · yetone/magpie v0.1.7170 ↗</a></p>
       </div>
       <div class="metric-grid">
         <div class="metric-cell">
@@ -769,7 +769,7 @@ footer a:hover { color: var(--text); }
         <thead>
           <tr>
             <th scope="col" data-i18n="cmpDim">Dimension</th>
-            <th scope="col" class="col-ours">Magpie-Rust (v0.7.0)</th>
+            <th scope="col" class="col-ours">Magpie-Rust (v0.7.1)</th>
             <th scope="col">Magpie (yetone/magpie)</th>
             <th scope="col" data-i18n="cmpDirect">Direct / Unmanaged Keys</th>
           </tr>
@@ -879,24 +879,24 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       <p class="section-lead" data-i18n="artifacts">The installers are unsigned. macOS Gatekeeper and Windows SmartScreen may show warnings.</p>
     </div>
     <div class="dl-grid">
-      <a class="dl" data-dl="mac" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg">
+      <a class="dl" data-dl="mac" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-macos-arm64.dmg">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg>
         <b>macOS</b><span>Apple Silicon · 8.8 MiB .dmg</span>
       </a>
-      <a class="dl" data-dl="win" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi">
+      <a class="dl" data-dl="win" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-windows-x64.msi">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.4 4.5v7H3zm0 13 7.4 1v-7H3zm8.4 1.2L21 21v-8.5h-9.6zm0-15.4v7.2H21V3z"/></svg>
         <b>Windows</b><span>x64 · .msi / .exe</span>
       </a>
-      <a class="dl" data-dl="linux" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage">
+      <a class="dl" data-dl="linux" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-linux-x64.AppImage">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-2 0-3.3 1.7-3.3 4.3 0 1.4.4 2.3-.4 3.6-1 1.6-2.8 3.8-2.8 6.6 0 .8.2 1.4.4 1.9-.8.4-1.6 1-1.4 1.8.3 1 2.3.9 3.9 1.6 1.3.6 2.4.4 2.8-.4h1.6c.4.8 1.5 1 2.8.4 1.6-.7 3.6-.6 3.9-1.6.2-.8-.6-1.4-1.4-1.8.2-.5.4-1.1.4-1.9 0-2.8-1.8-5-2.8-6.6-.8-1.3-.4-2.2-.4-3.6C15.3 3.7 14 2 12 2zm-1.3 3.4c.5 0 .8.6.8 1.2s-.2.9-.5 1c-.3-.2-.7-.3-1-.3 0-1 .2-1.9.7-1.9zm2.6 0c.5 0 .8.8.8 1.8l-1 .4c-.1-.2-.3-.4-.3-.9 0-.7.2-1.3.5-1.3z"/></svg>
         <b>Linux</b><span>x64 · .AppImage / .deb</span>
       </a>
-      <a class="dl" data-dl="android" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk">
+      <a class="dl" data-dl="android" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.6 9.5 19.4 6.4a.4.4 0 0 0-.7-.4l-1.8 3.1A11 11 0 0 0 12 8a11 11 0 0 0-4.9 1.1L5.3 6a.4.4 0 1 0-.7.4l1.8 3.1A10 10 0 0 0 1 18h22a10 10 0 0 0-5.4-8.5zM7 15.3a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm10 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
         <b>Android</b><span data-i18n="dlAndroid">Phone breaker · 20.5 KiB signed .apk</span>
       </a>
     </div>
-    <p class="caption"><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0">SHA256SUMS.txt · v0.7.0 ↗</a></p>
+    <p class="caption"><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.1">SHA256SUMS.txt · v0.7.1 ↗</a></p>
   </section>
 
   <!-- AI AGENT ONE-LINER -->
@@ -980,7 +980,7 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       <div class="test-pkg-note">
         <span class="badge warn" data-i18n="androidTestBadge">Android APK · Release-signed</span>
         <span data-i18n="androidTestNote">Offline release-signed APK (not a Play Store listing). Verify its .sha256 and pinned certificate fingerprint before sideloading, or use the LAN PWA.</span>
-        <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a>
+        <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a>
       </div>
     </div>
 
@@ -988,9 +988,9 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       <div class="onboard-top">
         <div>
           <h2 data-i18n="desktopStartTitle">Install for your system, then confirm it is running</h2>
-          <p class="onboard-sub" data-i18n="desktopStartSub">Pick your OS to download Magpie-Rust Desktop v0.7.0 or use the CLI. Verify the gateway locally before connecting clients.</p>
+          <p class="onboard-sub" data-i18n="desktopStartSub">Pick your OS to download Magpie-Rust Desktop v0.7.1 or use the CLI. Verify the gateway locally before connecting clients.</p>
         </div>
-        <span class="badge" id="os-detected-badge">v0.7.0</span>
+        <span class="badge" id="os-detected-badge">v0.7.1</span>
       </div>
 
       <div class="os-row" role="group" aria-label="Operating system">
@@ -1000,7 +1000,7 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       </div>
 
       <div class="cta-row">
-        <a class="btn primary" id="os-download-btn" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.0</a>
+        <a class="btn primary" id="os-download-btn" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.1</a>
         <a class="btn subtle" href="#live-demo" data-i18n="tryDemoCta">Try Pause &amp; Resume demo</a>
         <a class="btn subtle" href="https://github.com/wnzai/magpie-rust">GitHub ↗</a>
       </div>
@@ -1045,7 +1045,7 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       <div>
         <p>macOS arm64 (.dmg) · Windows x64 (.msi, .exe) · Linux x64 (.AppImage, .deb)</p>
         <p><span data-i18n="artifacts">The installers are unsigned. macOS Gatekeeper and Windows SmartScreen may show warnings.</span></p>
-        <a class="btn" href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0">Magpie-Rust Desktop v0.7.0 ↗</a>
+        <a class="btn" href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.1">Magpie-Rust Desktop v0.7.1 ↗</a>
       </div>
       <a href="app-wizard-light.png"><img src="app-wizard-light.png" data-alt="wizardTitle" alt="Set up Magpie-Rust"></a>
     </div>
@@ -1092,8 +1092,8 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
     <div class="two">
       <div>
         <h3>Linux x86_64 · macOS arm64</h3>
-        <p><span data-i18n="installer">The installer checks v0.7.0 against .sha256 and installs it in ~/.local/bin.</span></p>
-        <pre><code>curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.0/scripts/install.sh | sh -s -- v0.7.0
+        <p><span data-i18n="installer">The installer checks v0.7.1 against .sha256 and installs it in ~/.local/bin.</span></p>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.1/scripts/install.sh | sh -s -- v0.7.1
 magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
 magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY
 magpie-rust claude deepseek/deepseek-v4
@@ -1102,7 +1102,7 @@ magpie-rust up &amp;&amp; claude</code></pre>
       </div>
       <div>
         <h3>Windows x86_64</h3>
-        <p><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0"><span data-i18n="release">Releases</span></a> · <span data-i18n="windows">Download the ZIP and .sha256, then verify with Get-FileHash.</span></p>
+        <p><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.1"><span data-i18n="release">Releases</span></a> · <span data-i18n="windows">Download the ZIP and .sha256, then verify with Get-FileHash.</span></p>
         <h3><span data-i18n="source">Build from source with stable Rust and Cargo</span></h3>
         <pre><code>cargo build --release --locked
 ./target/release/magpie-rust --version</code></pre>
@@ -1160,11 +1160,11 @@ magpie-rust serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
 
   <section id="companion" class="card reveal" style="display:flex;align-items:center;justify-content:space-around;gap:2rem;flex-wrap:wrap;margin-block:2.5rem;">
     <div style="max-width:29rem">
-      <h2>Magpie-Rust Companion · v0.7.0</h2>
+      <h2>Magpie-Rust Companion · v0.7.1</h2>
       <p style="margin-bottom:.75rem" data-i18n="companion">Bidirectional Chat ↔ Messages and stateless Responses bridges, SSE checks, safe 503 failover, tray controls and a LAN companion. Offline mode keeps the interface only.</p>
       <p style="margin-bottom:.85rem"><span class="badge warn" data-i18n="androidTestBadge">Android APK · Release-signed</span></p>
       <p style="margin-bottom:.85rem" data-i18n="androidTestNote">Offline release-signed APK (not a Play Store listing). Verify its .sha256 and pinned certificate fingerprint before sideloading, or use the LAN PWA.</p>
-      <p><a href="https://github.com/wnzai/magpie-rust/blob/main/docs/releases/v0.7.0.md">HTTPS · QR · PWA →</a> · <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a></p>
+      <p><a href="https://github.com/wnzai/magpie-rust/blob/main/docs/releases/v0.7.1.md">HTTPS · QR · PWA →</a> · <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a></p>
     </div>
     <picture><source media="(prefers-color-scheme: dark)" srcset="phone-dark.png">
       <img data-themed-light="phone-light.png" data-themed-dark="phone-dark.png" src="phone-light.png" width="234" height="506" style="border-radius:20px" alt="Magpie-Rust Companion · mock.local">
@@ -1201,7 +1201,7 @@ magpie-rust serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
     <h2><span data-i18n="verified">Benchmarks</span></h2>
     <div class="card">
       <h3>JSON +61 µs p50 · SSE +91 µs p50 · 3.8 MiB idle RAM · 4.7 MiB binary</h3>
-      <p>v0.5.0 local mock · 14.8k / 7.0k req/s · 3.8–5.6 MiB RSS · v0.7.0 macOS arm64 binary 4.7 MiB (vs yetone/magpie v0.1.7170 CLI 104.3 MiB, Desktop DMG 8.8 MiB vs 41.9 MiB)</p>
+      <p>v0.5.0 local mock · 14.8k / 7.0k req/s · 3.8–5.6 MiB RSS · v0.7.1 macOS arm64 binary 4.7 MiB (vs yetone/magpie v0.1.7170 CLI 104.3 MiB, Desktop DMG 8.8 MiB vs 41.9 MiB)</p>
       <p><span data-i18n="benchmark">Apple M5, local mock with immediate replies. Model time excluded. Reproducible via the commands below.</span></p>
       <pre><code>cargo run --release --locked --example overhead -- target/release/magpie-rust
 gh api repos/yetone/magpie/releases/latest --jq '.assets[] | "\(.name): \(.size)"'</code></pre>

@@ -5,6 +5,22 @@ All notable changes to Kestrel are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-23
+
+### Added
+
+- **Multimodal image & PDF document bridging** (#16): translates Anthropic `image` (base64 & URL) ↔ OpenAI Chat `image_url` and Responses `input_image`, and Anthropic `document` (base64/URL PDF) ↔ OpenAI Chat `file` and Responses `input_file` (including Claude Code `tool_result` media attachments).
+- **Strict function tools & structured outputs across protocols** (#16): degrades OpenAI `strict: true` function schemas and `text.format` / `response_format` (`json_schema` and `json_object`) into Anthropic `input_schema` + explicit system constraints compatible with both `thinking` and user `tools`.
+- **Bidirectional web search mapping** (#16): maps OpenAI `web_search` / `web_search_preview` / `web_search_options` ↔ Anthropic `web_search_20250305` (including Anthropic `server_tool_use` / `web_search_tool_result` ↔ Responses `web_search_call` in JSON and SSE); non-equivalent server tools (`file_search`, `code_interpreter`, etc.) remain visibly skipped.
+- **Bidirectional thinking ↔ reasoning (JSON & SSE)** (#16): maps Anthropic `thinking` / `redacted_thinking` blocks → OpenAI Responses `reasoning` summary items (`summary_text` + optional `encrypted_content`) and OpenAI Chat `reasoning_content` in both JSON and SSE, and adds `MessagesToResponses` plus reverse Chat `reasoning_content` / Responses `reasoning` → Anthropic `thinking` blocks.
+- **Local Responses session store** (#16): bounded, TTL-expiring local gateway session store (`src/sessions.rs`, in-memory by default + optional atomic disk persistence via `--persist-sessions` / `--session-store-path`, `--session-ttl-secs`, `--session-max-entries`) that records `/v1/responses` turns and expands `previous_response_id`, `store=true`, and `conversation` chains into full Anthropic `messages` during cross-protocol bridging and failover.
+- **Real upstream quota usage & `estimated` markers** (#16): auto-injects `stream_options.include_usage=true` on pooled Chat SSE, extracts usage from `message_start`/`message_delta`, `response.completed`, and Chat usage chunks (including Anthropic cache input tokens), avoids estimating tokens on failed non-2xx requests, and explicitly flags `bytes/4` fallbacks with `estimated: true` in `usage.jsonl` / `quota --json` and `EST` / `~` in `magpie-rust quota`.
+- Offline release-signed Android Companion APK (`magpie-rust-android-v0.7.1-vc11-release.apk` + `.sha256`, `versionCode=11`, `versionName=0.7.1`, updated in-app title to `Magpie-Rust Companion`).
+
+### Kept fail-closed (visible skip)
+
+- Audio blocks (`audio` / `input_audio`), non-equivalent server tools (`file_search`, `code_interpreter`, `computer_use_preview`, `image_generation`, `mcp`, Anthropic `computer_*`/`bash_*`), `background: true`, `item_reference`, unknown/expired `previous_response_id`, OpenAI server-side `file_id` references without inline data/URL, and `/bridge/v1/responses/*` sub-resources remain fail-closed with `candidate_skipped` logs and `x-magpie-skipped-targets` / `x-magpie-failover-skipped` headers.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added
