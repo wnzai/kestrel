@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="t d">
-  <title id="t">Kestrel v0.6.0 — One local gateway for Claude Code, Codex &amp; OpenCode</title>
-  <desc id="d">Kestrel brand mark and concrete summary on the left; real Kestrel Desktop dashboard excerpt on the right showing current upstream reachability, per-task request budgets, blocked loop protection, and the Pause/Stop gateway control.</desc>
+  <title id="t">Magpie-Rust v0.8.0 — One local gateway for Claude Code, Codex &amp; OpenCode</title>
+  <desc id="d">Magpie-Rust brand mark and concrete summary on the left; real Magpie-Rust Desktop dashboard excerpt on the right showing current upstream reachability, per-task request budgets, blocked loop protection, and the Pause/Stop gateway control.</desc>
   <rect width="1280" height="640" fill="#0F1620"/>
 
   <!-- Left column: brand mark + concrete purpose -->
@@ -14,9 +14,9 @@
   </g>
 
   <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-    <text x="146" y="116" font-size="44" font-weight="700" fill="#F5E6CF" letter-spacing="-0.8">Kestrel</text>
-    <rect x="306" y="84" width="82" height="32" rx="16" fill="#17212C" stroke="#2C3A49" stroke-width="1.5"/>
-    <text x="347" y="105" font-size="16" font-weight="600" text-anchor="middle" fill="#A9B4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">v0.6.0</text>
+    <text x="146" y="116" font-size="38" font-weight="700" fill="#F5E6CF" letter-spacing="-0.8">Magpie-Rust</text>
+    <rect x="386" y="84" width="82" height="32" rx="16" fill="#17212C" stroke="#2C3A49" stroke-width="1.5"/>
+    <text x="427" y="105" font-size="16" font-weight="600" text-anchor="middle" fill="#A9B4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">v0.8.0</text>
 
     <text x="68" y="216" font-size="42" font-weight="700" fill="#F5E6CF" letter-spacing="-0.6">One local gateway for</text>
     <text x="68" y="268" font-size="42" font-weight="700" fill="#F5E6CF" letter-spacing="-0.6">Claude Code, Codex &amp;</text>
@@ -30,13 +30,13 @@
     <text x="68" y="564" font-size="16" fill="#7D8B99">Reversible client wiring · No telemetry</text>
   </g>
 
-  <!-- Right column: restrained real Kestrel Desktop dashboard excerpt -->
+  <!-- Right column: restrained real Magpie-Rust Desktop dashboard excerpt -->
   <g transform="translate(596 56)">
     <rect width="616" height="528" rx="18" fill="#17212C" stroke="#2C3A49" stroke-width="1.5"/>
 
     <!-- Window top bar -->
     <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-      <text x="24" y="44" font-size="19" font-weight="700" fill="#F5E6CF">Kestrel Desktop</text>
+      <text x="24" y="44" font-size="19" font-weight="700" fill="#F5E6CF">Magpie-Rust Desktop</text>
       <rect x="218" y="20" width="222" height="34" rx="17" fill="#121B25" stroke="#285838" stroke-width="1.5"/>
       <text x="329" y="42" font-size="14" font-weight="600" text-anchor="middle" fill="#3FB950" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Running · 127.0.0.1:8787</text>
       <rect x="454" y="19" width="138" height="36" rx="10" fill="#EE8A4E"/>

@@ -1,6 +1,6 @@
 # Client request fixtures
 
-Captured on 2026-12-22 by pointing each client at Kestrel in front of a local
+Captured on 2026-12-22 by pointing each client at Magpie-Rust in front of a local
 mock upstream and asking it to read a file, which forces one tool call:
 
 | Fixture | Client | API | Auth |

@@ -1,3 +1,3 @@
 fn main() -> std::process::ExitCode {
-    kestrel::run_cli("magpie-rust")
+    magpie_rust::run_cli("magpie-rust")
 }

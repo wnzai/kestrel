@@ -1,14 +1,14 @@
 [package]
-name = "kestrel-desktop"
-version = "0.7.4"
+name = "magpie-rust-desktop"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
-description = "Kestrel Desktop: start, configure and watch the Kestrel gateway"
+description = "Magpie-Rust Desktop: start, configure and watch the Magpie-Rust gateway"
 publish = false
 
 [lib]
-name = "kestrel_desktop"
+name = "magpie_rust_desktop"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

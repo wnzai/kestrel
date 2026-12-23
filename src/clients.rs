@@ -61,7 +61,7 @@ fn patch(
             .map_err(|_| io::Error::other("invalid Codex TOML"))?;
         if doc
             .get("model_provider")
-            .is_some_and(|p| p.as_str() != Some("openai"))
+            .is_some_and(|p| p.as_str() != Some("openai") && p.as_str() != Some("magpie-rust"))
         {
             let model_line = target
                 .map(|m| format!("model = \"{m}\"\n"))
@@ -71,14 +71,14 @@ fn patch(
                 r#"{raw}
 
 # BEGIN Magpie-Rust managed profile
-[model_providers.kestrel]
+[model_providers.magpie-rust]
 name = "Magpie-Rust"
 base_url = "{base}/v1"
-env_key = "OPENAI_API_KEY"
 wire_api = "responses"
+requires_openai_auth = false
 
-[profiles.kestrel]
-model_provider = "kestrel"
+[profiles.magpie-rust]
+model_provider = "magpie-rust"
 {model_line}# END Magpie-Rust managed profile
 "#
             );
@@ -89,16 +89,59 @@ model_provider = "kestrel"
             })?;
             return Ok(installed.into_bytes());
         }
-        doc["openai_base_url"] = toml_edit::value(format!("{base}/v1"));
         if let Some(m) = target {
             doc["model"] = toml_edit::value(m);
+            doc["model_provider"] = toml_edit::value("magpie-rust");
+            doc["model_providers"]["magpie-rust"]["name"] = toml_edit::value("Magpie-Rust");
+            doc["model_providers"]["magpie-rust"]["base_url"] =
+                toml_edit::value(format!("{base}/v1"));
+            doc["model_providers"]["magpie-rust"]["wire_api"] = toml_edit::value("responses");
+            doc["model_providers"]["magpie-rust"]["requires_openai_auth"] = toml_edit::value(false);
+        } else {
+            doc["openai_base_url"] = toml_edit::value(format!("{base}/v1"));
         }
         return Ok(format!("# Magpie-Rust managed endpoint\n{doc}").into_bytes());
+    }
+    if name == "gemini-env" {
+        let raw = std::str::from_utf8(original.unwrap_or_default())
+            .map_err(|_| io::Error::other("expected UTF-8 .env"))?;
+        let mut lines: Vec<String> = raw
+            .lines()
+            .filter(|l| {
+                let t = l.trim();
+                !t.starts_with("GOOGLE_GEMINI_BASE_URL=") && !t.starts_with("GEMINI_API_KEY=")
+            })
+            .map(str::to_owned)
+            .collect();
+        lines.push(format!("GOOGLE_GEMINI_BASE_URL={base}"));
+        if target.is_some() {
+            let has_key = raw.lines().any(|l| {
+                l.trim()
+                    .strip_prefix("GEMINI_API_KEY=")
+                    .is_some_and(|v| !v.trim().is_empty())
+            });
+            if has_key {
+                if let Some(line) = raw
+                    .lines()
+                    .find(|l| l.trim().starts_with("GEMINI_API_KEY="))
+                {
+                    lines.push(line.to_owned());
+                }
+            } else {
+                lines.push("GEMINI_API_KEY=magpie-rust-local".into());
+            }
+        }
+        let mut out = lines.join("\n");
+        out.push('\n');
+        return Ok(out.into_bytes());
     }
     let slice = original
         .filter(|b| !b.iter().all(u8::is_ascii_whitespace))
         .unwrap_or(b"{}");
     let mut doc: Value = serde_json::from_slice(slice)?;
+    let claude_has_cred = doc.get("env").and_then(Value::as_object).is_some_and(|e| {
+        e.contains_key("ANTHROPIC_API_KEY") || e.contains_key("ANTHROPIC_AUTH_TOKEN")
+    });
     let mut set = |keys: &[&str], value: Value| -> io::Result<()> {
         let mut node = &mut doc;
         for k in keys {
@@ -115,13 +158,42 @@ model_provider = "kestrel"
         set(&["env", "ANTHROPIC_BASE_URL"], json!(base))?;
         if let Some(m) = target {
             set(&["env", "ANTHROPIC_MODEL"], json!(m))?;
+            set(
+                &["env", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"],
+                json!("1"),
+            )?;
+            if !claude_has_cred {
+                set(&["env", "ANTHROPIC_AUTH_TOKEN"], json!("magpie-rust-local"))?;
+            }
+            let lower = m.to_ascii_lowercase();
+            let recognized_claude = lower.contains("claude-");
+            if !recognized_claude {
+                set(&["env", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"], json!("200000"))?;
+                let behaves_as = if lower.contains("haiku") {
+                    "claude-haiku-4-5"
+                } else if lower.contains("sonnet") {
+                    "claude-sonnet-4-6"
+                } else {
+                    "claude-opus-5-5"
+                };
+                set(
+                    &["modelPicker", "options"],
+                    json!([{
+                        "model": m,
+                        "label": m,
+                        "description": "Magpie-Rust gateway route",
+                        "behavesAs": behaves_as,
+                    }]),
+                )?;
+            }
         }
     } else if name == "gemini" {
-        set(&["env", "GEMINI_API_BASE_URL"], json!(base))?;
-        set(&["env", "OPENAI_BASE_URL"], json!(format!("{base}/v1")))?;
+        set(
+            &["security", "auth", "selectedType"],
+            json!("gemini-api-key"),
+        )?;
         if let Some(m) = target {
-            set(&["env", "GEMINI_MODEL"], json!(m))?;
-            set(&["model"], json!(m))?;
+            set(&["model", "name"], json!(m))?;
         }
     } else {
         for provider in ["openai", "anthropic"] {
@@ -132,16 +204,23 @@ model_provider = "kestrel"
         }
         if let Some(m) = target {
             set(
-                &["provider", "kestrel", "npm"],
+                &["provider", "magpie-rust", "npm"],
                 json!("@ai-sdk/openai-compatible"),
             )?;
-            set(&["provider", "kestrel", "name"], json!("Magpie-Rust"))?;
+            set(&["provider", "magpie-rust", "name"], json!("Magpie-Rust"))?;
             set(
-                &["provider", "kestrel", "options", "baseURL"],
+                &["provider", "magpie-rust", "options", "baseURL"],
                 json!(format!("{base}/v1")),
             )?;
-            set(&["provider", "kestrel", "models", m], json!({ "name": m }))?;
-            set(&["model"], json!(format!("kestrel/{m}")))?;
+            set(
+                &["provider", "magpie-rust", "options", "apiKey"],
+                json!("magpie-rust-local"),
+            )?;
+            set(
+                &["provider", "magpie-rust", "models", m],
+                json!({ "name": m }),
+            )?;
+            set(&["model"], json!(format!("magpie-rust/{m}")))?;
         }
     }
     Ok(serde_json::to_vec_pretty(&doc)?)
@@ -158,33 +237,18 @@ struct File {
 }
 impl File {
     fn load(name: &'static str, path: PathBuf) -> io::Result<Self> {
+        let _ = crate::legacy::migrate_client_backup(&path)?;
         let suffix = |s: &str| {
             let mut p = path.as_os_str().to_owned();
             p.push(s);
             PathBuf::from(p)
         };
-        let new_backup = suffix(".magpie-rust.bak");
-        let new_marker = suffix(".magpie-rust.json");
-        let legacy_backup = suffix(".kestrel.bak");
-        let legacy_marker = suffix(".kestrel.json");
-
-        let new_saved = read(&new_backup)?;
-        let new_meta = read(&new_marker)?
+        let backup = suffix(".magpie-rust.bak");
+        let marker = suffix(".magpie-rust.json");
+        let saved = read(&backup)?;
+        let meta = read(&marker)?
             .map(|bytes| serde_json::from_slice(&bytes))
             .transpose()?;
-        let (backup, marker, saved, meta) = if new_saved.is_some() || new_meta.is_some() {
-            (new_backup, new_marker, new_saved, new_meta)
-        } else {
-            let legacy_saved = read(&legacy_backup)?;
-            let legacy_meta = read(&legacy_marker)?
-                .map(|bytes| serde_json::from_slice(&bytes))
-                .transpose()?;
-            if legacy_saved.is_some() || legacy_meta.is_some() {
-                (legacy_backup, legacy_marker, legacy_saved, legacy_meta)
-            } else {
-                (new_backup, new_marker, None, None)
-            }
-        };
         let before = read(&path)?;
         Ok(Self {
             name,
@@ -198,7 +262,7 @@ impl File {
     }
     fn intact(&self) -> bool {
         self.meta.as_ref().is_some_and(|m| {
-            (m["managed"] == "magpie-rust" || m["managed"] == "kestrel")
+            m["managed"] == "magpie-rust"
                 && self
                     .before
                     .as_deref()
@@ -214,7 +278,7 @@ impl File {
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
                 return Err(io::Error::other(
-                    "configuration or backup changed; review .magpie-rust.bak (or legacy .kestrel.bak) before restoring",
+                    "configuration or backup changed; review .magpie-rust.bak before restoring",
                 ));
             }
             if connect && self.meta.as_ref().unwrap()["listen"] != addr.to_string() {
@@ -235,7 +299,7 @@ impl File {
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
                 return Err(io::Error::other(
-                    "configuration or backup changed; review .magpie-rust.bak (or legacy .kestrel.bak) before restoring",
+                    "configuration or backup changed; review .magpie-rust.bak before restoring",
                 ));
             }
             let existed = self.meta.as_ref().unwrap()["existed"] == true;
@@ -425,7 +489,7 @@ fn format_human(data: &Value, mode: Option<bool>, clients_only: bool) -> String 
     out
 }
 
-type ClientPaths = [(&'static str, PathBuf); 4];
+type ClientPaths = [(&'static str, PathBuf); 5];
 
 fn client_files(home: Option<PathBuf>) -> Result<(SocketAddr, ClientPaths), String> {
     let isolated = home.is_some();
@@ -439,10 +503,10 @@ fn client_files(home: Option<PathBuf>) -> Result<(SocketAddr, ClientPaths), Stri
         .or_else(|| var("USERPROFILE"))
         .ok_or("set --home")?;
     let addr = env::var("MAGPIE_RUST_LISTEN")
-        .or_else(|_| env::var("KESTREL_LISTEN"))
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse::<SocketAddr>()
         .map_err(|_| "invalid MAGPIE_RUST_LISTEN")?;
+    let gemini_dir = var("GEMINI_CONFIG_DIR").unwrap_or_else(|| root.join(".gemini"));
     let files = [
         (
             "claude",
@@ -464,14 +528,14 @@ fn client_files(home: Option<PathBuf>) -> Result<(SocketAddr, ClientPaths), Stri
                     .join("opencode/opencode.json")
             }),
         ),
-        (
-            "gemini",
-            var("GEMINI_CONFIG_DIR")
-                .unwrap_or_else(|| root.join(".gemini"))
-                .join("settings.json"),
-        ),
+        ("gemini", gemini_dir.join("settings.json")),
+        ("gemini-env", gemini_dir.join(".env")),
     ];
     Ok((addr, files))
+}
+
+fn matches_client(entry_name: &str, client: &str) -> bool {
+    client == "all" || entry_name == client || (client == "gemini" && entry_name == "gemini-env")
 }
 
 /// Losslessly wires (or re-wires) one agent's config to point at the gateway
@@ -481,12 +545,19 @@ pub fn wire_target(home: Option<PathBuf>, agent: &str, target: &str) -> Result<(
     if !addr.ip().is_loopback() || addr.port() == 0 {
         return Err("wiring requires a fixed loopback address".into());
     }
-    let Some((name, path)) = files.into_iter().find(|(n, _)| *n == agent) else {
+    let matched: Vec<_> = files
+        .into_iter()
+        .filter(|(n, _)| matches_client(n, agent))
+        .collect();
+    if matched.is_empty() {
         return Err(format!("unknown agent '{agent}'"));
-    };
-    let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
-    file.apply_target(addr, Some(target))
-        .map_err(|e| format!("{name}: {e}"))
+    }
+    for (name, path) in matched {
+        let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
+        file.apply_target(addr, Some(target))
+            .map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Losslessly wires one agent's base URL to the gateway without overriding its
@@ -496,12 +567,19 @@ pub fn wire_passthrough(home: Option<PathBuf>, agent: &str) -> Result<(), String
     if !addr.ip().is_loopback() || addr.port() == 0 {
         return Err("wiring requires a fixed loopback address".into());
     }
-    let Some((name, path)) = files.into_iter().find(|(n, _)| *n == agent) else {
+    let matched: Vec<_> = files
+        .into_iter()
+        .filter(|(n, _)| matches_client(n, agent))
+        .collect();
+    if matched.is_empty() {
         return Err(format!("unknown agent '{agent}'"));
-    };
-    let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
-    file.apply_target(addr, None)
-        .map_err(|e| format!("{name}: {e}"))
+    }
+    for (name, path) in matched {
+        let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
+        file.apply_target(addr, None)
+            .map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(())
 }
 
 pub fn report(
@@ -514,8 +592,7 @@ pub fn report(
     let mut plans = Vec::new();
     for (name, path) in files {
         if let Some((client, _)) = &action
-            && client.client != "all"
-            && client.client != name
+            && !matches_client(name, &client.client)
         {
             continue;
         }
@@ -528,11 +605,12 @@ pub fn report(
                 .and_then(|b| std::str::from_utf8(b).ok())
                 .and_then(|s| s.parse::<toml_edit::DocumentMut>().ok())
                 .is_some_and(|d| {
-                    d.get("model_provider")
-                        .is_some_and(|p| p.as_str() != Some("openai"))
+                    d.get("model_provider").is_some_and(|p| {
+                        p.as_str() != Some("openai") && p.as_str() != Some("magpie-rust")
+                    })
                 })
         {
-            report["launch"] = json!("codex --profile kestrel");
+            report["launch"] = json!("codex --profile magpie-rust");
         }
         if let Some((_, connect)) = &action {
             if *connect && (!addr.ip().is_loopback() || addr.port() == 0) {
@@ -544,8 +622,10 @@ pub fn report(
             {
                 plans.push((file, *connect, data));
             }
-            report["clients"][name] = json!(connect);
-        } else {
+            if name != "gemini-env" {
+                report["clients"][name] = json!(connect);
+            }
+        } else if name != "gemini-env" {
             let active = file.intact() && file.meta.as_ref().unwrap()["listen"] == addr.to_string();
             report["clients"][name] = json!(active);
             if !active {

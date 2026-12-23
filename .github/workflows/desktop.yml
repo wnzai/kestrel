@@ -58,13 +58,13 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
               print(f"RUSTFLAGS=--remap-path-prefix={Path.home()}=/build --remap-path-prefix={Path.cwd()}=/src", file=env)
 
-      - name: Build the kestrel sidecar
+      - name: Build the magpie-rust sidecar
         shell: bash
         run: |
           cargo build --release --locked --target ${{ matrix.target }}
           mkdir -p app/src-tauri/binaries
           ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
-          cp "target/${{ matrix.target }}/release/kestrel$ext" "app/src-tauri/binaries/kestrel-${{ matrix.target }}$ext"
+          cp "target/${{ matrix.target }}/release/magpie-rust$ext" "app/src-tauri/binaries/magpie-rust-${{ matrix.target }}$ext"
 
       - name: Frontend tests and build
         working-directory: app
@@ -82,7 +82,7 @@ jobs:
         working-directory: app/src-tauri
         shell: bash
         env:
-          KESTREL_BIN: ${{ github.workspace }}/target/${{ matrix.target }}/release/kestrel${{ runner.os == 'Windows' && '.exe' || '' }}
+          MAGPIE_RUST_BIN: ${{ github.workspace }}/target/${{ matrix.target }}/release/magpie-rust${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked

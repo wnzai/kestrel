@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 80" width="300" height="80" role="img" aria-labelledby="t">
-  <title id="t">Kestrel</title>
+  <title id="t">Magpie-Rust</title>
   <g transform="translate(4 4) scale(1.125)">
     <rect width="64" height="64" rx="14" fill="#1C2733"/>
     <path d="M30 24 L4 12 L9 22 L25 34 Z" fill="#D9622B"/>
@@ -11,6 +11,6 @@
     <circle cx="33.6" cy="19" r="1.2" fill="#1C2733"/>
     <rect x="11" y="50" width="42" height="5" rx="2.5" fill="#F5E6CF"/>
   </g>
-  <text fill="#C4521F" x="92" y="55" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="700" letter-spacing="-0.5">kestrel</text>
+  <text fill="#C4521F" x="92" y="55" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.5">magpie-rust</text>
   <rect x="94" y="64" width="40" height="4" rx="2" fill="#7E93A8"/>
 </svg>

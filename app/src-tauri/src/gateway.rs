@@ -1,5 +1,5 @@
-//! Runs the bundled `kestrel` binary: `kestrel init` for setup and a child
-//! `kestrel serve` process the app starts and stops.
+//! Runs the bundled `magpie-rust` binary: `magpie-rust init` for setup and a child
+//! `magpie-rust serve` process the app starts and stops.
 
 use std::{
     io::{BufRead, BufReader},
@@ -24,16 +24,16 @@ pub struct Gateway {
     last_error: Arc<Mutex<Option<String>>>,
 }
 
-/// Finds the `kestrel` executable: `$KESTREL_BIN`, then next to this app's
+/// Finds the `magpie-rust` executable: `$MAGPIE_RUST_BIN`, then next to this app's
 /// executable (where Tauri puts the sidecar), then on `PATH`.
-pub fn kestrel_binary() -> PathBuf {
-    if let Some(path) = std::env::var_os("KESTREL_BIN").filter(|p| !p.is_empty()) {
+pub fn magpie_binary() -> PathBuf {
+    if let Some(path) = std::env::var_os("MAGPIE_RUST_BIN").filter(|p| !p.is_empty()) {
         return path.into();
     }
     let name = if cfg!(windows) {
-        "kestrel.exe"
+        "magpie-rust.exe"
     } else {
-        "kestrel"
+        "magpie-rust"
     };
     if let Some(dir) = std::env::current_exe()
         .ok()
@@ -61,7 +61,7 @@ fn command(binary: &Path) -> Command {
     Command::new(binary)
 }
 
-/// Runs `kestrel init`, overwriting earlier files. Returns the config path.
+/// Runs `magpie-rust init`, overwriting earlier files. Returns the config path.
 pub fn init(
     binary: &Path,
     config: &Path,
@@ -70,7 +70,7 @@ pub fn init(
     model: &str,
 ) -> Result<String, String> {
     let output = command(binary)
-        .env("KESTREL_CONFIG", config)
+        .env("MAGPIE_RUST_CONFIG", config)
         .args([
             "init",
             "--force",
@@ -93,7 +93,6 @@ pub fn init(
 fn clean(stderr: &str) -> String {
     let text = stderr.trim();
     text.strip_prefix("magpie-rust: ")
-        .or_else(|| text.strip_prefix("kestrel: "))
         .unwrap_or(text)
         .to_owned()
 }
@@ -106,7 +105,7 @@ impl Gateway {
         {
             let mut error = self.last_error.lock().expect("error lock poisoned");
             if error.is_none() {
-                *error = Some(format!("kestrel exited with {status}"));
+                *error = Some(format!("magpie-rust exited with {status}"));
             }
             *child = None;
         }
@@ -117,7 +116,7 @@ impl Gateway {
         }
     }
 
-    /// Starts `kestrel serve` with the config file and waits for its
+    /// Starts `magpie-rust serve` with the config file and waits for its
     /// `listening` event (or its startup error) for up to 5 s.
     pub fn start(&self, binary: &Path, config: &Path) -> GatewayState {
         if self.state().running {
@@ -125,7 +124,7 @@ impl Gateway {
         }
         *self.last_error.lock().expect("error lock poisoned") = None;
         let spawned = command(binary)
-            .env("KESTREL_CONFIG", config)
+            .env("MAGPIE_RUST_CONFIG", config)
             .arg("serve")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -155,7 +154,7 @@ impl Gateway {
                     }
                 } else if let Some(sender) = ready.take() {
                     let _ = sender.send(Err(clean(&line)));
-                } else if line.starts_with("magpie-rust: ") || line.starts_with("kestrel: ") {
+                } else if line.starts_with("magpie-rust: ") {
                     *last_error.lock().expect("error lock poisoned") = Some(clean(&line));
                 }
             }
@@ -173,7 +172,7 @@ impl Gateway {
                 let _ = process.kill();
                 let _ = process.wait();
                 *self.last_error.lock().expect("error lock poisoned") =
-                    Some("kestrel did not report a listening address within 5 s".into());
+                    Some("magpie-rust did not report a listening address within 5 s".into());
             }
         }
         self.state()
@@ -188,7 +187,7 @@ impl Gateway {
         self.state()
     }
 
-    /// Fetches `/kestrel/status` from the running gateway.
+    /// Fetches `/api/status` from the running gateway.
     pub fn status(&self) -> Result<Option<serde_json::Value>, String> {
         let Some(address) = self.state().address else {
             return Ok(None);
@@ -199,7 +198,7 @@ impl Gateway {
             .build()
             .into();
         let mut response = agent
-            .get(format!("http://{address}/kestrel/status"))
+            .get(format!("http://{address}/api/status"))
             .call()
             .map_err(|err| format!("status request failed: {err}"))?;
         let text = response
@@ -227,7 +226,7 @@ pub fn wiring(
     client: &str,
 ) -> Result<serde_json::Value, String> {
     let mut cmd = command(binary);
-    cmd.env("KESTREL_CONFIG", config);
+    cmd.env("MAGPIE_RUST_CONFIG", config);
     if let Some(home) = home {
         cmd.arg("--home").arg(home);
     }
@@ -269,7 +268,7 @@ pub fn diagnose(
     routes: &std::collections::BTreeMap<String, String>,
 ) -> Result<serde_json::Value, String> {
     let mut cmd = command(binary);
-    cmd.env("KESTREL_CONFIG", config)
+    cmd.env("MAGPIE_RUST_CONFIG", config)
         .arg("doctor")
         .arg("--preview")
         .arg("--json");
@@ -287,7 +286,7 @@ pub fn configure(
     routes: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
     let mut cmd = command(binary);
-    cmd.env("KESTREL_CONFIG", config).arg("configure");
+    cmd.env("MAGPIE_RUST_CONFIG", config).arg("configure");
     add_routes(&mut cmd, routes);
     let output = cmd.output().map_err(|e| e.to_string())?;
     if !output.status.success() {

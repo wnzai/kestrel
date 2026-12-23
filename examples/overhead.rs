@@ -1,17 +1,17 @@
-//! Measures Kestrel's own overhead against a local mock upstream.
+//! Measures Magpie-Rust's own overhead against a local mock upstream.
 //!
 //! ```sh
 //! cargo build --release --locked
-//! cargo run --release --locked --example overhead -- target/release/kestrel
+//! cargo run --release --locked --example overhead -- target/release/magpie-rust
 //! ```
 //!
 //! The mock answers instantly, so every extra microsecond comes from the extra
-//! hop through Kestrel. Each scenario runs the same requests straight at the
-//! mock and then through Kestrel, and reports both sides.
+//! hop through Magpie-Rust. Each scenario runs the same requests straight at the
+//! mock and then through Magpie-Rust, and reports both sides.
 //!
-//! Latency runs against Kestrel with default settings. The throughput run uses
+//! Latency runs against Magpie-Rust with default settings. The throughput run uses
 //! `--duplicate-window-ms 0`: with defaults, the duplicate tracker holds 4096
-//! distinct requests per 2 s window, so above ~2048 distinct req/s Kestrel
+//! distinct requests per 2 s window, so above ~2048 distinct req/s Magpie-Rust
 //! rejects with `duplicate_tracker_capacity` by design.
 
 use std::{
@@ -159,7 +159,7 @@ fn rss_kib(pid: u32) -> u64 {
 async fn main() {
     let binary = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "target/release/kestrel".into());
+        .unwrap_or_else(|| "target/release/magpie-rust".into());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -179,7 +179,7 @@ async fn main() {
         .build()
         .unwrap();
     println!(
-        "kestrel {binary}, {SERIAL} serial requests after {WARMUP} warm-up, then {CONCURRENCY} concurrent for {LOAD_SECS}s"
+        "magpie-rust {binary}, {SERIAL} serial requests after {WARMUP} warm-up, then {CONCURRENCY} concurrent for {LOAD_SECS}s"
     );
     println!(
         "{:<28} {:>10} {:>10} {:>10} {:>10} {:>12} {:>12}",
@@ -206,7 +206,7 @@ async fn main() {
         );
     }
     println!(
-        "kestrel RSS: {:.1} MiB idle, {:.1} MiB after load",
+        "magpie-rust RSS: {:.1} MiB idle, {:.1} MiB after load",
         idle as f64 / 1024.0,
         peak.max(rss_kib(pid)).max(rss_kib(load_pid)) as f64 / 1024.0
     );
@@ -218,7 +218,7 @@ async fn start(
     extra: &[&str],
 ) -> (tokio::process::Child, String, u32) {
     let mut child = Command::new(binary)
-        .env("KESTREL_CONFIG", "/nonexistent/kestrel.env")
+        .env("MAGPIE_RUST_CONFIG", "/nonexistent/magpie-rust.env")
         .args(["serve", "--listen", "127.0.0.1:0", "--upstream", upstream])
         .args(extra)
         .stderr(Stdio::piped())

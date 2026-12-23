@@ -46,7 +46,7 @@ class Pairing:
     def valid(self, cookie, revoke=False):
         with self.lock:
             if self.session and time.monotonic() < self.deadline and secrets.compare_digest(
-                    cookie.encode(), ("__Host-kestrel=" + self.session).encode()):
+                    cookie.encode(), ("__Host-magpie=" + self.session).encode()):
                 if revoke:
                     self.session = None
                 return True
@@ -54,7 +54,7 @@ class Pairing:
 
 
 def change_gate(directory, action):
-    path = directory / "kestrel.gate"
+    path = directory / "magpie-rust.gate"
     mode = {"/pause": "paused", "/resume": "active", "/trip": "open"}[action]
     epoch = int(path.read_text().split()[1])
     if action == "/trip":
@@ -68,7 +68,7 @@ def change_gate(directory, action):
 def snapshot(port, directory=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
-        conn.request("GET", "/kestrel/status")
+        conn.request("GET", "/api/status")
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError()
@@ -101,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         if session:
-            self.send_header("Set-Cookie", f"__Host-kestrel={session}; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Strict")
+            self.send_header("Set-Cookie", f"__Host-magpie={session}; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Strict")
         self.end_headers()
         self.wfile.write(data)
 
@@ -159,8 +159,8 @@ if __name__ == "__main__":
         server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         server.socket.settimeout(5)
         server.directory = args.control_dir
-        if server.directory and not (server.directory / "kestrel.gate").is_file():
-            parser.error("initialize kestrel.gate in the private control directory first")
+        if server.directory and not (server.directory / "magpie-rust.gate").is_file():
+            parser.error("initialize magpie-rust.gate in the private control directory first")
         server.actions = threading.Lock()
         server.gateway = args.gateway
         server.origin = f"https://{args.bind}:{server.server_port}"

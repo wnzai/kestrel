@@ -1,16 +1,16 @@
-"""Records a real Kestrel session and writes it as an animated SVG terminal.
+"""Records a real Magpie-Rust session and writes it as an animated SVG terminal.
 
-Runs headless, without opening a window: a local mock upstream, `kestrel init`,
-`kestrel serve`, one forwarded request, one over-budget request, and /healthz.
+Runs headless, without opening a window: a local mock upstream, `magpie-rust init`,
+`magpie-rust serve`, one forwarded request, one over-budget request, and /healthz.
 Every line shown is the program's real output; only temp paths are shortened to ~.
 
-Usage: python3 -I scripts/brand/demo.py target/release/kestrel assets/demo.svg
+Usage: python3 -I scripts/brand/demo.py target/release/magpie-rust assets/demo.svg
 """
 import html, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 binary, out = os.path.abspath(sys.argv[1]), sys.argv[2]
-home = tempfile.mkdtemp(prefix="kestrel-demo-")
+home = tempfile.mkdtemp(prefix="magpie-rust-demo-")
 
 
 class Mock(BaseHTTPRequestHandler):
@@ -52,12 +52,12 @@ def run(display, args):
     frames.append((display, clean(result.stdout + result.stderr).rstrip("\n").splitlines()))
 
 
-run("kestrel init --upstream http://127.0.0.1:8080",
+run("magpie-rust init --upstream http://127.0.0.1:8080",
     [binary, "init", "--upstream", upstream, "--listen", listen])
 serve = subprocess.Popen([binary, "serve", "--max-request-bytes", "2048"], env=env,
                          stderr=subprocess.PIPE, text=True)
 ready = json.loads(serve.stderr.readline())
-frames.append(("kestrel serve --max-request-bytes 2048", [clean(ready["message"])]))
+frames.append(("magpie-rust serve --max-request-bytes 2048", [clean(ready["message"])]))
 
 
 def curl(display, body):
@@ -125,8 +125,8 @@ for index, (kind, text, step) in enumerate(rows):
     else:
         body.append(f'<text class="s{step} {kind}" x="{X0}" y="{y}" xml:space="preserve">{html.escape(text)}</text>')
 svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}" width="{WIDTH}" height="{height}" role="img" aria-labelledby="t d">
-<title id="t">Kestrel terminal demo</title>
-<desc id="d">A recorded session: kestrel init writes the config, kestrel serve starts on 127.0.0.1:8787, a request is forwarded with HTTP 200, an over-budget request is stopped with HTTP 400 and a message naming --max-request-bytes, and /healthz returns ok.</desc>
+<title id="t">Magpie-Rust terminal demo</title>
+<desc id="d">A recorded session: magpie-rust init writes the config, magpie-rust serve starts on 127.0.0.1:8787, a request is forwarded with HTTP 200, an over-budget request is stopped with HTTP 400 and a message naming --max-request-bytes, and /healthz returns ok.</desc>
 <style>
 text{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;fill:#D5DCE3}}
 .p{{fill:#EE8A4E;font-weight:700}}.c{{fill:#F5E6CF;font-weight:600}}.err{{fill:#FF7B72}}
@@ -136,7 +136,7 @@ text{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size
 <rect width="{WIDTH}" height="{height}" rx="12" fill="#0F1620"/>
 <rect width="{WIDTH}" height="34" rx="12" fill="#17212C"/><rect y="22" width="{WIDTH}" height="12" fill="#17212C"/>
 <circle cx="22" cy="17" r="6" fill="#FF5F57"/><circle cx="42" cy="17" r="6" fill="#FEBC2E"/><circle cx="62" cy="17" r="6" fill="#28C840"/>
-<text x="{WIDTH // 2}" y="22" text-anchor="middle" style="fill:#A9B4BF;font-size:12.5px">kestrel — recorded with scripts/brand/demo.py</text>
+<text x="{WIDTH // 2}" y="22" text-anchor="middle" style="fill:#A9B4BF;font-size:12.5px">magpie-rust — recorded with scripts/brand/demo.py</text>
 {chr(10).join(body)}
 </svg>
 '''

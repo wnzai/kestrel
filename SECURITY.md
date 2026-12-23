@@ -19,12 +19,12 @@ the latest stable release and state whether older releases are also affected.
 
 - The CLI listens on `127.0.0.1:8787` by default. Desktop restricts listening
   to loopback (`127.0.0.1` or `::1`). The CLI can override the bind address.
-  Kestrel has no built-in client authentication or TLS termination. Keep it
+  Magpie-Rust has no built-in client authentication or TLS termination. Keep it
   local unless you provide access controls and transport protection.
 - Any local process able to reach the gateway can make requests. The status
   API requires both a loopback peer and a loopback Host header. It exposes
   operational metadata including paths and upstream settings.
-- Clients supply `Authorization` and `x-api-key`. Kestrel forwards them
+- Clients supply `Authorization` and `x-api-key`. Magpie-Rust forwards them
   unchanged to each attempted upstream and does not save those headers in
   configuration files or logs. Check the destination before connecting.
   Use HTTPS for remote upstreams. Keep keys out of URLs and shell history.
@@ -44,7 +44,7 @@ that cannot safely be repeated.
 
 `connect` backs up the full client configuration before replacing a file.
 A pre-existing inline secret will also be present in its local
-`.kestrel.bak`. Protect these files like the originals and never attach
+`.magpie-rust.bak`. Protect these files like the originals and never attach
 them to a bug report. Keep credentials in the client's own secret store.
 
 ## Download verification

@@ -1,4 +1,4 @@
-# Contributing to Kestrel
+# Contributing to Magpie-Rust
 
 Start with the [architecture](docs/architecture.md) and
 [support matrix](docs/support-matrix.md). For security concerns, follow
@@ -15,30 +15,30 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
-./target/release/kestrel --version
+./target/release/magpie-rust --version
 ```
 
 After fetching dependencies you can add `--offline` to Cargo commands.
 For changes to the request path, reproduce the [benchmark](README.md#overhead)
 and report hardware, settings and the direct baseline.
 
-## Test Kestrel Desktop without opening a window
+## Test Magpie-Rust Desktop without opening a window
 
 Use Node.js 22, npm, the native Tauri 2 build tools for your platform and
 Chrome or Chromium. See the [desktop workflow](.github/workflows/desktop.yml)
 for Linux packages and the platform-specific bundle targets. The following
 commands use a POSIX shell, including Git Bash on Windows. Build the gateway
 above first. The target-qualified copy supplies the bundled CLI. Setting
-`KESTREL_BIN` ensures the integration tests exercise the real executable.
+`MAGPIE_RUST_BIN` ensures the integration tests exercise the real executable.
 
 ```sh
 host=$(rustc -vV | sed -n 's/^host: //p')
 ext=""
 case "$host" in *windows*) ext=.exe ;; esac
-export KESTREL_BIN="$(pwd)/target/release/kestrel$ext"
-test -x "$KESTREL_BIN" || exit 1
+export MAGPIE_RUST_BIN="$(pwd)/target/release/magpie-rust$ext"
+test -x "$MAGPIE_RUST_BIN" || exit 1
 mkdir -p app/src-tauri/binaries
-cp "$KESTREL_BIN" "app/src-tauri/binaries/kestrel-$host$ext"
+cp "$MAGPIE_RUST_BIN" "app/src-tauri/binaries/magpie-rust-$host$ext"
 cd app
 npm ci
 npm test

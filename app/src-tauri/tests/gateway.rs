@@ -1,5 +1,5 @@
-//! Drives the real `kestrel` binary the way the app does: init, start,
-//! status, stop. Set KESTREL_BIN to the binary; the test is skipped (and says
+//! Drives the real `magpie-rust` binary the way the app does: init, start,
+//! status, stop. Set MAGPIE_RUST_BIN to the binary; the test is skipped (and says
 //! so) when it is not built.
 
 use std::{
@@ -9,26 +9,28 @@ use std::{
     thread,
 };
 
-use kestrel_desktop::{
+use magpie_rust_desktop::{
     config,
     gateway::{self, Gateway},
 };
 
 fn binary() -> Option<PathBuf> {
-    let path = std::env::var_os("KESTREL_BIN")
+    let path = std::env::var_os("MAGPIE_RUST_BIN")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             let name = if cfg!(windows) {
-                "kestrel.exe"
+                "magpie-rust.exe"
             } else {
-                "kestrel"
+                "magpie-rust"
             };
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../target/release")
                 .join(name)
         });
     path.is_file().then_some(path).or_else(|| {
-        eprintln!("skipping: build kestrel first (cargo build --release) or set KESTREL_BIN");
+        eprintln!(
+            "skipping: build magpie-rust first (cargo build --release) or set MAGPIE_RUST_BIN"
+        );
         None
     })
 }
@@ -64,7 +66,7 @@ fn free_port() -> String {
 fn init_start_status_stop_round_trip() {
     let Some(binary) = binary() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("kestrel.env");
+    let path = dir.path().join("magpie-rust.env");
     let upstream = mock_upstream();
     let listen = free_port();
 
@@ -90,7 +92,7 @@ fn init_start_status_stop_round_trip() {
         .into();
     let response = agent
         .post(format!("http://{listen}/v1/chat/completions"))
-        .header("x-kestrel-task-id", "desktop-test")
+        .header("x-magpie-task-id", "desktop-test")
         .header("authorization", "Bearer sk-desktop-secret")
         .send("{}")
         .unwrap();
@@ -112,7 +114,7 @@ fn init_start_status_stop_round_trip() {
 fn start_reports_port_in_use_and_bad_upstream() {
     let Some(binary) = binary() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("kestrel.env");
+    let path = dir.path().join("magpie-rust.env");
     let busy = TcpListener::bind("127.0.0.1:0").unwrap();
     let listen = busy.local_addr().unwrap().to_string();
     gateway::init(&binary, &path, "http://127.0.0.1:9", &listen, "m").unwrap();
@@ -134,7 +136,7 @@ fn client_overrides_round_trip_with_isolated_home() {
     let Some(binary) = binary() else { return };
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    let path = home.join(".config/kestrel/kestrel.env");
+    let path = home.join(".config/magpie-rust/magpie-rust.env");
     let codex = home.join(".codex/config.toml");
     std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
     let original = "# keep this\nmodel = \"original\"\nmodel_reasoning_effort = \"high\"\n";
@@ -160,7 +162,7 @@ fn client_overrides_round_trip_with_isolated_home() {
 fn saving_can_clear_route_overrides() {
     let Some(binary) = binary() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("kestrel.env");
+    let config = dir.path().join("magpie-rust.env");
     let listen = free_port();
     gateway::init(&binary, &config, "http://127.0.0.1:9", &listen, "m").unwrap();
     let mut routes = std::collections::BTreeMap::from([

@@ -16,7 +16,7 @@ class Security(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor() as pool:
             sessions = list(filter(None, pool.map(p.exchange, [token] * 20)))
         self.assertEqual(len(sessions), 1)
-        cookie = "__Host-kestrel=" + sessions[0]
+        cookie = "__Host-magpie=" + sessions[0]
         self.assertFalse(p.valid(token.decode()))
         self.assertTrue(p.valid(cookie, True))
         self.assertFalse(p.valid(cookie))
@@ -38,7 +38,7 @@ if __name__ == "__main__":
         import tempfile
         tmp = tempfile.TemporaryDirectory()
         server.directory = c.Path(tmp.name)
-        gate = server.directory / "kestrel.gate"
+        gate = server.directory / "magpie-rust.gate"
         gate.write_text("active 0")
         server.actions = c.threading.Lock()
         server.gateway = 0

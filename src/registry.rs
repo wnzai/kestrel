@@ -1,6 +1,6 @@
 //! Multi-provider pool, routing groups, agent bindings, and named scene profiles.
 //!
-//! Stored in `magpie.json` next to `kestrel.env` so `--home` and `KESTREL_CONFIG`
+//! Stored in `magpie.json` next to `magpie-rust.env` so `--home` and `MAGPIE_RUST_CONFIG`
 //! isolate everything automatically. Inline API keys are never exposed in
 //! status endpoints, CLI listings, or stderr logs.
 
@@ -589,7 +589,8 @@ pub fn preset(name: &str) -> Option<(Protocol, &'static str)> {
 pub fn validate_name(kind: &str, name: &str) -> Result<(), String> {
     if name.is_empty()
         || name.len() > 64
-        || matches!(name, "group" | "all" | "kestrel" | "magpie")
+        || matches!(name, "group" | "all" | "magpie" | "magpie-rust")
+        || crate::legacy::is_legacy_reserved_name(name)
         || !name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
@@ -846,10 +847,8 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                 return Ok(());
             }
             if items.is_empty() {
-                if let Ok(legacy) = std::env::var("MAGPIE_RUST_UPSTREAM")
-                    .or_else(|_| std::env::var("KESTREL_UPSTREAM"))
-                {
-                    println!("No named providers configured yet (using legacy upstream {legacy}).");
+                if let Ok(legacy) = std::env::var("MAGPIE_RUST_UPSTREAM") {
+                    println!("No named providers configured yet (using single-upstream {legacy}).");
                     println!(
                         "Add one with: magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY"
                     );

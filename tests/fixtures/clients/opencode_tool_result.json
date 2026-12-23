@@ -35,7 +35,7 @@
    {
     "role": "tool",
     "tool_call_id": "call_1",
-    "content": "<path>/work/project/hello.txt</path>\n<type>file</type>\n<content>\n1: kestrel-fixture-content-7f3a\n\n(End of file - total 1 lines)\n</content>"
+    "content": "<path>/work/project/hello.txt</path>\n<type>file</type>\n<content>\n1: magpie-fixture-content-7f3a\n\n(End of file - total 1 lines)\n</content>"
    }
   ],
   "tools": [

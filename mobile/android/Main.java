@@ -119,7 +119,7 @@ public class Main extends Activity {
             if (code != (action.equals("status") ? 200 : 204)) throw new IOException();
             if (action.equals("pair")) {
                 String raw = conn.getHeaderField("Set-Cookie");
-                if (raw == null || !raw.split(";")[0].matches("__Host-kestrel=[a-zA-Z0-9_-]{43}")) throw new IOException();
+                if (raw == null || !raw.split(";")[0].matches("__Host-magpie=[a-zA-Z0-9_-]{43}")) throw new IOException();
                 cookie = raw.split(";")[0];
             }
             if (!action.equals("status")) return null;

@@ -27,12 +27,12 @@ impl Routes {
             ("OPENAI_UPSTREAM", &self.openai_upstream),
         ] {
             if let Some(url) = url {
-                out.push_str(&format!("KESTREL_{key}={url}\n"));
+                out.push_str(&format!("MAGPIE_RUST_{key}={url}\n"));
             }
         }
         if !self.fallback.is_empty() {
             out.push_str(&format!(
-                "KESTREL_FALLBACK_UPSTREAMS={}\n",
+                "MAGPIE_RUST_FALLBACK_UPSTREAMS={}\n",
                 self.fallback
                     .iter()
                     .map(Url::as_str)

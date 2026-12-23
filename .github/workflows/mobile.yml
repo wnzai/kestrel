@@ -17,7 +17,7 @@ jobs:
           CHROME="$(command -v google-chrome)" node tests/mobile.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: kestrel-pwa
+          name: magpie-rust-pwa
           path: |
             mobile/web
             mobile/companion.py
@@ -32,6 +32,6 @@ jobs:
       - run: bash mobile/android/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: kestrel-android-companion
-          path: mobile/android/kestrel-debug.apk
+          name: magpie-rust-android-companion
+          path: mobile/android/magpie-rust-debug.apk
           if-no-files-found: error

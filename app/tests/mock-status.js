@@ -1,9 +1,9 @@
 // Mock backend state used by unit tests and screenshots. Shapes match
-// GET /api/status (alias /kestrel/status) from the magpie-rust gateway.
+// GET /api/status from the magpie-rust gateway.
 const now = Date.UTC(2026, 11, 22, 9, 30, 0);
 
 export const mockStatus = {
-  version: "0.7.4",
+  version: "0.8.0",
   upstreams: [
     { url: "https://api.anthropic.com/", reachable:true, connect_ms:24 },
     { url: "https://api.deepseek.com/", reachable:true, connect_ms:32 },

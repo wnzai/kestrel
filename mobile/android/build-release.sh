@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline local release build & signing for Kestrel Companion (io.kestrel.companion).
+# Offline local release build & signing for Magpie-Rust Companion (package ID io.kestrel.companion preserved).
 # Requires JDK 17+, Android SDK 35 (build-tools;35.0.0, platforms;android-35),
 # and the local release keystore (never committed to git or uploaded to CI).
 set -euo pipefail
@@ -15,14 +15,14 @@ if [[ ! -x "$tools/apksigner" || ! -f "$api" ]]; then
   exit 1
 fi
 
-KEYSTORE="${KESTREL_RELEASE_KEYSTORE:-$HOME/Library/Application Support/wnzai-android-signing/kestrel-release.p12}"
-KEY_ALIAS="${KESTREL_RELEASE_KEY_ALIAS:-kestrel-release}"
-KEYCHAIN_SERVICE="${KESTREL_KEYCHAIN_SERVICE:-io.kestrel.companion.android-release-keystore}"
-OUT_DIR="${KESTREL_ANDROID_OUT_DIR:-dist}"
+KEYSTORE="${MAGPIE_RUST_RELEASE_KEYSTORE:-$HOME/Library/Application Support/wnzai-android-signing/kestrel-release.p12}"
+KEY_ALIAS="${MAGPIE_RUST_RELEASE_KEY_ALIAS:-kestrel-release}"
+KEYCHAIN_SERVICE="${MAGPIE_RUST_KEYCHAIN_SERVICE:-io.kestrel.companion.android-release-keystore}"
+OUT_DIR="${MAGPIE_RUST_ANDROID_OUT_DIR:-dist}"
 
 if [[ ! -f "$KEYSTORE" ]]; then
   echo "error: release keystore not found at: $KEYSTORE" >&2
-  echo "Set KESTREL_RELEASE_KEYSTORE to the protected local PKCS12 keystore path." >&2
+  echo "Set MAGPIE_RUST_RELEASE_KEYSTORE to the protected local PKCS12 keystore path." >&2
   exit 1
 fi
 
@@ -41,7 +41,7 @@ fi
 
 work=$(mktemp -d)
 cleanup() {
-  unset KESTREL_KS_PASS 2>/dev/null || true
+  unset MAGPIE_RUST_KS_PASS 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -65,23 +65,23 @@ sign_args=(
   --out "$apk"
 )
 
-if [[ -n "${KESTREL_RELEASE_KS_PASS_FILE:-}" ]]; then
-  if [[ ! -r "$KESTREL_RELEASE_KS_PASS_FILE" ]]; then
-    echo "error: KESTREL_RELEASE_KS_PASS_FILE is not readable" >&2
+if [[ -n "${MAGPIE_RUST_RELEASE_KS_PASS_FILE:-}" ]]; then
+  if [[ ! -r "$MAGPIE_RUST_RELEASE_KS_PASS_FILE" ]]; then
+    echo "error: MAGPIE_RUST_RELEASE_KS_PASS_FILE is not readable" >&2
     exit 1
   fi
-  sign_args+=(--ks-pass "file:$KESTREL_RELEASE_KS_PASS_FILE")
+  sign_args+=(--ks-pass "file:$MAGPIE_RUST_RELEASE_KS_PASS_FILE")
 elif [[ "$(uname -s)" == "Darwin" ]]; then
-  KESTREL_KS_PASS=$(/usr/bin/security find-generic-password -a "$KEY_ALIAS" -s "$KEYCHAIN_SERVICE" -w)
-  export KESTREL_KS_PASS
-  sign_args+=(--ks-pass "env:KESTREL_KS_PASS")
+  MAGPIE_RUST_KS_PASS=$(/usr/bin/security find-generic-password -a "$KEY_ALIAS" -s "$KEYCHAIN_SERVICE" -w)
+  export MAGPIE_RUST_KS_PASS
+  sign_args+=(--ks-pass "env:MAGPIE_RUST_KS_PASS")
 else
-  echo "error: set KESTREL_RELEASE_KS_PASS_FILE on non-macOS systems" >&2
+  echo "error: set MAGPIE_RUST_RELEASE_KS_PASS_FILE on non-macOS systems" >&2
   exit 1
 fi
 
 "$tools/apksigner" "${sign_args[@]}" "$work/aligned.apk"
-unset KESTREL_KS_PASS
+unset MAGPIE_RUST_KS_PASS
 
 verify_out=$("$tools/apksigner" verify --verbose --print-certs "$apk")
 printf '%s\n' "$verify_out"

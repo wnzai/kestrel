@@ -1,4 +1,4 @@
-//! Read-only local status for dashboards: `GET /kestrel/status`.
+//! Read-only local status for dashboards: `GET /api/status`.
 //!
 //! Only answers peers on a loopback address with a loopback `Host` header, so
 //! another machine (or a web page using DNS rebinding) cannot read it. It
@@ -25,7 +25,7 @@ use crate::Gateway;
 /// Requests kept for `recent_requests`, newest last.
 pub const RECENT: usize = 200;
 
-/// Marks a response Kestrel produced itself, so the request log can tell a
+/// Marks a response Magpie-Rust produced itself, so the request log can tell a
 /// block from an upstream answer.
 #[derive(Clone, Copy)]
 pub struct Rejected(pub &'static str);

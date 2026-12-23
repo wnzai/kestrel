@@ -11,15 +11,15 @@
 
 **Magpie-Rust 是给 API Key 用户的 `4.7 MiB` 安全带**（**体积缩小 22 倍**、`3.8 MiB` 空闲内存、`+61 µs` p50）。专为 **API Key、按 Key 计费的 coding plan（GLM、Kimi、DeepSeek 等）和本地模型**打造，同时支持**同 Agent 订阅透传**（`magpie-rust claude passthrough`：原样透传自己的订阅请求，叠加防死循环预算、手机急停与可选 `429` 换 API Key）。命令写法对齐 Magpie（`claude`/`codex`/`opencode`/`gemini`、`group`、`save`/`use`、`quota`），支持 `429` 自动换号、跨协议故障转移、`5xx` 默认不重复计费，以及 `.magpie-rust.bak` 配置逐字节还原。*（出于服务条款不做跨 Agent 共享 OAuth 订阅凭证——如需跨 Agent 共享 ChatGPT Pro / Claude Max 订阅，请使用 [yetone/magpie](https://github.com/yetone/magpie)。）*
 
-[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.4) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-4.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.7.4.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-3.8%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.8.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-4.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.8.0.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-3.8%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
-**[🌐 官网](https://wnzai.github.io/magpie-rust/?lang=zh-CN)** · **[🕹️ 在线交互演示](https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-android-v0.7.4-vc14-release.apk)** · **[⭐ 点个 Star](https://github.com/wnzai/magpie-rust)**
+**[🌐 官网](https://wnzai.github.io/magpie-rust/?lang=zh-CN)** · **[🕹️ 在线交互演示](https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-android-v0.8.0-vc15-release.apk)** · **[⭐ 点个 Star](https://github.com/wnzai/magpie-rust)**
 
 [English](README.md) · **简体中文** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
 ```sh
 brew install wnzai/tap/magpie-rust
-# 或：curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.4/scripts/install.sh | sh -s -- v0.7.4
+# 或：curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.8.0/scripts/install.sh | sh -s -- v0.8.0
 ```
 
 ```sh
@@ -46,7 +46,7 @@ magpie-rust up
 
 ### 为什么选 Magpie-Rust
 
-| 对比维度 | 🦀 **Magpie-Rust（`v0.7.4`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7170`）** | 😵 **直连上游 / 手管 Key** |
+| 对比维度 | 🦀 **Magpie-Rust（`v0.8.0`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7170`）** | 😵 **直连上游 / 手管 Key** |
 | :--- | :--- | :--- | :--- |
 | **订阅登录（ChatGPT Pro / Claude Max）** | ◐ 订阅透传（同一 Agent 自己的订阅照常用，叠加安全带与 `429` 换 Key；出于服务条款不做跨 Agent 共享） | ✅ 跨 Agent 共享订阅 | ❌ |
 | **CLI 单二进制（macOS arm64）** | **`4.7 MiB`** 纯 Rust（**缩小 22 倍**） | `104.3 MiB` Go 二进制 | — |
@@ -59,10 +59,10 @@ magpie-rust up
 | **`5xx` 防重复计费保护** | ✅ 默认安全（需 `Idempotency-Key` 或 `--failover-on-5xx`） | 常规重试 | ❌ 取决于客户端 |
 | **按任务防死循环预算** | ✅ 本地 `HTTP 400` + 重复窗口拦截（`X-Magpie-Task-Id`） | ❌ 无内置 | ❌ 死循环悄悄烧账单 |
 | **手机一键急停** | ✅ 局域网 HTTPS PWA + `20.5 KiB` 正式签名 APK → `HTTP 503` | ❌ 无内置 | ❌ 无法远程熔断 |
-| **配置逐字节还原** | ✅ 无损 `.magpie-rust.bak`（兼容还原旧版 `.kestrel.bak`） | 覆盖配置 | ❌ 需手动备份 |
+| **配置逐字节还原** | ✅ 无损 `.magpie-rust.bak` | 覆盖配置 | ❌ 需手动备份 |
 | **适用人群（Who it's for）** | 用 API Key / coding plan（GLM、Kimi、DeepSeek）/ 本地模型，或想给自有订阅套安全带防 `429` 与防烧账单的用户 | 想跨 Agent 共享已登录 ChatGPT Pro / Claude Max / Copilot 订阅的用户 | 单个 Key、低频手动调用 |
 
-<sub>**可复现数据出处：** 二进制与安装包体积来自 `gh release view v0.7.4` 与 `gh api repos/yetone/magpie/releases/latest`（`v0.1.7170`）；延迟与常驻内存来自 Apple M5 上 `v0.5.0` 本机 mock 基准（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
+<sub>**可复现数据出处：** 二进制与安装包体积来自 `gh release view v0.8.0` 与 `gh api repos/yetone/magpie/releases/latest`（`v0.1.7170`）；延迟与常驻内存来自 Apple M5 上 `v0.5.0` 本机 mock 基准（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
 
 ### 一行命令安装
 
@@ -85,23 +85,23 @@ magpie-rust save work && magpie-rust use work
 magpie-rust up && magpie-rust doctor && magpie-rust quota
 ```
 
-支持 macOS arm64 / Linux x86_64。脚本先校验 `.sha256`，再把 `magpie-rust`（以及兼容别名 `kestrel`）安装到 `~/.local/bin`。Windows 请在 Releases 下载 `.zip`。
+支持 macOS arm64 / Linux x86_64。脚本先校验 `.sha256`，再把 `magpie-rust`安装到 `~/.local/bin`。Windows 请在 Releases 下载 `.zip`。
 
 ### 🤖 或者，让 AI Agent 替你装
 
 > 从 github.com/wnzai/magpie-rust 安装 magpie-rust（用 `brew install wnzai/tap/magpie-rust` 或带 checksum 校验的安装脚本），用 `magpie-rust provider add` 添加我的 Provider，创建一个故障转移组，用 `magpie-rust claude group/<name>` 绑定我的 Agent，运行 `magpie-rust up` 和 `magpie-rust doctor`，最后在不产生付费请求的前提下展示 `magpie-rust quota`。
 
-### 下载（v0.7.4）
+### 下载（v0.8.0）
 
 | macOS | Windows | Linux | Android 熔断端 |
 | :---: | :---: | :---: | :---: |
-| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-android-v0.7.4-vc14-release.apk) |
-| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/SHA256SUMS.txt) |
+| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-android-v0.8.0-vc15-release.apk) |
+| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/SHA256SUMS.txt) |
 
 > [!TIP]
 > **macOS 桌面端免隔离一键安装（双击即开，不弹警告、不用右键）：** `curl` 下载不带浏览器 quarantine 属性，用 `--desktop` 直接校验并安装到 `/Applications`（或 `~/Applications`）：
 > ```sh
-> curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.4/scripts/install.sh | sh -s -- --desktop v0.7.4
+> curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.8.0/scripts/install.sh | sh -s -- --desktop v0.8.0
 > ```
 > 如果你是从浏览器下载的 `.dmg`：安装包已做完整 ad-hoc 签名（`codesign --verify --deep --strict` 通过，未做 Apple 公证），首次打开请 **右键 → 打开**，或执行：
 > ```sh
@@ -109,13 +109,13 @@ magpie-rust up && magpie-rust doctor && magpie-rust quota
 > ```
 
 > [!NOTE]
-> **诚实说明：** 官网舞台、GIF 与截图均为模拟或 mock 数据，不会连接你的电脑。开销数据来自 v0.5.0 本机 mock 基线。旧版 `KESTREL_*` 环境变量、`X-Kestrel-Task-Id`、`.kestrel.bak` 备份与 `kestrel` 二进制别名继续保持向后兼容。
+> **诚实说明：** 官网舞台、GIF 与截图均为模拟或 mock 数据，不会连接你的电脑。开销数据来自 v0.5.0 本机 mock 基线。v0.8.0 首次运行时会自动迁移旧版配置与备份，保证 `disconnect` 仍可逐字节还原。
 
 ## 为什么比 [Magpie](https://github.com/yetone/magpie) 做得更少？
 
 Magpie-Rust 原样转发模型名和 /v1/models，不维护容易失步的目录，也不内置插件市场、MCP Hub 或自动分类器。默认只需一个 API，需要时再按协议分流。
 
-桌面端和 CLI 共用接线逻辑。先关闭客户端。接入时逐文件备份到 `.magpie-rust.bak` 并写入 `.magpie-rust.json` 标记（旧版 `.kestrel.bak` 备份同样可无损还原）。断开时原样还原或删除本次新建的文件。若文件被另行修改，需先手动合并。`magpie-rust doctor` 默认输出人可读检查清单（加 `--json` 保留机器格式），检查端口、TCP 延迟和接入状态。用 `--home DIR` 或 `MAGPIE_RUST_HOME`（旧名 `KESTREL_HOME`）隔离环境。
+桌面端和 CLI 共用接线逻辑。先关闭客户端。接入时逐文件备份到 `.magpie-rust.bak` 并写入 `.magpie-rust.json` 标记。断开时原样还原或删除本次新建的文件。若文件被另行修改，需先手动合并。`magpie-rust doctor` 默认输出人可读检查清单（加 `--json` 保留机器格式），检查端口、TCP 延迟和接入状态。用 `--home DIR` 或 `MAGPIE_RUST_HOME`（旧名 `MAGPIE_RUST_HOME`）隔离环境。
 
 ```sh
 magpie-rust init --upstream http://127.0.0.1:8080
@@ -126,16 +126,16 @@ magpie-rust serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream h
 
 `magpie-rust connect <claude|codex|opencode|all>` · `magpie-rust disconnect <claude|codex|opencode|all>` · `magpie-rust doctor --home DIR`
 
-| CLI | 环境变量（兼容旧名 `KESTREL_*`） | API |
+| CLI | 环境变量 | API |
 | --- | --- | --- |
-| `--home` | `MAGPIE_RUST_HOME`（legacy：`KESTREL_HOME`） | 隔离网关与客户端配置目录 |
+| `--home` | `MAGPIE_RUST_HOME` | 隔离网关与客户端配置目录 |
 | `--anthropic-upstream` | `MAGPIE_RUST_ANTHROPIC_UPSTREAM` | /v1/messages |
 | `--openai-upstream` | `MAGPIE_RUST_OPENAI_UPSTREAM` | /v1/responses · /v1/responses/* · /v1/chat/completions · /v1/models |
 | `--fallback` | `MAGPIE_RUST_FALLBACK_UPSTREAMS` | URL,URL |
 | `--anthropic-api-key` | `MAGPIE_RUST_ANTHROPIC_API_KEY` | 仅用于转发至 Anthropic 的独立凭据（仅限 CLI/环境变量，不写入配置文件） |
 | `--openai-api-key` | `MAGPIE_RUST_OPENAI_API_KEY` | 仅用于转发至 OpenAI 的独立凭据（仅限 CLI/环境变量，不写入配置文件） |
 | `--shared-idempotency` | `MAGPIE_RUST_SHARED_IDEMPOTENCY` | 允许携带非空 `Idempotency-Key` 的 POST 请求在 5xx/超时故障时安全切换 |
-| `--failover-on-5xx` | `MAGPIE_RUST_FAILOVER_ON_5XX`（legacy：`KESTREL_FAILOVER_ON_5XX`） | 显式允许路由组在无幂等键时对 5xx/超时执行 POST 故障转移（用户自行承担潜在重复计费风险） |
+| `--failover-on-5xx` | `MAGPIE_RUST_FAILOVER_ON_5XX` | 显式允许路由组在无幂等键时对 5xx/超时执行 POST 故障转移（用户自行承担潜在重复计费风险） |
 
 路由组（`group/<name>`）仅按路径匹配（同协议原样透传 `?beta=true` 等查询串），默认**仅在能确定上游未处理未计费的情况下**自动切换：TCP 连接失败、HTTP `429` 限流、以及 `402`/`422` 明确额度耗尽。对于 `500`/`502`/`503`/`504` 或读超时等无法确认是否已处理的错误，默认**绝不自动重放 POST**（原样返回 5xx 并附带 `x-magpie-failover-skipped` 响应头与 `failover_blocked` 日志）；需要 5xx 切换时可配合 `--shared-idempotency` + 非空 `Idempotency-Key`，或显式开启 `--failover-on-5xx`。流开始后或 HTTP 200 空回复绝不切换。**只配置可信地址。同协议目标会收到原始请求体和 Authorization 或 x-api-key；跨协议桥接与切换绝不会把一家厂商的凭据转发给另一家厂商。无遥测。**
 
@@ -150,12 +150,12 @@ magpie-rust serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream h
   - `POST /bridge/v1/chat/completions`（及路由组 `/v1/chat/completions` → Anthropic）：文本、`image_url`（base64/URL）、PDF `file`、`web_search_options`/`web_search_preview` → `web_search_20250305`、`strict: true` 工具模式与 `response_format`（`json_schema`/`json_object`）降级为 `input_schema` + system 约束、并行工具调用、连续 `tool` 结果合并为 `tool_result`，以及 `reasoning_effort` ↔ `thinking` / `reasoning_content`。
   - `POST /bridge/v1/responses`（及路由组 `/v1/responses` → Anthropic）：文本、`input_image`、PDF `input_file`、`instructions`/前置 `developer`/`system`、`function` 工具（含 `strict: true`）、`text.format`（`json_schema`/`json_object`）、`web_search`/`web_search_preview` → `web_search_20250305`、并行 `function_call`/`function_call_output`、`reasoning.effort` ↔ Anthropic `thinking` → Responses `reasoning` 摘要条目（JSON 与 SSE）、网关本地会话存储（`previous_response_id`、`store: true`、`conversation`，支持 TTL、LRU 上限与可选 `--persist-sessions` 落盘，跨协议时自动展开历史为完整 `messages`），并完整输出 `response.created` → `response.completed`/`response.incomplete` SSE 生命周期。
 - **无法转换时明确拒绝与可见诊断（绝不静默吞掉）：** `/bridge/v1/responses/*` 子资源路径（检索/删除/取消/input_items）、`background: true`、`item_reference`、本地会话库中不存在或已过期的 `previous_response_id`、无对等的服务端工具（`file_search`、`code_interpreter`、`computer_use_preview`、`image_generation`、`mcp`、Anthropic `computer_*`/`bash_*`）、音频块（`audio`/`input_audio`）、无内联数据的 OpenAI 服务端 `file_id` 与未知 `include` 项保持 fail-closed（`400` + `x-should-retry: false`）。当路由组内备援被跳过时，会记录 `candidate_skipped` 日志并在响应头返回 `x-magpie-skipped-targets` 与 `x-magpie-failover-skipped` 说明原因。
-- **跨厂商凭据隔离：** `/bridge/v1/chat/completions` 和 `/bridge/v1/responses` 绝不把 OpenAI 的 `Authorization: Bearer` 发往 Anthropic；必须配置 `--anthropic-api-key`（`KESTREL_ANTHROPIC_API_KEY`）或显式提供 `x-api-key`，否则返回 `401`。独立密钥不会写入 `kestrel.env`，也不会出现在 `/kestrel/status` 或 stderr 日志中。
+- **跨厂商凭据隔离：** `/bridge/v1/chat/completions` 和 `/bridge/v1/responses` 绝不把 OpenAI 的 `Authorization: Bearer` 发往 Anthropic；必须配置 `--anthropic-api-key`（`MAGPIE_RUST_ANTHROPIC_API_KEY`）或显式提供 `x-api-key`，否则返回 `401`。独立密钥不会写入 `magpie-rust.env`，也不会出现在 `/api/status` 或 stderr 日志中。
 - **5xx 幂等保护：** 遇到 `503` 等模糊 5xx 错误时，POST 切换仅在启用 `--shared-idempotency` + 非空 `Idempotency-Key`（或路由组显式开启 `--failover-on-5xx`）时触发。包含有状态或不可转换字段的请求绝不会静默丢弃备援，而是通过日志与响应头明确告知跳过原因。
 
 ```sh
 # 示例：OpenAI 为主，故障时安全跨协议切换到 Anthropic（独立凭据 + 显式幂等）
-KESTREL_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+MAGPIE_RUST_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
 magpie-rust serve \
   --upstream https://api.openai.com \
   --openai-upstream https://api.openai.com \
@@ -163,9 +163,9 @@ magpie-rust serve \
   --shared-idempotency
 ```
 
-`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.7.4 发布说明](docs/releases/v0.7.4.md)
+`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.8.0 发布说明](docs/releases/v0.8.0.md)
 
-另外还返回账号池字段：`providers`（名称、协议、模型、优先级、`enabled`、`api_key_source`，不含密钥本身）、`groups`（策略与有序 `provider/model` 目标）、`profiles` 与 `active_profile`、`agent_routes`（Agent → `provider/model` 或 `group/name`）、`gate`（手机熔断状态）以及 `usage_ledger`（按 Provider / 路由组 / Agent 统计的请求数、429/503 次数、故障转移与 Token）。`/kestrel/status` 作为别名保留。
+另外还返回账号池字段：`providers`（名称、协议、模型、优先级、`enabled`、`api_key_source`，不含密钥本身）、`groups`（策略与有序 `provider/model` 目标）、`profiles` 与 `active_profile`、`agent_routes`（Agent → `provider/model` 或 `group/name`）、`gate`（手机熔断状态）以及 `usage_ledger`（按 Provider / 路由组 / Agent 统计的请求数、429/503 次数、故障转移与 Token）。`/api/status` 作为别名保留。
 
 
 
@@ -181,7 +181,7 @@ magpie-rust serve \
 需要 Rust 工具链（MSRV 1.88+）和 Cargo。
 
 ```sh
-git clone https://github.com/wnzai/magpie-rust.git && cd kestrel
+git clone https://github.com/wnzai/magpie-rust.git && cd magpie-rust
 cargo build --release --locked
 ```
 
@@ -193,7 +193,7 @@ Linux x86_64 和 macOS arm64 可直接通过 Homebrew 安装，或运行校验 `
 brew install wnzai/tap/magpie-rust
 # 或：
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh             # 最新版本
-curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.4/scripts/install.sh | sh -s -- v0.7.4  # 指定版本
+curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.8.0/scripts/install.sh | sh -s -- v0.8.0  # 指定版本
 ```
 
 如果提示 `~/.local/bin` 不在 `PATH` 中，按提示执行那行 `export PATH=...`。
@@ -201,7 +201,7 @@ curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.4/scripts/in
 Docker Compose 只在宿主机回环地址 `127.0.0.1:8787` 上发布端口：
 
 ```sh
-KESTREL_UPSTREAM=http://upstream.example.invalid:8080 docker compose up --build
+MAGPIE_RUST_UPSTREAM=http://upstream.example.invalid:8080 docker compose up --build
 curl --fail http://127.0.0.1:8787/healthz
 ```
 
@@ -209,12 +209,12 @@ curl --fail http://127.0.0.1:8787/healthz
 
 ## 桌面 App
 
-Magpie-Rust 桌面版（`app/`，Tauri 2）包装同一个 `kestrel` 二进制：一键启动和停止网关，像 `magpie-rust init` 一样写配置，为 Claude Code、Codex、OpenCode 显示可复制的接入命令，并可修改预算和重复窗口。面板每秒读取网关本机的 `GET /api/status`，显示各任务的预算进度条、上游连通性、p50/p99 延迟，以及最近请求（被拦下的标红并显示原因）。亮暗主题和界面语言跟随系统（支持八种语言，可在顶栏手动切换）。
+Magpie-Rust 桌面版（`app/`，Tauri 2）包装同一个 `magpie-rust` 二进制：一键启动和停止网关，像 `magpie-rust init` 一样写配置，为 Claude Code、Codex、OpenCode 显示可复制的接入命令，并可修改预算和重复窗口。面板每秒读取网关本机的 `GET /api/status`，显示各任务的预算进度条、上游连通性、p50/p99 延迟，以及最近请求（被拦下的标红并显示原因）。亮暗主题和界面语言跟随系统（支持八种语言，可在顶栏手动切换）。
 
 <table><tr>
 <td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-zh-dark.png" />
-  <img src="docs/screenshots/app-dashboard-zh-light.png" alt="Magpie-Rust 桌面版 v0.7.4 真实界面（使用模拟状态数据渲染，并非真实付费调用）：可逆的客户端接线、故障转移记录、按任务预算与本地拦截的请求。" width="100%" />
+  <img src="docs/screenshots/app-dashboard-zh-light.png" alt="Magpie-Rust 桌面版 v0.8.0 真实界面（使用模拟状态数据渲染，并非真实付费调用）：可逆的客户端接线、故障转移记录、按任务预算与本地拦截的请求。" width="100%" />
 </picture></td>
 <td width="22%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
@@ -222,16 +222,16 @@ Magpie-Rust 桌面版（`app/`，Tauri 2）包装同一个 `kestrel` 二进制�
 </picture></td>
 </tr></table>
 
-<sub>Magpie-Rust 桌面版 v0.7.4 真实界面（使用模拟状态数据渲染，并非真实付费调用）：可逆的客户端接线、故障转移记录、按任务预算与本地拦截的请求。</sub>
+<sub>Magpie-Rust 桌面版 v0.8.0 真实界面（使用模拟状态数据渲染，并非真实付费调用）：可逆的客户端接线、故障转移记录、按任务预算与本地拦截的请求。</sub>
 
-[Magpie-Rust Desktop v0.7.4](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.4) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`) · [Android Companion APK (`v0.7.4`, `versionCode=12`，本地离线固定密钥签名)](https://github.com/wnzai/magpie-rust/releases/download/v0.7.4/magpie-rust-android-v0.7.4-vc14-release.apk)
+[Magpie-Rust Desktop v0.8.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.8.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`) · [Android Companion APK (`v0.8.0`, `versionCode=12`，本地离线固定密钥签名)](https://github.com/wnzai/magpie-rust/releases/download/v0.8.0/magpie-rust-android-v0.8.0-vc15-release.apk)
 
 macOS `.dmg` 已做完整 ad-hoc 签名（`codesign --verify --deep --strict` 通过，未做 Apple 公证），首次打开请右键 **Magpie-Rust Desktop.app** → **打开**，或运行 `xattr -dr com.apple.quarantine "/Applications/Magpie-Rust Desktop.app"`；Windows SmartScreen 可能会提示；Android APK 校验指纹见 [`mobile/android/SIGNING.md`](mobile/android/SIGNING.md)。本地构建桌面版：
 
 ```sh
 cargo build --release --locked
 mkdir -p app/src-tauri/binaries
-cp target/release/magpie-rust "app/src-tauri/binaries/kestrel-$(rustc -vV | sed -n 's/host: //p')"
+cp target/release/magpie-rust "app/src-tauri/binaries/magpie-rust-$(rustc -vV | sed -n 's/host: //p')"
 cd app && npm ci && npx tauri build
 ```
 
@@ -272,7 +272,7 @@ magpie-rust claude group/sub-fallback --no-wire && magpie-rust connect claude &&
 ## 最小命令
 
 ```sh
-magpie-rust init --upstream http://127.0.0.1:8080   # 写入 ~/.config/kestrel/kestrel.env 和 Codex、OpenCode 配置
+magpie-rust init --upstream http://127.0.0.1:8080   # 写入 ~/.config/magpie-rust/magpie-rust.env 和 Codex、OpenCode 配置
 magpie-rust serve                                   # 监听 http://127.0.0.1:8787
 ```
 
@@ -297,18 +297,18 @@ claude
 将 `magpie-rust init` 生成的配置复制到 Codex 目录。
 
 ```sh
-cp ~/.config/kestrel/codex.config.toml "${CODEX_HOME:-$HOME/.codex}/kestrel.config.toml"
+cp ~/.config/magpie-rust/codex.config.toml "${CODEX_HOME:-$HOME/.codex}/magpie-rust.config.toml"
 export OPENAI_API_KEY=sk-...
-codex --profile kestrel
+codex --profile magpie-rust
 ```
 
 `codex.config.toml` 的内容如下。
 
 ```toml
 model = "gpt-5.5"
-model_provider = "kestrel"
+model_provider = "magpie-rust"
 
-[model_providers.kestrel]
+[model_providers.magpie-rust]
 name = "Magpie-Rust"
 base_url = "http://127.0.0.1:8787/v1"
 env_key = "OPENAI_API_KEY"
@@ -319,23 +319,23 @@ wire_api = "responses"
 
 ```sh
 export OPENAI_API_KEY=sk-...
-OPENCODE_CONFIG=~/.config/kestrel/opencode.json opencode
+OPENCODE_CONFIG=~/.config/magpie-rust/opencode.json opencode
 ```
 
-也可以把以下 `provider.kestrel` 合并到项目的 `opencode.json`。
+也可以把以下 `provider.magpie-rust` 合并到项目的 `opencode.json`。
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "kestrel": {
+    "magpie-rust": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Magpie-Rust",
       "options": { "baseURL": "http://127.0.0.1:8787/v1", "apiKey": "{env:OPENAI_API_KEY}" },
       "models": { "gpt-5.5": { "name": "gpt-5.5" } }
     }
   },
-  "model": "kestrel/gpt-5.5"
+  "model": "magpie-rust/gpt-5.5"
 }
 ```
 
@@ -343,43 +343,43 @@ OPENCODE_CONFIG=~/.config/kestrel/opencode.json opencode
 
 | 客户端 | 设置任务请求头 |
 | --- | --- |
-| Claude Code | `export ANTHROPIC_CUSTOM_HEADERS='X-Kestrel-Task-Id: refactor-42'` |
-| Codex | `[model_providers.kestrel]`: `http_headers = { "X-Kestrel-Task-Id" = "refactor-42" }` |
-| OpenCode | `provider.kestrel.options`: `"headers": { "X-Kestrel-Task-Id": "refactor-42" }` |
+| Claude Code | `export ANTHROPIC_CUSTOM_HEADERS='X-Magpie-Task-Id: refactor-42'` |
+| Codex | `[model_providers.magpie-rust]`: `http_headers = { "X-Magpie-Task-Id" = "refactor-42" }` |
+| OpenCode | `provider.magpie-rust.options`: `"headers": { "X-Magpie-Task-Id": "refactor-42" }` |
 
 ## 配置示例
 
-参数优先级为 CLI 参数、`KESTREL_*` 环境变量、配置文件（`$KESTREL_CONFIG`，默认 `~/.config/kestrel/kestrel.env`）：
+参数优先级为 CLI 参数、`MAGPIE_RUST_*` 环境变量、配置文件（`$MAGPIE_RUST_CONFIG`，默认 `~/.config/magpie-rust/magpie-rust.env`）：
 
 ```sh
-export KESTREL_UPSTREAM=http://127.0.0.1:8080
-export KESTREL_LISTEN=127.0.0.1:8787
-export KESTREL_MAX_TASK_REQUESTS=16
-export KESTREL_DUPLICATE_WINDOW_MS=2000
+export MAGPIE_RUST_UPSTREAM=http://127.0.0.1:8080
+export MAGPIE_RUST_LISTEN=127.0.0.1:8787
+export MAGPIE_RUST_MAX_TASK_REQUESTS=16
+export MAGPIE_RUST_DUPLICATE_WINDOW_MS=2000
 magpie-rust serve
 ```
 
 | CLI 参数 | 环境变量 | 默认值 |
 | --- | --- | --- |
-| `--listen` | `KESTREL_LISTEN` | `127.0.0.1:8787` |
-| `--upstream` | `KESTREL_UPSTREAM` | 必填 |
-| `--max-request-bytes` | `KESTREL_MAX_REQUEST_BYTES` | 1,048,576 |
-| `--max-task-requests` | `KESTREL_MAX_TASK_REQUESTS` | 32 |
-| `--max-task-input-bytes` | `KESTREL_MAX_TASK_INPUT_BYTES` | 8,388,608 |
-| `--duplicate-window-ms` | `KESTREL_DUPLICATE_WINDOW_MS` | 2,000（0 表示关闭） |
-| `--max-identical-requests` | `KESTREL_MAX_IDENTICAL_REQUESTS` | 3 |
-| `--max-attempts` | `KESTREL_MAX_ATTEMPTS` | 1 |
-| `--retries` | `KESTREL_RETRIES` | 0 |
-| `--shared-idempotency` | `KESTREL_SHARED_IDEMPOTENCY` | `false` |
-| `--anthropic-api-key` | `KESTREL_ANTHROPIC_API_KEY` | 未设置（仅限 CLI/环境变量） |
-| `--openai-api-key` | `KESTREL_OPENAI_API_KEY` | 未设置（仅限 CLI/环境变量） |
+| `--listen` | `MAGPIE_RUST_LISTEN` | `127.0.0.1:8787` |
+| `--upstream` | `MAGPIE_RUST_UPSTREAM` | 必填 |
+| `--max-request-bytes` | `MAGPIE_RUST_MAX_REQUEST_BYTES` | 1,048,576 |
+| `--max-task-requests` | `MAGPIE_RUST_MAX_TASK_REQUESTS` | 32 |
+| `--max-task-input-bytes` | `MAGPIE_RUST_MAX_TASK_INPUT_BYTES` | 8,388,608 |
+| `--duplicate-window-ms` | `MAGPIE_RUST_DUPLICATE_WINDOW_MS` | 2,000（0 表示关闭） |
+| `--max-identical-requests` | `MAGPIE_RUST_MAX_IDENTICAL_REQUESTS` | 3 |
+| `--max-attempts` | `MAGPIE_RUST_MAX_ATTEMPTS` | 1 |
+| `--retries` | `MAGPIE_RUST_RETRIES` | 0 |
+| `--shared-idempotency` | `MAGPIE_RUST_SHARED_IDEMPOTENCY` | `false` |
+| `--anthropic-api-key` | `MAGPIE_RUST_ANTHROPIC_API_KEY` | 未设置（仅限 CLI/环境变量） |
+| `--openai-api-key` | `MAGPIE_RUST_OPENAI_API_KEY` | 未设置（仅限 CLI/环境变量） |
 
-任务级预算需要请求带上 `X-Kestrel-Task-Id`。标识由 1 到 64 个 ASCII 字母、数字、点、连字符或下划线组成，无效标识返回 400。
+任务级预算需要请求带上 `X-Magpie-Task-Id`。标识由 1 到 64 个 ASCII 字母、数字、点、连字符或下划线组成，无效标识返回 400。
 
 ```sh
 curl -s http://127.0.0.1:8787/v1/chat/completions \
   -H "Authorization: Bearer $YOUR_KEY" \
-  -H "X-Kestrel-Task-Id: refactor-42" \
+  -H "X-Magpie-Task-Id: refactor-42" \
   -H "Content-Type: application/json" \
   -d '{"model":"local","messages":[{"role":"user","content":"hi"}]}'
 ```
@@ -397,7 +397,7 @@ curl -s http://127.0.0.1:8787/v1/chat/completions \
 
 ## 行为说明
 
-- **单请求预算**：按请求体字节计量。正常转发的响应带 `x-kestrel-estimate-bytes` 和 `x-kestrel-limit-bytes`。超限返回 400 和 `x-should-retry: false`，错误 JSON 含可读的 `error.message`（说明该调哪个参数）以及 `reason`、`estimate`、`limit` 和 `unit`。返回 400 而不是 429，是因为 Claude Code、Codex 和 OpenCode 会把 429 当作上游限流反复重试或隐藏原因。没有 Content-Length 时，拒绝响应里的字节估算是已知下界。
+- **单请求预算**：按请求体字节计量。正常转发的响应带 `x-magpie-estimate-bytes` 和 `x-magpie-limit-bytes`。超限返回 400 和 `x-should-retry: false`，错误 JSON 含可读的 `error.message`（说明该调哪个参数）以及 `reason`、`estimate`、`limit` 和 `unit`。返回 400 而不是 429，是因为 Claude Code、Codex 和 OpenCode 会把 429 当作上游限流反复重试或隐藏原因。没有 Content-Length 时，拒绝响应里的字节估算是已知下界。
 - **任务预算**：同一任务的并发请求共用累计请求次数和请求体字节额度。额度在连接上游前扣除，连接失败后不退回。被预算或重复检测拒绝的请求不计入额度。超限时 `reason` 为 `task_requests_exceeded` 或 `task_input_bytes_exceeded`。
 - **重复阻断**：摘要由方法、路径与查询串、客户端凭据（`Authorization` 和 `x-api-key`）、任务身份和原始请求体组成。窗口从首次收到该摘要时起算，达到 `--max-identical-requests` 后返回 400（`duplicate_request`）。最多跟踪 4096 个活跃摘要，容量用尽时返回 `duplicate_tracker_capacity`。
 - **重试**：只有上游连接失败会重试，次数同时受 `--max-attempts` 和 `1 + --retries` 约束，耗尽后返回带计数的 502。最终上游的 HTTP 错误码和响应体原样转发。
@@ -418,14 +418,14 @@ curl -s http://127.0.0.1:8787/v1/chat/completions \
 
 | stderr / HTTP | 原因和处理方法 |
 | --- | --- |
-| `kestrel: no upstream configured. Run magpie-rust init --upstream <URL> ...` | 未指定上游。运行 `magpie-rust init --upstream <URL>` 或设置 `KESTREL_UPSTREAM`。 |
-| `kestrel: 127.0.0.1:8787 is already in use, probably by another kestrel ...` | 端口被占用。停止其他进程，或使用 `--listen 127.0.0.1:<port>` 并更新客户端地址。 |
+| `magpie-rust: no upstream configured. Run magpie-rust init --upstream <URL> ...` | 未指定上游。运行 `magpie-rust init --upstream <URL>` 或设置 `MAGPIE_RUST_UPSTREAM`。 |
+| `magpie-rust: 127.0.0.1:8787 is already in use, probably by another magpie-rust ...` | 端口被占用。停止其他进程，或使用 `--listen 127.0.0.1:<port>` 并更新客户端地址。 |
 | `drop the trailing /v1: clients already send /v1/... paths` | 删除上游地址末尾的 `/v1`。 |
 | stderr `upstream_unreachable` at start; client shows `502 Magpie-Rust: could not connect to the upstream ...` | 启动上游或修正 `--upstream`，需要重试时使用 `--retries 2 --max-attempts 3`。 |
 | `400 Magpie-Rust: request body is N bytes, over the per-request limit of 1048576 ...` | 压缩会话或调高 `--max-request-bytes`（最高 64 MiB）。Claude Code 首轮就约 90 KB。 |
-| `400 Magpie-Rust: this task already used its 32 requests ...` / `... over its limit of ...` | 更换 `X-Kestrel-Task-Id`，或调高 `--max-task-requests` / `--max-task-input-bytes`。 |
+| `400 Magpie-Rust: this task already used its 32 requests ...` / `... over its limit of ...` | 更换 `X-Magpie-Task-Id`，或调高 `--max-task-requests` / `--max-task-input-bytes`。 |
 | `400 Magpie-Rust: identical request #4 inside the duplicate window ...` | 2 秒内提交了 4 次相同请求。检查重试循环，调高 `--max-identical-requests` 或用 `--duplicate-window-ms 0` 关闭检测。 |
-| `400 Magpie-Rust: X-Kestrel-Task-Id must be sent once, as 1-64 characters ...` | 检查任务标识是否合法，确保请求头只发送一次。 |
+| `400 Magpie-Rust: X-Magpie-Task-Id must be sent once, as 1-64 characters ...` | 检查任务标识是否合法，确保请求头只发送一次。 |
 
 <a id="performance"></a>
 
@@ -433,7 +433,7 @@ curl -s http://127.0.0.1:8787/v1/chat/completions \
 
 在 Apple M5（10 核）、macOS 26.5 上，用 release 构建对本进程内立即响应的 mock 上游实测，每个请求带 4 KiB 请求体和 `x-api-key`。流式回复是 22 个逐块发送的 Anthropic 风格 SSE 事件。“直连”指同一客户端不经 Magpie-Rust 直接请求 mock，取三次运行的中位数：
 
-**v0.4.x · 2026-12-22** · [v0.7.4 ↗](docs/releases/v0.7.4.md#local-verification)
+**v0.4.x · 2026-12-22** · [v0.8.0 ↗](docs/releases/v0.8.0.md#local-verification)
 
 | 场景 | 直连 p50 | 经 Magpie-Rust p50 | 直连 p99 | 经 Magpie-Rust p99 | 直连吞吐 | 经 Magpie-Rust 吞吐 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -468,14 +468,14 @@ cargo test --offline --locked
 <details>
 <summary><strong>接入后会改坏我的 Claude Code / Codex / OpenCode 原配置吗？如何一键无损恢复？</strong></summary>
 
-不会。`magpie-rust connect` 在修改任何配置文件前都会先保存无损的 `.kestrel.bak` 备份，并写入 `.kestrel.json` 标记（接入前请先关闭对应客户端）。执行 `magpie-rust disconnect all` 即可逐字节还原原始配置，或直接清理本次新建的文件。如果接入后你又手动改过该文件，Magpie-Rust 会主动提示而不是覆盖你的修改。
+不会。`magpie-rust connect` 在修改任何配置文件前都会先保存无损的 `.magpie-rust.bak` 备份，并写入 `.magpie-rust.json` 标记（接入前请先关闭对应客户端）。执行 `magpie-rust disconnect all` 即可逐字节还原原始配置，或直接清理本次新建的文件。如果接入后你又手动改过该文件，Magpie-Rust 会主动提示而不是覆盖你的修改。
 
 </details>
 
 <details>
 <summary><strong>OpenAI ↔ Anthropic 跨协议桥接或 503 故障转移会混用、泄露 API Key 吗？</strong></summary>
 
-绝不会。同协议透传会把原始 `Authorization` 或 `x-api-key` 原样发给对应上游；而跨协议桥接（`/bridge/v1/*`）与跨协议 `503` 切换**严禁**把一家厂商的凭据转发给另一家厂商，必须通过 CLI 参数或环境变量显式提供独立的 `--anthropic-api-key`（`KESTREL_ANTHROPIC_API_KEY`）或 `--openai-api-key`（`KESTREL_OPENAI_API_KEY`）。独立密钥不会写入 `kestrel.env`，也不会出现在 `/kestrel/status` 或 stderr 日志中。
+绝不会。同协议透传会把原始 `Authorization` 或 `x-api-key` 原样发给对应上游；而跨协议桥接（`/bridge/v1/*`）与跨协议 `503` 切换**严禁**把一家厂商的凭据转发给另一家厂商，必须通过 CLI 参数或环境变量显式提供独立的 `--anthropic-api-key`（`MAGPIE_RUST_ANTHROPIC_API_KEY`）或 `--openai-api-key`（`MAGPIE_RUST_OPENAI_API_KEY`）。独立密钥不会写入 `magpie-rust.env`，也不会出现在 `/api/status` 或 stderr 日志中。
 
 </details>
 
@@ -494,9 +494,9 @@ Magpie-Rust 专注于成为一把 `4.7 MiB` 的纯 Rust 本地护栏（空闲内
 </details>
 
 <details>
-<summary><strong>为什么本地拦截返回 HTTP 400 而不是 429？为什么命令行还叫 <code>kestrel</code>？</strong></summary>
+<summary><strong>为什么本地拦截返回 HTTP 400 而不是 429？</strong></summary>
 
-因为 Claude Code、Codex 和 OpenCode 会把 `429` 当作上游限流而继续自动重试或隐藏报错详情；返回 `400` 附带 `x-should-retry: false` 可以让客户端立即停下并直接展示可调整的参数名。CLI 命令名（`kestrel`）、配置目录（`~/.config/kestrel/`）与 `.kestrel.bak` 备份后缀保留原名，确保老用户的脚本与备份无缝兼容。
+因为 Claude Code、Codex 和 OpenCode 会把 `429` 当作上游限流而继续自动重试或隐藏报错详情；返回 `400` 附带 `x-should-retry: false` 可以让客户端立即停下并直接展示可调整的参数名。CLI 命令名（`magpie-rust`）、配置目录（`~/.config/magpie-rust/`）与 `.magpie-rust.bak` 备份后缀已全面统一，首次运行自动迁移旧版配置。
 
 </details>
 
@@ -513,7 +513,7 @@ Magpie-Rust 专注于成为一把 `4.7 MiB` 的纯 Rust 本地护栏（空闲内
 
 | 文档 | 内容说明 |
 | --- | --- |
-| [发布说明（`v0.7.4`）](docs/releases/v0.7.4.md) | 双向协议桥接、Responses SSE 校验、503 安全切换与正式签名 Android APK |
+| [发布说明（`v0.8.0`）](docs/releases/v0.8.0.md) | 双向协议桥接、Responses SSE 校验、503 安全切换与正式签名 Android APK |
 | [变更日志（CHANGELOG）](CHANGELOG.md) | 各版本完整变更记录 |
 | [架构说明](docs/architecture.md) | 请求链路、护栏机制、桥接边界与暂停门控设计 |
 | [部署指南](docs/deployment.md) | 预编译安装、Docker Compose、健康检查与隔离运行参数 |

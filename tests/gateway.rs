@@ -51,15 +51,15 @@ impl Gateway {
     }
 
     async fn launch(upstream: &[&str], args: &[&str], env: &[(&str, &str)]) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_kestrel"));
+        let mut process = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
         // Exercise CLI defaults independently of settings in the caller's shell.
         for (key, _) in std::env::vars() {
-            if key.starts_with("KESTREL_") || key.starts_with("MAGPIE_RUST_") {
+            if key.starts_with("MAGPIE_RUST_") {
                 process.env_remove(key);
             }
         }
         // Never pick up the developer's real config file, and never fight over port 8787.
-        process.env("KESTREL_CONFIG", "/nonexistent/kestrel.env");
+        process.env("MAGPIE_RUST_CONFIG", "/nonexistent/magpie-rust.env");
         let listen: &[&str] = if args.contains(&"--listen") {
             &[]
         } else {
@@ -130,7 +130,7 @@ const USAGE_SSE: &str = concat!(
 );
 
 async fn mock(request: Request) -> Response {
-    assert!(!request.headers().contains_key("x-kestrel-task-id"));
+    assert!(!request.headers().contains_key("x-magpie-task-id"));
     match request.uri().path() {
         "/prefix/v1/chat/completions" => {
             let (parts, body) = request.into_parts();
@@ -211,7 +211,7 @@ fn sse(body: Body) -> Response {
         .into_response()
 }
 
-/// Checks Kestrel's machine-readable fields and the client-facing error shape.
+/// Checks Magpie-Rust's machine-readable fields and the client-facing error shape.
 async fn assert_rejection(response: reqwest::Response, expected: Value) -> Value {
     assert_eq!(response.headers()["x-should-retry"], "false");
     let body = response.json::<Value>().await.unwrap();
@@ -253,7 +253,7 @@ async fn forwards_json_and_defaults_to_loopback() {
     assert_eq!(response.headers()["x-mock-auth"], "Bearer mock");
     assert_eq!(response.headers()["x-mock-query"], "mock=yes");
     assert_eq!(
-        response.headers()["x-kestrel-estimate-bytes"],
+        response.headers()["x-magpie-estimate-bytes"],
         request.len().to_string()
     );
     assert_eq!(response.text().await.unwrap(), request);
@@ -269,7 +269,7 @@ async fn health_check_is_local() {
     let gateway = Gateway::start(&[]).await;
     let response = client().get(gateway.url("/healthz")).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(!response.headers().contains_key("x-kestrel-estimate-bytes"));
+    assert!(!response.headers().contains_key("x-magpie-estimate-bytes"));
     assert_eq!(response.text().await.unwrap(), "ok\n");
 
     let response = client().head(gateway.url("/healthz")).send().await.unwrap();
@@ -471,8 +471,8 @@ async fn configures_upstream_and_budget_from_environment() {
         &[],
         &["--listen", "127.0.0.1:0"],
         &[
-            ("KESTREL_UPSTREAM", &upstream),
-            ("KESTREL_MAX_REQUEST_BYTES", "2"),
+            ("MAGPIE_RUST_UPSTREAM", &upstream),
+            ("MAGPIE_RUST_MAX_REQUEST_BYTES", "2"),
         ],
     )
     .await;
@@ -485,7 +485,7 @@ async fn configures_upstream_and_budget_from_environment() {
         .await
         .unwrap();
     assert_eq!(short.status(), StatusCode::NO_CONTENT);
-    assert_eq!(short.headers()["x-kestrel-limit-bytes"], "2");
+    assert_eq!(short.headers()["x-magpie-limit-bytes"], "2");
     let long = client
         .post(gateway.url("/budget"))
         .body("{ }")
@@ -509,18 +509,18 @@ async fn rejects_cumulative_task_input_and_keeps_unused_budget() {
     for task in ["first", "second"] {
         let response = client
             .post(&url)
-            .header("x-kestrel-task-id", task)
+            .header("x-magpie-task-id", task)
             .body("{ }")
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        assert_eq!(response.headers()["x-kestrel-task-requests"], "1");
-        assert_eq!(response.headers()["x-kestrel-task-input-bytes"], "3");
+        assert_eq!(response.headers()["x-magpie-task-requests"], "1");
+        assert_eq!(response.headers()["x-magpie-task-input-bytes"], "3");
     }
     let rejected = client
         .post(&url)
-        .header("x-kestrel-task-id", "first")
+        .header("x-magpie-task-id", "first")
         .body("{ }")
         .send()
         .await
@@ -536,19 +536,19 @@ async fn rejects_cumulative_task_input_and_keeps_unused_budget() {
 
     let passed = client
         .post(&url)
-        .header("x-kestrel-task-id", "first")
+        .header("x-magpie-task-id", "first")
         .body("{}")
         .send()
         .await
         .unwrap();
     assert_eq!(passed.status(), StatusCode::NO_CONTENT);
-    assert_eq!(passed.headers()["x-kestrel-task-requests"], "2");
-    assert_eq!(passed.headers()["x-kestrel-task-input-bytes"], "5");
+    assert_eq!(passed.headers()["x-magpie-task-requests"], "2");
+    assert_eq!(passed.headers()["x-magpie-task-input-bytes"], "5");
 
     let duplicate = || {
         client
             .post(&url)
-            .header("x-kestrel-task-id", "third")
+            .header("x-magpie-task-id", "third")
             .body("{}")
             .send()
     };
@@ -558,18 +558,18 @@ async fn rejects_cumulative_task_input_and_keeps_unused_budget() {
     assert_rejection(blocked, json!({"reason": "duplicate_request"})).await;
     let remainder = client
         .post(&url)
-        .header("x-kestrel-task-id", "third")
+        .header("x-magpie-task-id", "third")
         .body("{ }")
         .send()
         .await
         .unwrap();
     assert_eq!(remainder.status(), StatusCode::NO_CONTENT);
-    assert_eq!(remainder.headers()["x-kestrel-task-requests"], "2");
-    assert_eq!(remainder.headers()["x-kestrel-task-input-bytes"], "5");
+    assert_eq!(remainder.headers()["x-magpie-task-requests"], "2");
+    assert_eq!(remainder.headers()["x-magpie-task-input-bytes"], "5");
 
     let invalid = client
         .post(&url)
-        .header("x-kestrel-task-id", "bad id")
+        .header("x-magpie-task-id", "bad id")
         .send()
         .await
         .unwrap();
@@ -584,7 +584,7 @@ async fn task_admission_is_atomic_and_scoped_to_authorization() {
     let requests = (0..12).map(|index| {
         client
             .post(gateway.url("/budget"))
-            .header("x-kestrel-task-id", "same-id")
+            .header("x-magpie-task-id", "same-id")
             .bearer_auth(if index % 2 == 0 {
                 "client-a"
             } else {
@@ -603,7 +603,7 @@ async fn task_admission_is_atomic_and_scoped_to_authorization() {
         match response.status() {
             StatusCode::NO_CONTENT => {
                 admitted[index % 2].push(
-                    response.headers()["x-kestrel-task-requests"]
+                    response.headers()["x-magpie-task-requests"]
                         .to_str()
                         .unwrap()
                         .to_owned(),
@@ -644,7 +644,7 @@ async fn measures_response_bytes_and_reported_tokens_in_json_and_sse() {
     ] {
         let response = client
             .get(gateway.url(path))
-            .header("x-kestrel-task-id", "private-task")
+            .header("x-magpie-task-id", "private-task")
             .send()
             .await
             .unwrap();
@@ -690,7 +690,7 @@ async fn task_budget_is_scoped_to_anthropic_api_key() {
     let send = |key: &'static str| {
         client
             .post(gateway.url("/budget"))
-            .header("x-kestrel-task-id", "shared")
+            .header("x-magpie-task-id", "shared")
             .header("x-api-key", key)
             .body("{}")
             .send()
@@ -701,7 +701,7 @@ async fn task_budget_is_scoped_to_anthropic_api_key() {
     );
     let second = send("key-b").await.unwrap();
     assert_eq!(second.status(), StatusCode::NO_CONTENT);
-    assert_eq!(second.headers()["x-kestrel-task-requests"], "1");
+    assert_eq!(second.headers()["x-magpie-task-requests"], "1");
     let over = send("key-a").await.unwrap();
     assert_eq!(over.status(), StatusCode::BAD_REQUEST);
     assert_rejection(over, json!({"reason": "task_requests_exceeded"})).await;
@@ -735,7 +735,7 @@ async fn rejections_tell_the_client_what_to_change_and_not_to_retry() {
         client
             .post(gateway.url("/budget"))
             .bearer_auth("sk-mock")
-            .header("x-kestrel-task-id", "t1")
+            .header("x-magpie-task-id", "t1")
             .body("{}")
             .send()
     };
@@ -780,14 +780,11 @@ async fn rejections_tell_the_client_what_to_change_and_not_to_retry() {
     }
 }
 
-/// Runs the binary to completion with a private HOME and no KESTREL_* settings.
+/// Runs the binary to completion with a private HOME and no MAGPIE_RUST_* settings.
 fn run_cli(home: &std::path::Path, args: &[&str]) -> std::process::Output {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"));
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("KESTREL_")
-            || key.starts_with("MAGPIE_RUST_")
-            || key == "XDG_CONFIG_HOME"
-        {
+        if key.starts_with("MAGPIE_RUST_") || key == "XDG_CONFIG_HOME" {
             command.env_remove(key);
         }
     }
@@ -800,7 +797,7 @@ fn run_cli(home: &std::path::Path, args: &[&str]) -> std::process::Output {
 }
 
 fn temp_home(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("kestrel-test-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("magpie-rust-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -812,7 +809,7 @@ fn first_run_errors_say_what_to_do() {
     let missing = run_cli(&home, &["serve"]);
     assert!(!missing.status.success());
     let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("kestrel init --upstream"), "{stderr}");
+    assert!(stderr.contains("magpie-rust init --upstream"), "{stderr}");
     assert!(stderr.contains("MAGPIE_RUST_UPSTREAM"), "{stderr}");
 
     let v1 = run_cli(&home, &["serve", "--upstream", "http://127.0.0.1:9/v1"]);
@@ -881,22 +878,19 @@ async fn init_writes_config_that_serve_and_clients_use() {
     let opencode: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("opencode.json")).unwrap()).unwrap();
     assert_eq!(
-        opencode["provider"]["kestrel"]["options"]["baseURL"],
+        opencode["provider"]["magpie-rust"]["options"]["baseURL"],
         format!("http://{listen}/v1")
     );
-    assert_eq!(opencode["model"], "kestrel/mock-model");
+    assert_eq!(opencode["model"], "magpie-rust/mock-model");
 
     let again = run_cli(&home, &["init", "--upstream", &upstream]);
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stderr).contains("--force"));
 
-    // `kestrel serve` with no flags picks up the generated file.
-    let mut process = Command::new(env!("CARGO_BIN_EXE_kestrel"));
+    // `magpie-rust serve` with no flags picks up the generated file.
+    let mut process = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("KESTREL_")
-            || key.starts_with("MAGPIE_RUST_")
-            || key == "XDG_CONFIG_HOME"
-        {
+        if key.starts_with("MAGPIE_RUST_") || key == "XDG_CONFIG_HOME" {
             process.env_remove(key);
         }
     }
@@ -944,7 +938,7 @@ async fn status_reports_config_tasks_requests_and_upstream_without_secrets() {
     let forwarded = client
         .post(gateway.url("/v1/chat/completions?secret-query=1"))
         .bearer_auth("sk-status-secret")
-        .header("x-kestrel-task-id", "status-task")
+        .header("x-magpie-task-id", "status-task")
         .header(header::CONTENT_TYPE, "application/json")
         .body(secret_body)
         .send()
@@ -965,7 +959,7 @@ async fn status_reports_config_tasks_requests_and_upstream_without_secrets() {
     let mut status = Value::Null;
     for _ in 0..50 {
         status = client
-            .get(gateway.url("/kestrel/status"))
+            .get(gateway.url("/api/status"))
             .send()
             .await
             .unwrap()
@@ -1025,14 +1019,14 @@ async fn status_refuses_non_local_host_and_reports_unreachable_upstream() {
     let client = client();
     // A DNS-rebinding page would send its own host name.
     let rebinding = client
-        .get(gateway.url("/kestrel/status"))
+        .get(gateway.url("/api/status"))
         .header(header::HOST, "attacker.example")
         .send()
         .await
         .unwrap();
     assert_eq!(rebinding.status(), StatusCode::FORBIDDEN);
     let localhost = client
-        .get(gateway.url("/kestrel/status"))
+        .get(gateway.url("/api/status"))
         .header(
             header::HOST,
             format!("localhost:{}", gateway.address.port()),
@@ -1044,7 +1038,7 @@ async fn status_refuses_non_local_host_and_reports_unreachable_upstream() {
     let mut upstream = Value::Null;
     for _ in 0..50 {
         let status: Value = client
-            .get(gateway.url("/kestrel/status"))
+            .get(gateway.url("/api/status"))
             .send()
             .await
             .unwrap()
@@ -1134,7 +1128,7 @@ async fn routes_only_retry_real_pre_stream_failures() {
             .is_err()
     );
     let state: Value = http
-        .get(gateway.url("/kestrel/status"))
+        .get(gateway.url("/api/status"))
         .send()
         .await
         .unwrap()
@@ -1354,7 +1348,7 @@ async fn bridge_maps_tools_usage_stream_and_errors() {
 #[tokio::test]
 async fn private_gate_pauses_trips_and_recovers() {
     let dir = tempfile::tempdir().unwrap();
-    let gate = dir.path().join("kestrel.gate");
+    let gate = dir.path().join("magpie-rust.gate");
     let gateway = Gateway::start(&["--control-dir", dir.path().to_str().unwrap()]).await;
     let http = client();
     let request = || http.get(gateway.url("/usage-json")).send();
@@ -1546,7 +1540,7 @@ async fn reverse_bridge_maps_parallel_tools_tool_result_usage_stop_stream_and_er
     let resp = client()
         .post(gateway.url("/bridge/v1/chat/completions"))
         .bearer_auth("sk-openai-client-secret")
-        .header("x-kestrel-task-id", "rev-task")
+        .header("x-magpie-task-id", "rev-task")
         .json(&body_for("claude-mock", false))
         .send()
         .await
@@ -1567,7 +1561,7 @@ async fn reverse_bridge_maps_parallel_tools_tool_result_usage_stop_stream_and_er
     let resp = client()
         .post(gateway.url("/bridge/v1/chat/completions"))
         .bearer_auth("sk-openai-client-secret")
-        .header("x-kestrel-task-id", "rev-task")
+        .header("x-magpie-task-id", "rev-task")
         .json(&body_for("claude-mock", true))
         .send()
         .await
@@ -1659,9 +1653,9 @@ async fn reverse_bridge_maps_parallel_tools_tool_result_usage_stop_stream_and_er
     }
     assert!(saw_incomplete, "expected complete=false response_usage");
 
-    // 5. Privacy & budget check on /kestrel/status
+    // 5. Privacy & budget check on /api/status
     let status: Value = client()
-        .get(gateway.url("/kestrel/status"))
+        .get(gateway.url("/api/status"))
         .send()
         .await
         .unwrap()
@@ -1896,7 +1890,7 @@ async fn cross_protocol_503_failover_enforces_credentials_replay_and_responses_b
         .post(gw.url("/v1/chat/completions"))
         .bearer_auth("sk-openai-primary")
         .header("idempotency-key", "k-json")
-        .header("x-kestrel-task-id", "fo-task")
+        .header("x-magpie-task-id", "fo-task")
         .json(&chat_req(false))
         .send()
         .await
@@ -1912,7 +1906,7 @@ async fn cross_protocol_503_failover_enforces_credentials_replay_and_responses_b
         .post(gw.url("/v1/chat/completions"))
         .bearer_auth("sk-openai-primary")
         .header("idempotency-key", "k-sse")
-        .header("x-kestrel-task-id", "fo-task")
+        .header("x-magpie-task-id", "fo-task")
         .json(&chat_req(true))
         .send()
         .await
@@ -1947,7 +1941,7 @@ async fn cross_protocol_503_failover_enforces_credentials_replay_and_responses_b
     let resp_ok = client()
         .post(gw.url("/v1/responses"))
         .bearer_auth("sk-openai-primary")
-        .header("x-kestrel-task-id", "resp-task")
+        .header("x-magpie-task-id", "resp-task")
         .json(&json!({"model": "gpt-5", "input": "ok", "previous_response_id": "resp_prev", "store": true}))
         .send()
         .await
@@ -2026,7 +2020,7 @@ async fn cross_protocol_503_failover_enforces_credentials_replay_and_responses_b
         .post(gw.url("/v1/responses"))
         .bearer_auth("sk-openai-primary")
         .header("idempotency-key", "k-resp-json")
-        .header("x-kestrel-task-id", "fo-task")
+        .header("x-magpie-task-id", "fo-task")
         .json(&json!({"model": "claude-fo", "store": false, "input": "fail"}))
         .send()
         .await
@@ -2043,7 +2037,7 @@ async fn cross_protocol_503_failover_enforces_credentials_replay_and_responses_b
         .post(gw.url("/v1/responses"))
         .bearer_auth("sk-openai-primary")
         .header("idempotency-key", "k-resp-sse")
-        .header("x-kestrel-task-id", "fo-task")
+        .header("x-magpie-task-id", "fo-task")
         .json(&json!({
             "model": "claude-fo",
             "stream": true,
@@ -2065,7 +2059,7 @@ async fn cross_protocol_503_failover_enforces_credentials_replay_and_responses_b
 
     // 5. Status & privacy check: failover recorded, task budget counted once per request, no keys leaked
     let status: Value = client()
-        .get(gw.url("/kestrel/status"))
+        .get(gw.url("/api/status"))
         .send()
         .await
         .unwrap()
@@ -2263,7 +2257,7 @@ async fn responses_bridge_maps_stateless_multi_tools_stream_and_rejects_stateful
     let resp = client()
         .post(gateway.url("/bridge/v1/responses"))
         .bearer_auth("sk-openai-resp-secret")
-        .header("x-kestrel-task-id", "resp-bridge-task")
+        .header("x-magpie-task-id", "resp-bridge-task")
         .json(&body_for("claude-mock", false))
         .send()
         .await
@@ -2287,7 +2281,7 @@ async fn responses_bridge_maps_stateless_multi_tools_stream_and_rejects_stateful
     let resp = client()
         .post(gateway.url("/bridge/v1/responses"))
         .bearer_auth("sk-openai-resp-secret")
-        .header("x-kestrel-task-id", "resp-bridge-task")
+        .header("x-magpie-task-id", "resp-bridge-task")
         .json(&body_for("claude-mock", true))
         .send()
         .await
@@ -2435,7 +2429,7 @@ async fn responses_bridge_maps_stateless_multi_tools_stream_and_rejects_stateful
 
     // 7. Privacy & task budget check
     let status: Value = client()
-        .get(gateway.url("/kestrel/status"))
+        .get(gateway.url("/api/status"))
         .send()
         .await
         .unwrap()

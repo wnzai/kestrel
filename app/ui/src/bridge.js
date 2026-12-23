@@ -1,11 +1,11 @@
 // Talks to the Tauri backend. Outside Tauri (tests, screenshots, `npm run
-// dev`), a mock backend fed by `window.__KESTREL_MOCK__` stands in.
+// dev`), a mock backend fed by `window.__MAGPIE_RUST_MOCK__` stands in.
 
 function tauriInvoke() {
   return globalThis.__TAURI__?.core?.invoke;
 }
 
-export function createBridge(mock = globalThis.__KESTREL_MOCK__) {
+export function createBridge(mock = globalThis.__MAGPIE_RUST_MOCK__) {
   const invoke = tauriInvoke();
   if (invoke) return { invoke: (cmd, args) => invoke(cmd, args), mock: false };
   const state = structuredClone(mock ?? { setup: null, running: false, status: null });
