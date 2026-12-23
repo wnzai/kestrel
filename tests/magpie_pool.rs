@@ -441,10 +441,14 @@ async fn group_failover_429_and_503_cross_protocol_anthropic_to_openai_and_quota
     assert_eq!(quota_json["totals"]["success"], 3);
     assert_eq!(quota_json["by_provider"]["anthropic"]["status_429"], 1);
     assert_eq!(quota_json["by_provider"]["anthropic"]["status_503"], 1);
-    assert!(home.path().join(".config/kestrel/usage.jsonl").is_file());
     assert!(
         home.path()
-            .join(".config/kestrel/usage-state.json")
+            .join(".config/magpie-rust/usage.jsonl")
+            .is_file()
+    );
+    assert!(
+        home.path()
+            .join(".config/magpie-rust/usage-state.json")
             .is_file()
     );
 
@@ -2298,7 +2302,7 @@ async fn v071_media_strict_web_search_stateful_sessions_and_real_usage_quota() {
     // Verify persisted session store file exists and /api/status reports safe session counts.
     assert!(
         home.path()
-            .join(".config/kestrel/responses-sessions.json")
+            .join(".config/magpie-rust/responses-sessions.json")
             .is_file()
     );
     let status: Value = client
@@ -2744,7 +2748,7 @@ async fn subscription_passthrough_forwards_auth_verbatim_never_logs_and_fails_ov
 
     // Verify client Authorization NEVER landed on disk (magpie.json, usage.jsonl) or in /api/status or stderr logs!
     let magpie_json =
-        std::fs::read_to_string(home.path().join(".config/kestrel/magpie.json")).unwrap();
+        std::fs::read_to_string(home.path().join(".config/magpie-rust/magpie.json")).unwrap();
     assert!(!magpie_json.contains(secret_sub_token));
     assert!(!magpie_json.contains("oauth-sub-secret"));
     let status_text = client

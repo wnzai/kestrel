@@ -61,10 +61,10 @@ if [ -z "$tag" ]; then
     esac
 fi
 case "$tag" in
-    *[!v0-9.]*) fail "expected a stable release tag such as v0.7.2" ;;
+    *[!v0-9.]*) fail "expected a stable release tag such as v0.7.3" ;;
 esac
 printf '%s\n' "$tag" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+' ||
-    fail "expected a stable release tag such as v0.7.2"
+    fail "expected a stable release tag such as v0.7.3"
 
 work_dir=$(mktemp -d)
 pending=

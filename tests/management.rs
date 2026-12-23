@@ -81,7 +81,7 @@ fn managed_lifecycle() {
     let data = status();
     assert_eq!(data["running"], true);
     assert_eq!(data["listen"], addr);
-    let pid_file = home.path().join(".config/kestrel/kestrel.pid");
+    let pid_file = home.path().join(".config/magpie-rust/magpie-rust.pid");
     assert_eq!(
         fs::read_to_string(&pid_file).unwrap(),
         data["pid"].as_u64().unwrap().to_string()
@@ -262,7 +262,7 @@ fn env_var_aliases_magpie_rust_home_and_legacy_kestrel_home() {
     assert!(
         legacy_home
             .path()
-            .join(".config/kestrel/kestrel.env")
+            .join(".config/magpie-rust/magpie-rust.env")
             .is_file()
     );
 
@@ -274,9 +274,94 @@ fn env_var_aliases_magpie_rust_home_and_legacy_kestrel_home() {
         ],
         &["init", "--upstream", "http://127.0.0.1:8081"],
     );
-    let new_cfg = fs::read_to_string(new_home.path().join(".config/kestrel/kestrel.env")).unwrap();
+    let new_cfg =
+        fs::read_to_string(new_home.path().join(".config/magpie-rust/magpie-rust.env")).unwrap();
     assert!(new_cfg.contains("127.0.0.1:8081"), "{new_cfg}");
-    let legacy_cfg =
-        fs::read_to_string(legacy_home.path().join(".config/kestrel/kestrel.env")).unwrap();
+    let legacy_cfg = fs::read_to_string(
+        legacy_home
+            .path()
+            .join(".config/magpie-rust/magpie-rust.env"),
+    )
+    .unwrap();
     assert!(legacy_cfg.contains("127.0.0.1:8080"), "{legacy_cfg}");
+}
+
+#[test]
+fn config_path_uses_magpie_rust_on_fresh_home_and_reads_legacy_kestrel_dir() {
+    let run_with_home = |home: &std::path::Path, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("KESTREL_")
+                || k.starts_with("MAGPIE_RUST_")
+                || k == "XDG_CONFIG_HOME"
+                || k == "APPDATA"
+            {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", home).env("USERPROFILE", home);
+        let out = cmd.args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // 1. Help text documents the new default path and notes the legacy path.
+    let help = run_with_home(tempfile::tempdir().unwrap().path(), &["--help"]);
+    assert!(
+        help.contains("~/.config/magpie-rust/magpie-rust.env"),
+        "help should advertise new default path: {help}"
+    );
+    assert!(
+        help.contains("legacy ~/.config/kestrel/kestrel.env"),
+        "help should note legacy path: {help}"
+    );
+
+    // 2. Fresh HOME uses ~/.config/magpie-rust/magpie-rust.env (and never creates .config/kestrel).
+    let fresh_home = tempfile::tempdir().unwrap();
+    run_with_home(
+        fresh_home.path(),
+        &[
+            "init",
+            "--upstream",
+            "http://127.0.0.1:8080",
+            "--listen",
+            "127.0.0.1:8791",
+        ],
+    );
+    assert!(
+        fresh_home
+            .path()
+            .join(".config/magpie-rust/magpie-rust.env")
+            .is_file()
+    );
+    assert!(!fresh_home.path().join(".config/kestrel").exists());
+    let fresh_status: serde_json::Value =
+        serde_json::from_str(&run_with_home(fresh_home.path(), &["status", "--json"])).unwrap();
+    assert_eq!(fresh_status["listen"], "127.0.0.1:8791");
+
+    // 3. Existing legacy ~/.config/kestrel/ directory continues to be read automatically.
+    let legacy_home = tempfile::tempdir().unwrap();
+    let legacy_dir = legacy_home.path().join(".config/kestrel");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    fs::write(
+        legacy_dir.join("kestrel.env"),
+        "KESTREL_UPSTREAM=http://127.0.0.1:8080\nKESTREL_LISTEN=127.0.0.1:8792\n",
+    )
+    .unwrap();
+    let legacy_status: serde_json::Value =
+        serde_json::from_str(&run_with_home(legacy_home.path(), &["status", "--json"])).unwrap();
+    assert_eq!(legacy_status["listen"], "127.0.0.1:8792");
+    assert!(
+        !legacy_home.path().join(".config/magpie-rust").exists(),
+        "reading legacy config must not create new config directory"
+    );
+
+    // Also verify --home respects an existing legacy .config/kestrel/ directory.
+    let legacy_via_flag: serde_json::Value =
+        serde_json::from_str(&run(&legacy_home, &["status", "--json"], true)).unwrap();
+    assert_eq!(legacy_via_flag["listen"], "127.0.0.1:8792");
 }

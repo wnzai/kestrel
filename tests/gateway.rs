@@ -872,7 +872,7 @@ async fn init_writes_config_that_serve_and_clients_use() {
         ],
     );
     assert!(output.status.success(), "{output:?}");
-    let dir = home.join(".config/kestrel");
+    let dir = home.join(".config/magpie-rust");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains(&format!("ANTHROPIC_BASE_URL=http://{listen} claude")));
     let codex = std::fs::read_to_string(dir.join("codex.config.toml")).unwrap();
@@ -914,7 +914,7 @@ async fn init_writes_config_that_serve_and_clients_use() {
         ready["config_file"]
             .as_str()
             .unwrap()
-            .ends_with("kestrel.env")
+            .ends_with("magpie-rust.env")
     );
     let response = client()
         .post(format!("http://{listen}/v1/chat/completions?q=1"))

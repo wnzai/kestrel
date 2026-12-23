@@ -20,8 +20,8 @@ The pinned SHA-256 digest is stored in [`release-cert.sha256`](release-cert.sha2
 Users can independently verify any downloaded APK:
 
 ```sh
-apksigner verify --verbose --print-certs magpie-rust-android-v0.7.2-vc12-release.apk
-shasum -a 256 -c magpie-rust-android-v0.7.2-vc12-release.apk.sha256
+apksigner verify --verbose --print-certs magpie-rust-android-v0.7.3-vc13-release.apk
+shasum -a 256 -c magpie-rust-android-v0.7.3-vc13-release.apk.sha256
 ```
 
 ## Offline Local Build & Sign Workflow

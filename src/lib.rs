@@ -51,7 +51,8 @@ Single-upstream mode:
 
 Settings come from flags, then MAGPIE_RUST_* environment variables (legacy
 KESTREL_* aliases remain supported), then the config file (MAGPIE_RUST_CONFIG,
-default ~/.config/kestrel/kestrel.env).";
+default ~/.config/magpie-rust/magpie-rust.env; legacy ~/.config/kestrel/kestrel.env
+is read automatically if present).";
 
 /// Pure-Rust multi-provider AI gateway for Claude Code, Codex, OpenCode, and Gemini CLI:
 /// provider pools, failover groups, cross-protocol bridges, request budgets, and usage ledger.
@@ -275,7 +276,8 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         if home.is_empty() {
             return fatal(bin_name, "empty --home");
         }
-        let cfg = std::path::PathBuf::from(&home).join(".config/kestrel/kestrel.env");
+        let cfg =
+            paths::config_path_in_config_dir(&std::path::PathBuf::from(&home).join(".config"));
         // SAFETY: this runs before creating threads, as below.
         unsafe {
             std::env::set_var("MAGPIE_RUST_HOME", &home);

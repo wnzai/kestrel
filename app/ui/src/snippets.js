@@ -2,7 +2,7 @@
 
 export function snippets({ listen, model, configDir }) {
   const base = `http://${listen}`;
-  const dir = configDir || "~/.config/kestrel";
+  const dir = configDir || "~/.config/magpie-rust";
   return [
     {
       id: "claude",

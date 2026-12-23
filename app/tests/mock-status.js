@@ -3,7 +3,7 @@
 const now = Date.UTC(2026, 11, 22, 9, 30, 0);
 
 export const mockStatus = {
-  version: "0.7.2",
+  version: "0.7.3",
   upstreams: [
     { url: "https://api.anthropic.com/", reachable:true, connect_ms:24 },
     { url: "https://api.deepseek.com/", reachable:true, connect_ms:32 },
@@ -77,8 +77,8 @@ export const mockStatus = {
       codex: { requests: 52, input_tokens: 262000, output_tokens: 12100 },
       opencode: { requests: 12, input_tokens: 20000, output_tokens: 0 },
     },
-    jsonl_path: "~/.config/kestrel/usage.jsonl",
-    state_path: "~/.config/kestrel/usage-state.json",
+    jsonl_path: "~/.config/magpie-rust/usage.jsonl",
+    state_path: "~/.config/magpie-rust/usage-state.json",
   },
 };
 
@@ -87,7 +87,7 @@ export const mockSetup = {
   upstream: "https://api.anthropic.com",
   listen: "127.0.0.1:8787",
   model: "gpt-5.5",
-  configDir: "~/.config/kestrel",
+  configDir: "~/.config/magpie-rust",
   settings: { max_request_bytes: 1048576, max_task_requests: 32, max_task_input_bytes: 8388608, duplicate_window_ms: 2000, max_identical_requests: 3, max_attempts: 1, retries: 0 },
 };
 

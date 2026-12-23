@@ -5,6 +5,18 @@ All notable changes to Kestrel are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-23
+
+### Fixed
+
+- **Default config path (`~/.config/magpie-rust/`) with legacy compatibility**: fresh installations now default to `~/.config/magpie-rust/magpie-rust.env`, while existing `~/.config/kestrel/` directories continue to be read automatically (`~/.config/kestrel/kestrel.env`). Updated `magpie-rust --help` to document the new default and legacy fallback, with unit and integration tests for both fresh `HOME` and existing legacy directories.
+- **Website Star button count & fallback**: navbar, hero, and footer Star buttons fetch `stargazers_count` from `api.github.com/repos/wnzai/magpie-rust` with a 10-minute `localStorage` cache and fall back cleanly to the `"Star"` label instead of a `★` placeholder when offline or rate-limited.
+- **Website hero subtitle & 8-language README sync**: replaced the outdated `(no OAuth subscription login)` subtitle across all 8 languages with consistent same-agent subscription passthrough wording (no cross-agent OAuth sharing).
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode=13`, `versionName=0.7.3`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.7.3`.
+
 ## [0.7.2] - 2026-12-23
 
 ### Fixed

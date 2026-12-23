@@ -12,8 +12,8 @@ export function createBridge(mock = globalThis.__KESTREL_MOCK__) {
   const handlers = {
     load_setup: () => state.setup,
     save_setup: ({ setup }) => {
-      state.setup = { ...setup, configDir: "~/.config/kestrel", configured: true };
-      return { path: "~/.config/kestrel/kestrel.env" };
+      state.setup = { ...setup, configDir: "~/.config/magpie-rust", configured: true };
+      return { path: "~/.config/magpie-rust/magpie-rust.env" };
     },
     wiring: ({ action, client }) => {
       state.clients ??= {};

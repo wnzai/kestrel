@@ -64,11 +64,11 @@ describe("format", () => {
 
 describe("client snippets", () => {
   it("match the README setup for each client", () => {
-    const [claude, codex, opencode] = snippets({ listen: "127.0.0.1:9000", model: "m", configDir: "~/.config/kestrel" });
+    const [claude, codex, opencode] = snippets({ listen: "127.0.0.1:9000", model: "m", configDir: "~/.config/magpie-rust" });
     expect(claude.code).toContain("ANTHROPIC_BASE_URL=http://127.0.0.1:9000");
     expect(codex.code).toContain("kestrel.config.toml");
     expect(codex.code).toContain("codex --profile kestrel");
-    expect(opencode.code).toContain("OPENCODE_CONFIG=~/.config/kestrel/opencode.json");
+    expect(opencode.code).toContain("OPENCODE_CONFIG=~/.config/magpie-rust/opencode.json");
   });
 });
 
@@ -87,7 +87,7 @@ describe("app", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(root.querySelector('[data-testid="connect"]')).not.toBeNull();
     expect(root.textContent).toContain("ANTHROPIC_BASE_URL=http://127.0.0.1:8787");
-    expect(root.textContent).toContain("~/.config/kestrel/kestrel.env");
+    expect(root.textContent).toContain("~/.config/magpie-rust/magpie-rust.env");
   });
 
   it("starts and stops the gateway", async () => {
