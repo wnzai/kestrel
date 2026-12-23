@@ -10,13 +10,13 @@ use std::{
 #[derive(Args, Default)]
 pub struct Routes {
     /// Override the default for /v1/messages.
-    #[arg(long,env="KESTREL_ANTHROPIC_UPSTREAM",value_parser=upstream_url)]
+    #[arg(long,env="MAGPIE_RUST_ANTHROPIC_UPSTREAM",value_parser=upstream_url)]
     pub anthropic_upstream: Option<Url>,
     /// Override the default for OpenAI responses, chat completions and models.
-    #[arg(long,env="KESTREL_OPENAI_UPSTREAM",value_parser=upstream_url)]
+    #[arg(long,env="MAGPIE_RUST_OPENAI_UPSTREAM",value_parser=upstream_url)]
     pub openai_upstream: Option<Url>,
     /// Ordered, trusted backup URLs. Each receives the original credentials and body.
-    #[arg(long,env="KESTREL_FALLBACK_UPSTREAMS",value_delimiter=',',value_parser=upstream_url)]
+    #[arg(long,env="MAGPIE_RUST_FALLBACK_UPSTREAMS",value_delimiter=',',value_parser=upstream_url)]
     pub fallback: Vec<Url>,
 }
 impl Routes {

@@ -201,7 +201,7 @@ pub async fn handler(
     if !peer.ip().is_loopback() || !loopback_host(&headers) {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": {"reason": "status_local_only", "message": "Kestrel: /kestrel/status only answers requests from 127.0.0.1 or ::1 with a localhost Host header."}})),
+            Json(json!({"error": {"reason": "status_local_only", "message": "Magpie-Rust: /api/status only answers requests from 127.0.0.1 or ::1 with a localhost Host header."}})),
         )
             .into_response();
     }

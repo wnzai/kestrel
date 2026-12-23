@@ -138,7 +138,7 @@ pub fn validate_listen(listen: &str) -> Result<(), String> {
         .parse()
         .map_err(|_| format!("{listen} is not an address like 127.0.0.1:8787"))?;
     if !addr.ip().is_loopback() {
-        return Err("Kestrel Desktop only listens on 127.0.0.1 or ::1".into());
+        return Err("Magpie-Rust Desktop only listens on 127.0.0.1 or ::1".into());
     }
     Ok(())
 }

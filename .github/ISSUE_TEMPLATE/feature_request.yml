@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an improvement, new provider protocol, or coding-agent wiring adapter.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Note: Magpie-Rust focuses on API-key, key-based coding plans (e.g. GLM, Kimi, DeepSeek), and local-model workflows—it intentionally does not implement OAuth subscription sign-in.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or failure mode are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the CLI flag, gateway behavior, or UI change you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or trade-offs worth noting.
+    validations:
+      required: false

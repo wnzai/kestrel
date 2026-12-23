@@ -94,7 +94,8 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
         }
         return Err("shutdown requested, still draining".into());
     }
-    let addr: SocketAddr = env::var("KESTREL_LISTEN")
+    let addr: SocketAddr = env::var("MAGPIE_RUST_LISTEN")
+        .or_else(|_| env::var("KESTREL_LISTEN"))
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()?;
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -137,16 +138,54 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
             if json {
                 println!("{data}")
             } else {
+                if running {
+                    println!(
+                        "✓ Running  http://{}  (PID {})",
+                        addr,
+                        data["pid"].as_u64().unwrap_or(0)
+                    );
+                } else {
+                    println!("✗ Stopped  http://{}", addr);
+                }
+                println!("\nUpstreams:");
+                match data["upstreams"].as_array() {
+                    Some(list) if !list.is_empty() => {
+                        for u in list {
+                            let url = u["url"].as_str().unwrap_or("(unknown)");
+                            if u["reachable"] == true {
+                                let ms = u["connect_ms"]
+                                    .as_f64()
+                                    .map(|v| format!(" ({v:.1} ms)"))
+                                    .unwrap_or_default();
+                                println!("  ✓ {url}{ms}");
+                            } else if u["reachable"] == false {
+                                let err = u["error"].as_str().unwrap_or("unreachable");
+                                println!("  ✗ {url} ({err})");
+                            } else {
+                                println!("  · {url} (checking)");
+                            }
+                        }
+                    }
+                    _ => println!("  (none)"),
+                }
                 println!(
-                    "{}  http://{}  PID {}\nUpstreams {}\nFailovers {}  Recent requests {}\nClients {}",
-                    if running { "Running" } else { "Stopped" },
-                    addr,
-                    data["pid"],
-                    data["upstreams"],
-                    data["failover_count"],
+                    "\nTraffic:\n  Failovers: {}  ·  Recent requests: {}",
+                    data["failover_count"].as_u64().unwrap_or(0),
                     data["recent_requests"].as_array().map_or(0, Vec::len),
-                    data["clients"]
                 );
+                println!("\nClients:");
+                if let Some(clients) = data["clients"].as_object() {
+                    for name in ["claude", "codex", "opencode", "gemini"] {
+                        if let Some(active) = clients.get(name).and_then(Value::as_bool) {
+                            let (mark, state) = if active {
+                                ("✓", "connected")
+                            } else {
+                                ("✗", "not connected")
+                            };
+                            println!("  {mark} {name:<9} {state}");
+                        }
+                    }
+                }
             }
         }
         Command::Up => {
@@ -158,7 +197,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 return Ok(());
             }
             if path.exists() {
-                return Err("existing lease, run kestrel down before restarting".into());
+                return Err("existing lease, run magpie-rust down before restarting".into());
             }
             let log = fs::OpenOptions::new()
                 .create(true)

@@ -18,7 +18,7 @@ jobs:
           - name: macos-arm64
             os: macos-latest
             target: aarch64-apple-darwin
-            bundles: app,dmg
+            bundles: app
           - name: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -90,6 +90,41 @@ jobs:
       - name: Build app bundles
         working-directory: app
         run: npx tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Ad-hoc sign macOS .app, build DMG, and verify signature
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="app/src-tauri/target/${{ matrix.target }}/release/bundle"
+          APP="$BUNDLE_DIR/macos/Magpie-Rust Desktop.app"
+          DMG_DIR="$BUNDLE_DIR/dmg"
+          DMG_OUT="$DMG_DIR/magpie-rust-desktop-macos-arm64.dmg"
+
+          # Sign every executable inside Contents/MacOS (sidecar + app), then deep-sign the bundle
+          find "$APP/Contents/MacOS" -type f -perm +111 -print0 | while IFS= read -r -d '' bin; do
+            codesign --force --sign - "$bin"
+          done
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict -v "$APP"
+
+          # Package the verified .app into a clean UDZO DMG with an Applications symlink
+          mkdir -p "$DMG_DIR"
+          rm -f "$DMG_DIR"/*.dmg
+          STAGE=$(mktemp -d)
+          MNT=$(mktemp -d)
+          trap 'hdiutil detach "$MNT" >/dev/null 2>&1 || true; rm -rf "$STAGE" "$MNT"' EXIT
+          ditto "$APP" "$STAGE/Magpie-Rust Desktop.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Magpie-Rust Desktop" -srcfolder "$STAGE" -ov -format UDZO "$DMG_OUT"
+
+          # Release gate: mount the final DMG and verify codesign inside the mounted volume
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG_OUT"
+          codesign --verify --deep --strict -v "$MNT/Magpie-Rust Desktop.app"
+          codesign -dvvv "$MNT/Magpie-Rust Desktop.app" 2>&1 || true
+          echo "--- spctl assessment (ad-hoc is expected to be rejected by Gatekeeper; logged for audit) ---"
+          spctl -a -vv "$MNT/Magpie-Rust Desktop.app" 2>&1 || true
+          hdiutil detach "$MNT"
 
       - name: Upload bundles
         uses: actions/upload-artifact@v4

@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a bug, regression, or unexpected error in Magpie-Rust CLI, Desktop, or Companion.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please make sure you redact any API keys or private prompts before submitting.
+  - type: input
+    id: version
+    attributes:
+      label: magpie-rust --version
+      description: Output of `magpie-rust --version` (and Desktop/APK version if applicable).
+      placeholder: "magpie-rust 0.7.2"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS & Architecture
+      description: Operating system, version, and CPU architecture.
+      placeholder: "macOS 15.4 arm64 / Ubuntu 22.04 x86_64 / Windows 11 x64"
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `magpie-rust doctor`
+      description: Paste the output of `magpie-rust doctor` (never include API keys).
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly, including the client used (Claude Code, Codex, OpenCode, Gemini CLI) and expected vs. actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal commands or config (with API keys redacted) to reproduce the issue.
+    validations:
+      required: true

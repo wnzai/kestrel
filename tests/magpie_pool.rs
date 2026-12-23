@@ -36,7 +36,7 @@ fn kestrel_bin() -> &'static str {
 fn run_bin(bin: &str, home: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut cmd = StdCommand::new(bin);
     for (k, _) in std::env::vars() {
-        if k.starts_with("KESTREL_") {
+        if k.starts_with("KESTREL_") || k.starts_with("MAGPIE_RUST_") {
             cmd.env_remove(k);
         }
     }
@@ -68,7 +68,7 @@ impl RunningGateway {
     async fn start(home: &Path, extra_args: &[&str], envs: &[(&str, &str)]) -> Self {
         let mut cmd = Command::new(magpie_bin());
         for (k, _) in std::env::vars() {
-            if k.starts_with("KESTREL_") {
+            if k.starts_with("KESTREL_") || k.starts_with("MAGPIE_RUST_") {
                 cmd.env_remove(k);
             }
         }
@@ -2341,4 +2341,433 @@ async fn v071_media_strict_web_search_stateful_sessions_and_real_usage_quota() {
     oa_resp_task.abort();
     oa_chat_task.abort();
     ant_task.abort();
+}
+
+#[tokio::test]
+async fn magpie_task_id_and_failover_on_5xx_new_and_legacy_aliases() {
+    let home = tempfile::tempdir().unwrap();
+    let seen_task_headers = Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let seen_c = Arc::clone(&seen_task_headers);
+
+    let primary_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary_url = format!("http://{}", primary_listener.local_addr().unwrap());
+    let primary_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move || async move {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": {"message": "overloaded"}})),
+            )
+                .into_response()
+        });
+        axum::serve(primary_listener, app).await.unwrap();
+    });
+
+    let backup_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backup_url = format!("http://{}", backup_listener.local_addr().unwrap());
+    let backup_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |headers: axum::http::HeaderMap| {
+            let seen = Arc::clone(&seen_c);
+            async move {
+                let leaked = headers.contains_key("x-magpie-task-id")
+                    || headers.contains_key("x-kestrel-task-id");
+                seen.lock().unwrap().push(leaked);
+                Json(json!({
+                    "id": "msg_ok",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "m2",
+                    "content": [{"type": "text", "text": "ok"}],
+                    "stop_reason": "end_turn",
+                    "stop_sequence": null,
+                    "usage": {"input_tokens": 4, "output_tokens": 2}
+                }))
+                .into_response()
+            }
+        });
+        axum::serve(backup_listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "p1",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &primary_url,
+            "--api-key",
+            "k1",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "p2",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &backup_url,
+            "--api-key",
+            "k2",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "group",
+            "add",
+            "g5xx",
+            "models=p1/m1,p2/m2",
+            "routing=failover",
+        ],
+        &[],
+    );
+
+    let client = http_client();
+    let body = json!({
+        "model": "group/g5xx",
+        "max_tokens": 16,
+        "messages": [{"role": "user", "content": "hi"}]
+    });
+
+    // Both MAGPIE_RUST_FAILOVER_ON_5XX and legacy KESTREL_FAILOVER_ON_5XX enable 5xx failover,
+    // and both X-Magpie-Task-Id and legacy X-Kestrel-Task-Id enforce per-task request budgets
+    // and are stripped before forwarding upstream.
+    for (env_key, task_header) in [
+        ("MAGPIE_RUST_FAILOVER_ON_5XX", "x-magpie-task-id"),
+        ("KESTREL_FAILOVER_ON_5XX", "x-kestrel-task-id"),
+    ] {
+        let gw = RunningGateway::start(
+            home.path(),
+            &["--duplicate-window-ms", "0", "--max-task-requests", "1"],
+            &[(env_key, "true")],
+        )
+        .await;
+        let first = client
+            .post(gw.url("/v1/messages"))
+            .header(task_header, "task-alias-1")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(first.status(), 200, "env={env_key} header={task_header}");
+
+        let second = client
+            .post(gw.url("/v1/messages"))
+            .header(task_header, "task-alias-1")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(second.status(), 400, "second request must hit task budget");
+        let err: Value = second.json().await.unwrap();
+        assert_eq!(err["error"]["code"], "task_requests_exceeded");
+        assert!(
+            err["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("X-Magpie-Task-Id")
+        );
+    }
+
+    let leaked = seen_task_headers.lock().unwrap();
+    assert_eq!(leaked.len(), 2);
+    assert!(leaked.iter().all(|was_leaked| !was_leaked));
+
+    primary_task.abort();
+    backup_task.abort();
+}
+
+#[tokio::test]
+async fn subscription_passthrough_forwards_auth_verbatim_never_logs_and_fails_over_on_429() {
+    let home = tempfile::tempdir().unwrap();
+    let secret_sub_token = "Bearer oauth-sub-secret-never-log-or-leak-9911";
+
+    // Official same-protocol mock upstream (returns 200 normally, 429 when x-force-429 is sent).
+    let seen_sub_auth = Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
+    let seen_sub_models = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_sub_auth_c = Arc::clone(&seen_sub_auth);
+    let seen_sub_models_c = Arc::clone(&seen_sub_models);
+    let sub_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sub_url = format!("http://{}", sub_listener.local_addr().unwrap());
+    let sub_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+            let auth_log = Arc::clone(&seen_sub_auth_c);
+            let model_log = Arc::clone(&seen_sub_models_c);
+            async move {
+                auth_log.lock().unwrap().push(
+                    headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned),
+                );
+                if let Ok(v) = serde_json::from_slice::<Value>(&body)
+                    && let Some(m) = v["model"].as_str()
+                {
+                    model_log.lock().unwrap().push(m.to_owned());
+                }
+                if headers.get("x-force-429").is_some() {
+                    return (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        Json(json!({"type": "error", "error": {"type": "rate_limit_error", "message": "429"}})),
+                    )
+                        .into_response();
+                }
+                Json(json!({
+                    "id": "msg_sub",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-sonnet-4-5",
+                    "content": [{"type": "text", "text": "from-sub"}],
+                    "stop_reason": "end_turn",
+                    "stop_sequence": null,
+                    "usage": {"input_tokens": 11, "output_tokens": 7}
+                }))
+                .into_response()
+            }
+        });
+        axum::serve(sub_listener, app).await.unwrap();
+    });
+
+    // API-key fallback provider (OpenAI-compatible, like DeepSeek / OpenRouter).
+    let seen_backup_auth = Arc::new(std::sync::Mutex::new(
+        Vec::<(Option<String>, Option<String>)>::new(),
+    ));
+    let seen_backup_auth_c = Arc::clone(&seen_backup_auth);
+    let backup_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backup_url = format!("http://{}", backup_listener.local_addr().unwrap());
+    let backup_task = tokio::spawn(async move {
+        let app = Router::new().fallback(move |headers: axum::http::HeaderMap| {
+            let log = Arc::clone(&seen_backup_auth_c);
+            async move {
+                log.lock().unwrap().push((
+                    headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned),
+                    headers
+                        .get("x-api-key")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned),
+                ));
+                Json(json!({
+                    "id": "chatcmpl_fb",
+                    "object": "chat.completion",
+                    "model": "deepseek-chat",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "from-api-key-backup"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+                }))
+                .into_response()
+            }
+        });
+        axum::serve(backup_listener, app).await.unwrap();
+    });
+
+    // 1. Add passthrough provider (rejects combining --auth passthrough with --api-key).
+    let bad = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+        .arg("--home")
+        .arg(home.path())
+        .args([
+            "provider",
+            "add",
+            "bad-pass",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &sub_url,
+            "--auth",
+            "passthrough",
+            "--api-key",
+            "sk-nope",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "claude-sub",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &sub_url,
+            "--auth",
+            "passthrough",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "deepseek-fb",
+            "--protocol",
+            "openai",
+            "--base-url",
+            &backup_url,
+            "--api-key",
+            "sk-backup-only-key",
+        ],
+        &[],
+    );
+    // Also verify free-route presets (ollama, gemini, openrouter) work cleanly.
+    run_ok(home.path(), &["provider", "add", "ollama"], &[]);
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "gemini",
+            "--api-key-env",
+            "GEMINI_API_KEY",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "openrouter",
+            "--api-key-env",
+            "OPENROUTER_API_KEY",
+        ],
+        &[],
+    );
+
+    // Build failover group: subscription passthrough first, API-key backup on 429.
+    run_ok(
+        home.path(),
+        &[
+            "group",
+            "add",
+            "sub-seatbelt",
+            "models=claude-sub/*,deepseek-fb/deepseek-chat",
+            "routing=failover",
+        ],
+        &[],
+    );
+    // Bind claude with `passthrough` shortcut (verifying lossless wiring without ANTHROPIC_MODEL override)
+    // then re-bind to group/sub-seatbelt via --no-wire so Claude sends its own model name.
+    run_ok(home.path(), &["claude", "passthrough"], &[]);
+    let claude_cfg = std::fs::read_to_string(home.path().join(".claude/settings.json")).unwrap();
+    assert!(claude_cfg.contains("ANTHROPIC_BASE_URL"), "{claude_cfg}");
+    assert!(
+        !claude_cfg.contains("ANTHROPIC_MODEL"),
+        "passthrough wiring must not force ANTHROPIC_MODEL: {claude_cfg}"
+    );
+    run_ok(
+        home.path(),
+        &["claude", "group/sub-seatbelt", "--no-wire"],
+        &[],
+    );
+
+    // Start gateway and collect stderr to assert zero credential leaks in logs.
+    let mut gw = RunningGateway::start(home.path(), &["--duplicate-window-ms", "0"], &[]).await;
+    let client = http_client();
+    let req_body = json!({
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 32,
+        "messages": [{"role": "user", "content": "hello"}]
+    });
+
+    // 2. Normal request: client Authorization reaches passthrough upstream verbatim, original model preserved.
+    let r1 = client
+        .post(gw.url("/v1/messages"))
+        .header("authorization", secret_sub_token)
+        .header("x-magpie-task-id", "sub-task-1")
+        .json(&req_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.status(), 200);
+    assert_eq!(r1.headers()["x-magpie-provider"], "claude-sub");
+    let j1: Value = r1.json().await.unwrap();
+    assert_eq!(j1["content"][0]["text"], "from-sub");
+
+    // 3. 429 on subscription upstream: automatically fails over to API-key backup without leaking client auth!
+    let r2 = client
+        .post(gw.url("/v1/messages"))
+        .header("authorization", secret_sub_token)
+        .header("x-force-429", "1")
+        .header("x-magpie-task-id", "sub-task-1")
+        .json(&req_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.status(), 200);
+    assert_eq!(r2.headers()["x-magpie-provider"], "deepseek-fb");
+    let j2: Value = r2.json().await.unwrap();
+    assert_eq!(j2["content"][0]["text"], "from-api-key-backup");
+
+    // 4. Cross-protocol passthrough must fail closed (never forward OpenAI client auth to Anthropic passthrough).
+    let r_cross = client
+        .post(gw.url("/v1/chat/completions"))
+        .header("authorization", secret_sub_token)
+        .json(&json!({
+            "model": "claude-sub/claude-sonnet-4-5",
+            "messages": [{"role": "user", "content": "cross"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_cross.status(), 401);
+
+    // Verify passthrough upstream received exact client Authorization and preserved model name.
+    assert_eq!(
+        *seen_sub_auth.lock().unwrap(),
+        vec![
+            Some(secret_sub_token.to_owned()),
+            Some(secret_sub_token.to_owned())
+        ]
+    );
+    assert_eq!(
+        *seen_sub_models.lock().unwrap(),
+        vec!["claude-sonnet-4-5", "claude-sonnet-4-5"]
+    );
+
+    // Verify API-key backup received ONLY its own API key and NEVER the client's subscription token.
+    assert_eq!(
+        *seen_backup_auth.lock().unwrap(),
+        vec![(Some("Bearer sk-backup-only-key".to_owned()), None)]
+    );
+
+    // Verify client Authorization NEVER landed on disk (magpie.json, usage.jsonl) or in /api/status or stderr logs!
+    let magpie_json =
+        std::fs::read_to_string(home.path().join(".config/kestrel/magpie.json")).unwrap();
+    assert!(!magpie_json.contains(secret_sub_token));
+    assert!(!magpie_json.contains("oauth-sub-secret"));
+    let status_text = client
+        .get(gw.url("/api/status"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!status_text.contains(secret_sub_token));
+    assert!(!status_text.contains("oauth-sub-secret"));
+    for _ in 0..8 {
+        if let Ok(Ok(Some(line))) =
+            tokio::time::timeout(Duration::from_millis(50), gw._events.next_line()).await
+        {
+            assert!(!line.contains(secret_sub_token), "leaked in log: {line}");
+            assert!(!line.contains("oauth-sub-secret"), "leaked in log: {line}");
+        } else {
+            break;
+        }
+    }
+
+    sub_task.abort();
+    backup_task.abort();
 }

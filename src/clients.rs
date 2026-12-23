@@ -16,6 +16,9 @@ use tempfile::NamedTempFile;
 pub struct Client {
     #[arg(value_parser=["claude","codex","opencode","gemini","all"])]
     pub client: String,
+    /// Print raw machine-readable JSON instead of the human checklist.
+    #[arg(long)]
+    pub json: bool,
 }
 fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
@@ -67,21 +70,21 @@ fn patch(
             let installed = format!(
                 r#"{raw}
 
-# BEGIN Kestrel managed profile
+# BEGIN Magpie-Rust managed profile
 [model_providers.kestrel]
-name = "Kestrel"
+name = "Magpie-Rust"
 base_url = "{base}/v1"
 env_key = "OPENAI_API_KEY"
 wire_api = "responses"
 
 [profiles.kestrel]
 model_provider = "kestrel"
-{model_line}# END Kestrel managed profile
+{model_line}# END Magpie-Rust managed profile
 "#
             );
             installed.parse::<toml_edit::DocumentMut>().map_err(|_| {
                 io::Error::other(
-                    "cannot append Kestrel profile without conflicting with existing tables",
+                    "cannot append Magpie-Rust profile without conflicting with existing tables",
                 )
             })?;
             return Ok(installed.into_bytes());
@@ -90,7 +93,7 @@ model_provider = "kestrel"
         if let Some(m) = target {
             doc["model"] = toml_edit::value(m);
         }
-        return Ok(format!("# Kestrel managed endpoint\n{doc}").into_bytes());
+        return Ok(format!("# Magpie-Rust managed endpoint\n{doc}").into_bytes());
     }
     let slice = original
         .filter(|b| !b.iter().all(u8::is_ascii_whitespace))
@@ -160,13 +163,29 @@ impl File {
             p.push(s);
             PathBuf::from(p)
         };
-        let backup = suffix(".kestrel.bak");
-        let marker = suffix(".kestrel.json");
-        let before = read(&path)?;
-        let saved = read(&backup)?;
-        let meta = read(&marker)?
+        let new_backup = suffix(".magpie-rust.bak");
+        let new_marker = suffix(".magpie-rust.json");
+        let legacy_backup = suffix(".kestrel.bak");
+        let legacy_marker = suffix(".kestrel.json");
+
+        let new_saved = read(&new_backup)?;
+        let new_meta = read(&new_marker)?
             .map(|bytes| serde_json::from_slice(&bytes))
             .transpose()?;
+        let (backup, marker, saved, meta) = if new_saved.is_some() || new_meta.is_some() {
+            (new_backup, new_marker, new_saved, new_meta)
+        } else {
+            let legacy_saved = read(&legacy_backup)?;
+            let legacy_meta = read(&legacy_marker)?
+                .map(|bytes| serde_json::from_slice(&bytes))
+                .transpose()?;
+            if legacy_saved.is_some() || legacy_meta.is_some() {
+                (legacy_backup, legacy_marker, legacy_saved, legacy_meta)
+            } else {
+                (new_backup, new_marker, None, None)
+            }
+        };
+        let before = read(&path)?;
         Ok(Self {
             name,
             path,
@@ -179,7 +198,7 @@ impl File {
     }
     fn intact(&self) -> bool {
         self.meta.as_ref().is_some_and(|m| {
-            m["managed"] == "kestrel"
+            (m["managed"] == "magpie-rust" || m["managed"] == "kestrel")
                 && self
                     .before
                     .as_deref()
@@ -195,7 +214,7 @@ impl File {
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
                 return Err(io::Error::other(
-                    "configuration or backup changed; review .kestrel.bak before restoring",
+                    "configuration or backup changed; review .magpie-rust.bak (or legacy .kestrel.bak) before restoring",
                 ));
             }
             if connect && self.meta.as_ref().unwrap()["listen"] != addr.to_string() {
@@ -209,40 +228,40 @@ impl File {
             .then(|| patch(self.name, self.before.as_deref(), addr, None))
             .transpose()
     }
-    fn apply_target(&self, addr: SocketAddr, target: &str) -> io::Result<()> {
+    fn apply_target(&self, addr: SocketAddr, target: Option<&str>) -> io::Result<()> {
         if read(&self.path)? != self.before {
             return Err(io::Error::other("configuration changed"));
         }
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
                 return Err(io::Error::other(
-                    "configuration or backup changed; review .kestrel.bak before restoring",
+                    "configuration or backup changed; review .magpie-rust.bak (or legacy .kestrel.bak) before restoring",
                 ));
             }
             let existed = self.meta.as_ref().unwrap()["existed"] == true;
             let original = self.saved.as_deref().unwrap_or_default();
-            let patched = patch(self.name, existed.then_some(original), addr, Some(target))?;
+            let patched = patch(self.name, existed.then_some(original), addr, target)?;
             let meta = json!({
-                "managed": "kestrel",
+                "managed": "magpie-rust",
                 "listen": addr,
                 "existed": existed,
                 "original": digest(original),
                 "installed": digest(&patched),
-                "target": target,
+                "target": target.unwrap_or("passthrough"),
             });
             write(&self.path, &patched, false)?;
             write(&self.marker, &serde_json::to_vec(&meta)?, false)?;
             return Ok(());
         }
         let original = self.before.as_deref().unwrap_or_default();
-        let patched = patch(self.name, self.before.as_deref(), addr, Some(target))?;
+        let patched = patch(self.name, self.before.as_deref(), addr, target)?;
         let meta = json!({
-            "managed": "kestrel",
+            "managed": "magpie-rust",
             "listen": addr,
             "existed": self.before.is_some(),
             "original": digest(original),
             "installed": digest(&patched),
-            "target": target,
+            "target": target.unwrap_or("passthrough"),
         });
         write(&self.backup, original, true)?;
         if let Err(err) = write(&self.marker, &serde_json::to_vec(&meta)?, true) {
@@ -262,7 +281,7 @@ impl File {
         }
         if connect {
             let original = self.before.as_deref().unwrap_or_default();
-            let meta = json!({"managed":"kestrel","listen":addr,"existed":self.before.is_some(),"original":digest(original),"installed":digest(data)});
+            let meta = json!({"managed":"magpie-rust","listen":addr,"existed":self.before.is_some(),"original":digest(original),"installed":digest(data)});
             write(&self.backup, original, true)?;
             if let Err(err) = write(&self.marker, &serde_json::to_vec(&meta)?, true) {
                 fs::remove_file(&self.backup)?;
@@ -290,9 +309,116 @@ pub fn run(
     home: Option<PathBuf>,
     action: Option<(Client, bool)>,
     clients_only: bool,
+    json_output: bool,
 ) -> Result<(), String> {
-    println!("{}", report(home, action, clients_only)?);
+    let mode = action.as_ref().map(|(_, connect)| *connect);
+    let data = report(home, action, clients_only)?;
+    if json_output {
+        println!("{data}");
+    } else {
+        print!("{}", format_human(&data, mode, clients_only));
+    }
     Ok(())
+}
+
+fn format_human(data: &Value, mode: Option<bool>, clients_only: bool) -> String {
+    let mut out = String::new();
+    let listen = data["listen"].as_str().unwrap_or("127.0.0.1:8787");
+    let order = ["claude", "codex", "opencode", "gemini"];
+    match mode {
+        Some(true) => {
+            out.push_str(&format!("Magpie-Rust Connect ({listen})\n"));
+            if let Some(clients) = data["clients"].as_object() {
+                for name in order {
+                    if let Some(connected) = clients.get(name).and_then(Value::as_bool) {
+                        let mark = if connected { "✓" } else { "✗" };
+                        out.push_str(&format!(
+                            "  {mark} {name:<9} connected (backup saved to .magpie-rust.bak)\n"
+                        ));
+                    }
+                }
+            }
+            if let Some(launch) = data["launch"].as_str() {
+                out.push_str(&format!("\nLaunch:\n  {launch}\n"));
+            }
+            out.push_str("\nNext:\n  magpie-rust up && magpie-rust doctor\n");
+        }
+        Some(false) => {
+            out.push_str(&format!("Magpie-Rust Disconnect ({listen})\n"));
+            if let Some(clients) = data["clients"].as_object() {
+                for name in order {
+                    if clients.contains_key(name) {
+                        out.push_str(&format!(
+                            "  ✓ {name:<9} disconnected (original config restored)\n"
+                        ));
+                    }
+                }
+            }
+            out.push_str("\nNext:\n  magpie-rust doctor\n");
+        }
+        None => {
+            out.push_str(&format!("Magpie-Rust Doctor ({listen})\n"));
+            if !clients_only {
+                out.push_str("\nGateway:\n");
+                let port_ok = data["port_available"].as_bool().unwrap_or(false);
+                if port_ok {
+                    out.push_str(&format!("  ✓ Port {listen} is available\n"));
+                } else {
+                    out.push_str(&format!("  ✗ Port {listen} is already in use\n"));
+                }
+                let configured = data["configured"].as_bool().unwrap_or(false);
+                if configured {
+                    out.push_str("  ✓ Upstream configured\n");
+                } else {
+                    out.push_str("  ✗ No upstream or provider configured\n");
+                }
+                if let Some(upstreams) = data["upstreams"].as_array()
+                    && !upstreams.is_empty()
+                {
+                    out.push_str("\nUpstreams:\n");
+                    for u in upstreams {
+                        let url = u["url"].as_str().unwrap_or("(unknown)");
+                        if u["reachable"] == true {
+                            let ms = u["connect_ms"]
+                                .as_f64()
+                                .map(|v| format!(" ({v:.1} ms)"))
+                                .unwrap_or_default();
+                            out.push_str(&format!("  ✓ {url}{ms}\n"));
+                        } else {
+                            let err = u["error"].as_str().unwrap_or("unreachable");
+                            out.push_str(&format!("  ✗ {url} ({err})\n"));
+                        }
+                    }
+                }
+            }
+            if let Some(clients) = data["clients"].as_object() {
+                out.push_str("\nClients:\n");
+                for name in order {
+                    if let Some(active) = clients.get(name).and_then(Value::as_bool) {
+                        let (mark, state) = if active {
+                            ("✓", "connected")
+                        } else {
+                            ("✗", "not connected")
+                        };
+                        out.push_str(&format!("  {mark} {name:<9} {state}\n"));
+                    }
+                }
+            }
+            let fixes: Vec<&str> = data["fixes"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if fixes.is_empty() {
+                out.push_str("\nAll checks passed.\n");
+            } else {
+                out.push_str("\nNext steps:\n");
+                for fix in fixes {
+                    out.push_str(&format!("  {fix}\n"));
+                }
+            }
+        }
+    }
+    out
 }
 
 type ClientPaths = [(&'static str, PathBuf); 4];
@@ -308,10 +434,11 @@ fn client_files(home: Option<PathBuf>) -> Result<(SocketAddr, ClientPaths), Stri
         .or_else(|| var("HOME"))
         .or_else(|| var("USERPROFILE"))
         .ok_or("set --home")?;
-    let addr = env::var("KESTREL_LISTEN")
+    let addr = env::var("MAGPIE_RUST_LISTEN")
+        .or_else(|_| env::var("KESTREL_LISTEN"))
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse::<SocketAddr>()
-        .map_err(|_| "invalid KESTREL_LISTEN")?;
+        .map_err(|_| "invalid MAGPIE_RUST_LISTEN")?;
     let files = [
         (
             "claude",
@@ -354,7 +481,22 @@ pub fn wire_target(home: Option<PathBuf>, agent: &str, target: &str) -> Result<(
         return Err(format!("unknown agent '{agent}'"));
     };
     let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
-    file.apply_target(addr, target)
+    file.apply_target(addr, Some(target))
+        .map_err(|e| format!("{name}: {e}"))
+}
+
+/// Losslessly wires one agent's base URL to the gateway without overriding its
+/// model selection (for same-agent subscription passthrough mode).
+pub fn wire_passthrough(home: Option<PathBuf>, agent: &str) -> Result<(), String> {
+    let (addr, files) = client_files(home)?;
+    if !addr.ip().is_loopback() || addr.port() == 0 {
+        return Err("wiring requires a fixed loopback address".into());
+    }
+    let Some((name, path)) = files.into_iter().find(|(n, _)| *n == agent) else {
+        return Err(format!("unknown agent '{agent}'"));
+    };
+    let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
+    file.apply_target(addr, None)
         .map_err(|e| format!("{name}: {e}"))
 }
 
@@ -406,7 +548,7 @@ pub fn report(
                 report["fixes"]
                     .as_array_mut()
                     .unwrap()
-                    .push(json!(format!("kestrel connect {name}")));
+                    .push(json!(format!("magpie-rust connect {name}")));
             }
         }
     }
@@ -420,12 +562,12 @@ pub fn report(
             report["fixes"]
                 .as_array_mut()
                 .unwrap()
-                .push(json!("kestrel serve --listen 127.0.0.1:8788"));
+                .push(json!("magpie-rust serve --listen 127.0.0.1:8788"));
         }
         if let Ok(Cli {
             command: Command::Serve(config),
             ..
-        }) = Cli::try_parse_from(["kestrel", "serve"])
+        }) = Cli::try_parse_from(["magpie-rust", "serve"])
         {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -445,16 +587,19 @@ pub fn report(
                 report["fixes"]
                     .as_array_mut()
                     .unwrap()
-                    .push(json!("kestrel serve --upstream http://127.0.0.1:8080"));
+                    .push(json!("magpie-rust serve --upstream http://127.0.0.1:8080"));
             }
             report["upstreams"] = json!(checks);
             report["configured"] = json!(true);
         } else {
             report["configured"] = json!(false);
+            report["fixes"].as_array_mut().unwrap().push(json!(
+                "magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY"
+            ));
             report["fixes"]
                 .as_array_mut()
                 .unwrap()
-                .push(json!("kestrel init --upstream http://127.0.0.1:8080"));
+                .push(json!("magpie-rust init --upstream http://127.0.0.1:8080"));
         }
     }
     Ok(report)

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Magpie-Rust Desktop",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "identifier": "io.github.wnzai.kestrel",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -39,7 +39,7 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Local gateway for Claude Code, Codex and OpenCode",
-    "longDescription": "Start, configure and watch the Kestrel gateway: per-task budgets, duplicate-request blocking and SSE checks on 127.0.0.1.",
+    "longDescription": "Start, configure and watch the Magpie-Rust gateway: per-task budgets, duplicate-request blocking, 429 auto-failover and SSE checks on 127.0.0.1.",
     "macOS": { "minimumSystemVersion": "11.0" }
   }
 }

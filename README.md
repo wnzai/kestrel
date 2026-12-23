@@ -3,22 +3,29 @@
 <a href="https://wnzai.github.io/magpie-rust/?lang=en">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
-  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — Pure Rust rewrite of 51K-star Magpie: 4.7 MiB single binary, 3.8 MiB RAM, +61 µs p50, 429 auto-failover, and phone kill-switch" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — The 4.7 MiB seatbelt for API-key coding agents: 22× smaller, 3.8 MiB RAM, +61 µs p50, 429 auto-failover, and phone kill-switch" />
 </picture>
 </a>
 
-### **51K-star [Magpie](https://github.com/yetone/magpie), rewritten in pure Rust — 22× smaller (`4.7 MiB`), `3.8 MiB` RAM, `+61 µs` p50, plus anti-loop bill guards & a one-tap phone kill-switch.**
+### **2 AM: Claude Code hits a `429` and freezes — or a looping agent burns through your API bill overnight.**
 
-1:1 daily workflow with Magpie (`claude`/`codex`/`opencode`/`gemini <provider/model|group>`, `group`, `save`/`use`, `quota`), verified on real Claude Code & Codex 0.179.0 requests. Automatic same- & cross-protocol failover on `429`, quota exhaustion, and connect errors — with built-in zero-double-billing protection on `5xx` (replays only with `Idempotency-Key` or `--failover-on-5xx`) and byte-exact `.kestrel.bak` restore.
+**Magpie-Rust is the `4.7 MiB` seatbelt for API-key coding agents** (**22× smaller**, `3.8 MiB` idle RAM, `+61 µs` p50). Built for **API keys, key-based coding plans (GLM, Kimi, DeepSeek, etc.), and local models** — plus **same-agent subscription passthrough** (`magpie-rust claude passthrough`) so your own Claude / Codex subscription gets anti-loop budgets, a phone kill-switch, and optional `429` failover to API keys without sharing OAuth tokens across agents. Commands match Magpie (`claude`/`codex`/`opencode`/`gemini`, `group`, `save`/`use`, `quota`), with `429` auto-failover, cross-protocol OpenAI ↔ Anthropic failover, zero `5xx` double-billing, and byte-exact `.magpie-rust.bak` restore. *(We intentionally do not read or share OAuth tokens across agents due to provider ToS — if you need cross-agent subscription sharing, use [yetone/magpie](https://github.com/yetone/magpie).)*
 
-[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.1) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-4.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.7.1.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-3.8%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-4.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.7.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-3.8%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
-**[🌐 Website](https://wnzai.github.io/magpie-rust/?lang=en)** · **[🕹️ Interactive Demo](https://wnzai.github.io/magpie-rust/?lang=en#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
+**[🌐 Website](https://wnzai.github.io/magpie-rust/?lang=en)** · **[🕹️ Interactive Demo](https://wnzai.github.io/magpie-rust/?lang=en#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-android-v0.7.2-vc12-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
 **English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.1/scripts/install.sh | sh -s -- v0.7.1
+brew install wnzai/tap/magpie-rust
+# or: curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.2/scripts/install.sh | sh -s -- v0.7.2
+```
+
+```sh
+magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY
+magpie-rust claude group/opus-pool
+magpie-rust up
 ```
 
 <a href="https://wnzai.github.io/magpie-rust/?lang=en#live-demo">
@@ -39,26 +46,31 @@ curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.1/scripts/in
 
 ### Why choose Magpie-Rust
 
-| Dimension | 🦀 **Magpie-Rust (`v0.7.1`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7170`, 51.4K★)** | 😵 **Direct / Unmanaged Keys** |
+| Dimension | 🦀 **Magpie-Rust (`v0.7.2`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7170`)** | 😵 **Direct / Unmanaged Keys** |
 | :--- | :--- | :--- | :--- |
+| **Subscription sign-in (ChatGPT Pro / Claude Max)** | ◐ Subscription passthrough (same agent keeps its own subscription + seatbelt + optional `429` API-key fallback; no cross-agent OAuth sharing due to ToS) | ✅ Cross-agent subscription sharing | ❌ |
 | **CLI binary (macOS arm64)** | **`4.7 MiB`** pure Rust (**22× smaller**) | `104.3 MiB` Go binary | — |
 | **Desktop installer (macOS)** | **`8.8 MiB`** Tauri 2 DMG (**4.8× smaller**) | `41.9 MiB` DMG | — |
 | **Idle / post-load RAM** | **`3.8 MiB`** idle · **`5.6 MiB`** post-load | Go runtime + GUI shell | — |
 | **Added p50 latency** | **`+61 µs`** JSON · **`+91 µs`** SSE (Apple M5) | Local Go proxy hop | `0 µs` |
-| **1:1 Magpie daily commands** | ✅ `claude`/`codex`/`opencode`/`gemini`, `group`, `save`/`use`, `quota` | ✅ Native | ❌ Hand-edit configs |
+| **Magpie-style CLI commands** | ✅ `claude`/`codex`/`opencode`/`gemini`, `group`, `save`/`use`, `quota` | ✅ Native | ❌ Hand-edit configs |
 | **Real Claude Code & Codex 0.179.0** | ✅ Verified in [`tests/clients.rs`](tests/clients.rs) | ✅ Native | Native API only |
 | **`429` failover & cross-protocol bridge** | ✅ Auto-hop + fail-closed OpenAI ↔ Anthropic bridge | ✅ Built-in | ❌ Agent stalls on `429` |
 | **`5xx` anti-double-billing** | ✅ Default-safe (opt-in `Idempotency-Key` / `--failover-on-5xx`) | Standard retry | ❌ Client-dependent |
-| **Per-task anti-loop budgets** | ✅ Local `HTTP 400` + duplicate-window block (`X-Kestrel-Task-Id`) | ❌ Not built-in | ❌ Silent runaway bill |
+| **Per-task anti-loop budgets** | ✅ Local `HTTP 400` + duplicate-window block (`X-Magpie-Task-Id`) | ❌ Not built-in | ❌ Silent runaway bill |
 | **Phone one-tap kill-switch** | ✅ LAN HTTPS PWA + `20.5 KiB` signed Android APK → `HTTP 503` | ❌ Not built-in | ❌ No remote cutoff |
-| **Byte-exact config restore** | ✅ Lossless `.kestrel.bak` + `.kestrel.json` marker | Config rewrite | ❌ Manual backups |
+| **Byte-exact config restore** | ✅ Lossless `.magpie-rust.bak` (reads legacy `.kestrel.bak`) | Config rewrite | ❌ Manual backups |
+| **Who it's for** | API-key, coding-plan (GLM / Kimi / DeepSeek), local-model, & passthrough-seatbelt users who want protection against `429` stalls & runaway bills | Users who want to share ChatGPT Pro / Claude Max / Copilot subscriptions across agents | Single key, low-volume manual runs |
 
-<sub>**Reproducible sources:** binary & installer sizes from `gh release view v0.7.1` and `gh api repos/yetone/magpie/releases/latest` (`v0.1.7170`); latency & RSS from the `v0.5.0` local mock baseline on Apple M5 (`cargo run --release --locked --example overhead -- target/release/magpie-rust`).</sub>
+<sub>**Reproducible sources:** binary & installer sizes from `gh release view v0.7.2` and `gh api repos/yetone/magpie/releases/latest` (`v0.1.7170`); latency & RSS from the `v0.5.0` local mock baseline on Apple M5 (`cargo run --release --locked --example overhead -- target/release/magpie-rust`).</sub>
 
 ### Install in one line
 
 ```sh
+brew install wnzai/tap/magpie-rust
+# or via curl (macOS arm64 / Linux x86_64):
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh
+
 # add accounts (keys stay in env vars)
 magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
 magpie-rust provider add openai --api-key-env OPENAI_API_KEY
@@ -73,27 +85,37 @@ magpie-rust save work && magpie-rust use work
 magpie-rust up && magpie-rust doctor && magpie-rust quota
 ```
 
-macOS arm64 / Linux x86_64. The script verifies the `.sha256` and installs `magpie-rust` (plus the compatible `kestrel` alias) to `~/.local/bin`. Windows: grab the `.zip` from Releases.
+macOS arm64 / Linux x86_64. The script verifies the `.sha256` and installs `magpie-rust` to `~/.local/bin` (with a legacy `kestrel` alias). Windows: grab the `.zip` from Releases.
 
 ### 🤖 Or let your AI agent do it
 
-> Install magpie-rust from github.com/wnzai/magpie-rust, verify the release checksum, add my providers with `magpie-rust provider add`, create a failover group, bind my agent with `magpie-rust claude group/<name>`, run `magpie-rust up` and `magpie-rust doctor`, then show `magpie-rust quota` without making a paid request.
+> Install magpie-rust from github.com/wnzai/magpie-rust (via `brew install wnzai/tap/magpie-rust` or the verified release installer), add my providers with `magpie-rust provider add`, create a failover group, bind my agent with `magpie-rust claude group/<name>`, run `magpie-rust up` and `magpie-rust doctor`, then show `magpie-rust quota` without making a paid request.
 
-### Downloads (v0.7.1)
+### Downloads (v0.7.2)
 
 | macOS | Windows | Linux | Android breaker |
 | :---: | :---: | :---: | :---: |
-| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk) |
-| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/SHA256SUMS.txt) |
+| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-android-v0.7.2-vc12-release.apk) |
+| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/SHA256SUMS.txt) |
+
+> [!TIP]
+> **macOS Desktop install without quarantine (no right-click or warning):** `curl` downloads carry no browser quarantine attribute, so `--desktop` installs straight into `/Applications` (or `~/Applications`) ready to double-click:
+> ```sh
+> curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.2/scripts/install.sh | sh -s -- --desktop v0.7.2
+> ```
+> Downloaded the `.dmg` in a browser instead? The app is ad-hoc signed (`codesign --verify --deep --strict` passes, not Apple-notarized): **right-click → Open**, or run:
+> ```sh
+> xattr -dr com.apple.quarantine "/Applications/Magpie-Rust Desktop.app"
+> ```
 
 > [!NOTE]
-> **Honest fine print:** the website stage, GIFs and screenshots use simulated or mock data and never touch your machine. Overhead numbers are the v0.5.0 local mock baseline. The config directory and backup suffix keep the `kestrel` name, and the `kestrel` binary remains as a compatible alias.
+> **Honest fine print:** the website stage, GIFs and screenshots use simulated or mock data and never touch your machine. Overhead numbers are the v0.5.0 local mock baseline. Legacy `KESTREL_*` environment variables, `X-Kestrel-Task-Id`, `.kestrel.bak` backups, and the `kestrel` binary alias remain supported for backward compatibility.
 
 ## Why a smaller scope than [Magpie](https://github.com/yetone/magpie)?
 
 Magpie-Rust forwards model names and /v1/models unchanged. It maintains no catalog that could drift, plugin marketplace, MCP Hub or automatic classifier. One API is enough by default. Override routes by protocol only when needed.
 
-Desktop and the CLI use the same endpoint overrides. Close clients first. Connect backs up each file to .kestrel.bak and writes a .kestrel.json marker. Disconnect restores original bytes or removes a newly created file. If a file changed, reconcile edits manually. Doctor checks the port, TCP latency and client wiring. Use --home DIR for an isolated setup.
+Desktop and the CLI use the same endpoint overrides. Close clients first. Connect backs up each file to `.magpie-rust.bak` and writes a `.magpie-rust.json` marker (legacy `.kestrel.bak` backups continue to restore cleanly). Disconnect restores original bytes or removes a newly created file. If a file changed, reconcile edits manually. `magpie-rust doctor` prints a human-readable checklist (pass `--json` for raw JSON) covering the port, TCP latency and client wiring. Use `--home DIR` (or `MAGPIE_RUST_HOME`, legacy `KESTREL_HOME`) for an isolated setup.
 
 ```sh
 magpie-rust init --upstream http://127.0.0.1:8080
@@ -104,15 +126,16 @@ magpie-rust serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream h
 
 `magpie-rust connect <claude|codex|opencode|all>` · `magpie-rust disconnect <claude|codex|opencode|all>` · `magpie-rust doctor --home DIR`
 
-| CLI | Environment variable | API |
+| CLI | Environment variable (legacy `KESTREL_*` supported) | API |
 | --- | --- | --- |
-| `--anthropic-upstream` | `KESTREL_ANTHROPIC_UPSTREAM` | /v1/messages |
-| `--openai-upstream` | `KESTREL_OPENAI_UPSTREAM` | /v1/responses · /v1/responses/* · /v1/chat/completions · /v1/models |
-| `--fallback` | `KESTREL_FALLBACK_UPSTREAMS` | URL,URL |
-| `--anthropic-api-key` | `KESTREL_ANTHROPIC_API_KEY` | Independent key used only when forwarding to Anthropic (CLI/env only, never written to `kestrel.env`) |
-| `--openai-api-key` | `KESTREL_OPENAI_API_KEY` | Independent key used only when forwarding to OpenAI (CLI/env only, never written to `kestrel.env`) |
-| `--shared-idempotency` | `KESTREL_SHARED_IDEMPOTENCY` | Opt-in flag allowing POST 5xx/timeout failover when the request carries a non-empty `Idempotency-Key` |
-| `--failover-on-5xx` | `KESTREL_FAILOVER_ON_5XX` | Explicit opt-in allowing unkeyed group POST failover on ambiguous `5xx`/timeout responses (accepts potential double-billing) |
+| `--home` | `MAGPIE_RUST_HOME` (legacy: `KESTREL_HOME`) | Isolate gateway & client config root |
+| `--anthropic-upstream` | `MAGPIE_RUST_ANTHROPIC_UPSTREAM` | /v1/messages |
+| `--openai-upstream` | `MAGPIE_RUST_OPENAI_UPSTREAM` | /v1/responses · /v1/responses/* · /v1/chat/completions · /v1/models |
+| `--fallback` | `MAGPIE_RUST_FALLBACK_UPSTREAMS` | URL,URL |
+| `--anthropic-api-key` | `MAGPIE_RUST_ANTHROPIC_API_KEY` | Independent key used only when forwarding to Anthropic (CLI/env only, never written to config) |
+| `--openai-api-key` | `MAGPIE_RUST_OPENAI_API_KEY` | Independent key used only when forwarding to OpenAI (CLI/env only, never written to config) |
+| `--shared-idempotency` | `MAGPIE_RUST_SHARED_IDEMPOTENCY` | Opt-in flag allowing POST 5xx/timeout failover when the request carries a non-empty `Idempotency-Key` |
+| `--failover-on-5xx` | `MAGPIE_RUST_FAILOVER_ON_5XX` (legacy: `KESTREL_FAILOVER_ON_5XX`) | Explicit opt-in allowing unkeyed group POST failover on ambiguous `5xx`/timeout responses (accepts potential double-billing) |
 
 Routing groups (`group/<name>`) match on URL path only (preserving query strings such as Claude Code's `/v1/messages?beta=true` on same-protocol routes) and switch automatically by default **only** on guaranteed-unprocessed failures: TCP connection errors, HTTP `429`, and explicit `402`/`422` quota exhaustion. Ambiguous `500`/`502`/`503`/`504` responses and read timeouts on `POST` never replay by default (the gateway returns the upstream `5xx` with `x-magpie-failover-skipped` and logs `failover_blocked`); enable safe keyed replay with `--shared-idempotency` + `Idempotency-Key`, or explicitly opt in with `--failover-on-5xx`. Never fails over after streaming starts or on an empty HTTP 200. **Only configure trusted destinations. Same-protocol targets receive the original body and Authorization or x-api-key; cross-protocol bridges and failover never forward one provider's credentials to another provider. No telemetry.**
 
@@ -140,7 +163,7 @@ magpie-rust serve \
   --shared-idempotency
 ```
 
-`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.7.1 release notes](docs/releases/v0.7.1.md) (bidirectional Chat ↔ Messages & stateless Responses bridges, SSE checks, safe 503 failover, and release-signed Android Companion APK)
+`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.7.2 release notes](docs/releases/v0.7.2.md)
 
 
 - **Local only by default.** It binds to `127.0.0.1:8787`, runs as a single binary, and needs no GUI. It never starts a model.
@@ -160,16 +183,48 @@ Magpie-Rust sits between your coding agent and one upstream API. Three steps get
 
 ### 1. Install
 
-On Linux x86_64 or macOS arm64, this downloads the latest [GitHub Release](https://github.com/wnzai/magpie-rust/releases), checks its `.sha256`, and installs to `~/.local/bin`:
+On macOS arm64 or Linux x86_64, install via Homebrew or download the latest [GitHub Release](https://github.com/wnzai/magpie-rust/releases) with `.sha256` verification:
 
 ```sh
+brew install wnzai/tap/magpie-rust
+# or:
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh
 magpie-rust --version
 ```
 
-If the installer says `~/.local/bin` is not on your `PATH`, run the `export PATH=...` line it prints. To pin a version, pass the tag: `... | sh -s -- v0.7.1`. Windows: download the `.zip` from the release and follow [deployment](docs/deployment.md#install-a-github-release). From source: `cargo install --locked --git https://github.com/wnzai/magpie-rust`.
+If the script says `~/.local/bin` is not on your `PATH`, run the `export PATH=...` line it prints. To pin a version, pass the tag: `... | sh -s -- v0.7.2`. Windows: download the `.zip` from the release and follow [deployment](docs/deployment.md#install-a-github-release). From source: `cargo install --locked --git https://github.com/wnzai/magpie-rust`.
 
 ### 2. Configure and start
+
+#### Free-to-start routes (zero paid key required)
+
+```sh
+# Local models via Ollama (100% offline, no key)
+magpie-rust provider add ollama --models qwen3-coder
+
+# Gemini API free-tier key
+magpie-rust provider add gemini --api-key-env GEMINI_API_KEY --models gemini-2.5-flash
+
+# OpenRouter free models
+magpie-rust provider add openrouter --api-key-env OPENROUTER_API_KEY --models deepseek/deepseek-r1:free
+```
+
+#### Same-agent subscription passthrough (keep your own subscription + add the seatbelt)
+
+Wrap your already-logged-in Claude Code or Codex without reading or sharing OAuth tokens across agents (client `Authorization` / `x-api-key` headers pass straight to the official same-protocol endpoint, never written to disk or logged):
+
+```sh
+# 1. One-command passthrough seatbelt (anti-loop budgets, duplicate block, phone pause, quota)
+magpie-rust claude passthrough && magpie-rust up
+
+# 2. Or fail over from your subscription to an API key automatically on 429:
+magpie-rust provider add claude-sub --protocol anthropic --base-url https://api.anthropic.com --auth passthrough
+magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY
+magpie-rust group add sub-fallback models=claude-sub/*,deepseek/deepseek-chat routing=failover
+magpie-rust claude group/sub-fallback --no-wire && magpie-rust connect claude && magpie-rust up
+```
+
+#### Legacy single-upstream mode
 
 ```sh
 magpie-rust init --upstream https://api.anthropic.com   # or https://api.openai.com, or http://127.0.0.1:8080
@@ -239,17 +294,17 @@ Or merge its `provider.kestrel` block into your project's `opencode.json`:
 
 Pass `magpie-rust init --model <name>` to write a different model into the Codex and OpenCode files. The model must be one your upstream serves.
 
-These setups were checked against Claude Code 2.1.332, codex-cli 0.179.0, and opencode 1.19.6 on 2026-12-22, each running a streamed turn with a tool call through Magpie-Rust to a local mock. Their captured requests are replayed in [`tests/clients.rs`](tests/clients.rs).
+These setups were checked against Claude Code 2.1.332, codex-cli 0.179.0, and opencode 1.19.6, each running a streamed turn with a tool call through Magpie-Rust to a local mock. Their captured requests are replayed in [`tests/clients.rs`](tests/clients.rs).
 
 ### Per-task budgets
 
-Budgets on request count and total bytes apply per `X-Kestrel-Task-Id` header (1-64 characters of `A-Za-z0-9._-`). Each client can send one:
+Budgets on request count and total bytes apply per `X-Magpie-Task-Id` header (legacy: `X-Kestrel-Task-Id`, 1-64 characters of `A-Za-z0-9._-`). Each client can send one:
 
 | Client | How to add the header |
 | --- | --- |
-| Claude Code | `export ANTHROPIC_CUSTOM_HEADERS='X-Kestrel-Task-Id: refactor-42'` |
-| Codex | in the profile's `[model_providers.kestrel]`: `http_headers = { "X-Kestrel-Task-Id" = "refactor-42" }` |
-| OpenCode | in `provider.kestrel.options`: `"headers": { "X-Kestrel-Task-Id": "refactor-42" }` |
+| Claude Code | `export ANTHROPIC_CUSTOM_HEADERS='X-Magpie-Task-Id: refactor-42'` |
+| Codex | in the profile's `[model_providers.kestrel]`: `http_headers = { "X-Magpie-Task-Id" = "refactor-42" }` |
+| OpenCode | in `provider.kestrel.options`: `"headers": { "X-Magpie-Task-Id": "refactor-42" }` |
 
 Tasks are isolated by the ID together with the client credentials. The per-request byte limit and duplicate blocking apply to every request, with or without a task ID.
 
@@ -258,8 +313,8 @@ Tasks are isolated by the ID together with the client credentials. The per-reque
 Compose publishes the gateway on host loopback `127.0.0.1:8787` only:
 
 ```sh
-git clone https://github.com/wnzai/magpie-rust.git && cd kestrel
-KESTREL_UPSTREAM=https://api.anthropic.com docker compose up --build
+git clone https://github.com/wnzai/magpie-rust.git && cd magpie-rust
+MAGPIE_RUST_UPSTREAM=https://api.anthropic.com docker compose up --build
 curl --fail http://127.0.0.1:8787/healthz
 ```
 
@@ -272,7 +327,7 @@ Magpie-Rust Desktop (`app/`, Tauri 2) wraps the same `kestrel` binary. It starts
 <table><tr>
 <td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.7.1, real UI rendered with mock status data (not a live paid run): reversible client wiring, failover history, per-task budgets, and requests blocked locally." width="100%" />
+  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.7.2, real UI rendered with mock status data (not a live paid run): reversible client wiring, failover history, per-task budgets, and requests blocked locally." width="100%" />
 </picture></td>
 <td width="22%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
@@ -280,9 +335,9 @@ Magpie-Rust Desktop (`app/`, Tauri 2) wraps the same `kestrel` binary. It starts
 </picture></td>
 </tr></table>
 
-<sub>Magpie-Rust Desktop v0.7.1, real UI rendered with mock status data (not a live paid run): reversible client wiring, failover history, per-task budgets, and requests blocked locally.</sub>
+<sub>Magpie-Rust Desktop v0.7.2, real UI rendered with mock status data (not a live paid run): reversible client wiring, failover history, per-task budgets, and requests blocked locally.</sub>
 
-[Magpie-Rust Desktop v0.7.1](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.1) is available for macOS arm64 (`.dmg`), Windows x64 (`.msi` and setup `.exe`) and Linux x64 (`.AppImage` and `.deb`). The desktop installers are unsigned (macOS Gatekeeper and Windows SmartScreen may show warnings). The [Android Companion APK (`v0.7.1`, `versionCode=11`)](https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk) is offline release-signed with a pinned certificate (see [`mobile/android/SIGNING.md`](mobile/android/SIGNING.md)). To build Desktop locally:
+[Magpie-Rust Desktop v0.7.2](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.2) is available for macOS arm64 (`.dmg`), Windows x64 (`.msi` and setup `.exe`) and Linux x64 (`.AppImage` and `.deb`). The macOS `.dmg` is ad-hoc signed (`codesign --verify --deep --strict` passes, not Apple-notarized): on first open, right-click **Magpie-Rust Desktop.app** → **Open**, or run `xattr -dr com.apple.quarantine "/Applications/Magpie-Rust Desktop.app"`. Windows installers are unsigned (SmartScreen may warn). The [Android Companion APK (`v0.7.2`, `versionCode=12`)](https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-android-v0.7.2-vc12-release.apk) is offline release-signed with a pinned certificate (see [`mobile/android/SIGNING.md`](mobile/android/SIGNING.md)). To build Desktop locally:
 
 ```sh
 cargo build --release --locked
@@ -303,20 +358,20 @@ Every message below is what Magpie-Rust prints. Rejections reach the client as H
 
 | You see | Cause | Fix |
 | --- | --- | --- |
-| `kestrel: no upstream configured. Run magpie-rust init --upstream <URL> ...` | No config file, `--upstream`, or `KESTREL_UPSTREAM` | Run `magpie-rust init --upstream <URL>` |
-| `kestrel: 127.0.0.1:8787 is already in use, probably by another kestrel ...` | Port taken | Stop the other process or pass `--listen 127.0.0.1:<port>` (then update the client base URL) |
+| `magpie-rust: no upstream configured. Run magpie-rust init --upstream <URL> ...` | No config file, `--upstream`, or `MAGPIE_RUST_UPSTREAM` | Run `magpie-rust provider add ...` or `magpie-rust init --upstream <URL>` |
+| `magpie-rust: 127.0.0.1:8787 is already in use, probably by another magpie-rust ...` | Port taken | Stop the other process or pass `--listen 127.0.0.1:<port>` (then update the client base URL) |
 | `drop the trailing /v1: clients already send /v1/... paths` | `--upstream` ended in `/v1` | Use the base URL it suggests |
 | stderr `upstream_unreachable` at start; client shows `502 Magpie-Rust: could not connect to the upstream ...` | Upstream down or wrong URL | Start the upstream or fix `--upstream`. Add `--retries 2 --max-attempts 3` to retry connection failures |
 | `400 Magpie-Rust: request body is N bytes, over the per-request limit of 1048576 ...` | Long conversation exceeded `--max-request-bytes` (Claude Code's first turn is already about 90 KB) | Raise `--max-request-bytes` (up to 64 MiB), or compact the conversation |
-| `400 Magpie-Rust: this task already used its 32 requests ...` / `... over its limit of ...` | Task budget used up | Start a new `X-Kestrel-Task-Id`, or raise `--max-task-requests` / `--max-task-input-bytes` |
+| `400 Magpie-Rust: this task already used its 32 requests ...` / `... over its limit of ...` | Task budget used up | Start a new `X-Magpie-Task-Id`, or raise `--max-task-requests` / `--max-task-input-bytes` |
 | `400 Magpie-Rust: identical request #4 inside the duplicate window ...` | The client sent the same body 4 times in 2 s, usually a retry loop | Investigate the loop. Raise `--max-identical-requests`, or set `--duplicate-window-ms 0` to disable |
-| `400 Magpie-Rust: X-Kestrel-Task-Id must be sent once, as 1-64 characters ...` | Bad task header | Fix the header value |
+| `400 Magpie-Rust: X-Magpie-Task-Id must be sent once, as 1-64 characters ...` | Bad task header | Fix the header value |
 
 ## Overhead
 
-Measured on an Apple M5 (10 cores), macOS 26.5, historical v0.4.x release build, against an in-process mock upstream that replies instantly. Each request carries a 4 KiB body with `x-api-key`. The streaming reply is 22 Anthropic-style SSE events, each sent as its own chunk. "Direct" is the same client hitting the mock without Magpie-Rust. Medians of three runs:
+Measured on an Apple M5 (10 cores), historical v0.4.x release build, against an in-process mock upstream that replies instantly. Each request carries a 4 KiB body with `x-api-key`. The streaming reply is 22 Anthropic-style SSE events, each sent as its own chunk. "Direct" is the same client hitting the mock without Magpie-Rust. Medians of three runs:
 
-**v0.4.x · 2026-12-22** · [v0.7.1 ↗](docs/releases/v0.7.1.md#local-verification)
+**v0.4.x baseline** · [v0.7.2 ↗](docs/releases/v0.7.2.md#local-verification)
 
 | Scenario | p50 direct | p50 via Magpie-Rust | p99 direct | p99 via Magpie-Rust | Throughput direct | Throughput via Magpie-Rust |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -334,22 +389,24 @@ cargo run --release --locked --example overhead -- target/release/magpie-rust
 
 ## Configuration
 
-Settings come from command-line flags first, then `KESTREL_*` environment variables, then the config file (`$KESTREL_CONFIG`, default `~/.config/kestrel/kestrel.env`, one `KEY=VALUE` per line). Run `magpie-rust serve --help` for descriptions.
+Settings come from command-line flags first, then `MAGPIE_RUST_*` environment variables (legacy `KESTREL_*` aliases remain supported), then the config file (`$MAGPIE_RUST_CONFIG`, legacy `$KESTREL_CONFIG`, default `~/.config/kestrel/kestrel.env`, one `KEY=VALUE` per line). Run `magpie-rust serve --help` for descriptions.
 
-| CLI flag | Env var | Default |
+| CLI flag | Env var (legacy `KESTREL_*` also accepted) | Default |
 | --- | --- | --- |
-| `--listen` | `KESTREL_LISTEN` | `127.0.0.1:8787` |
-| `--upstream` | `KESTREL_UPSTREAM` | required |
-| `--max-request-bytes` | `KESTREL_MAX_REQUEST_BYTES` | 1,048,576 |
-| `--max-task-requests` | `KESTREL_MAX_TASK_REQUESTS` | 32 |
-| `--max-task-input-bytes` | `KESTREL_MAX_TASK_INPUT_BYTES` | 8,388,608 |
-| `--duplicate-window-ms` | `KESTREL_DUPLICATE_WINDOW_MS` | 2,000 (0 disables) |
-| `--max-identical-requests` | `KESTREL_MAX_IDENTICAL_REQUESTS` | 3 |
-| `--max-attempts` | `KESTREL_MAX_ATTEMPTS` | 1 |
-| `--retries` | `KESTREL_RETRIES` | 0 |
-| `--shared-idempotency` | `KESTREL_SHARED_IDEMPOTENCY` | `false` |
-| `--anthropic-api-key` | `KESTREL_ANTHROPIC_API_KEY` | unset (CLI/env only) |
-| `--openai-api-key` | `KESTREL_OPENAI_API_KEY` | unset (CLI/env only) |
+| `--home` | `MAGPIE_RUST_HOME` | — |
+| `--listen` | `MAGPIE_RUST_LISTEN` | `127.0.0.1:8787` |
+| `--upstream` | `MAGPIE_RUST_UPSTREAM` | required |
+| `--max-request-bytes` | `MAGPIE_RUST_MAX_REQUEST_BYTES` | 1,048,576 |
+| `--max-task-requests` | `MAGPIE_RUST_MAX_TASK_REQUESTS` | 32 |
+| `--max-task-input-bytes` | `MAGPIE_RUST_MAX_TASK_INPUT_BYTES` | 8,388,608 |
+| `--duplicate-window-ms` | `MAGPIE_RUST_DUPLICATE_WINDOW_MS` | 2,000 (0 disables) |
+| `--max-identical-requests` | `MAGPIE_RUST_MAX_IDENTICAL_REQUESTS` | 3 |
+| `--max-attempts` | `MAGPIE_RUST_MAX_ATTEMPTS` | 1 |
+| `--retries` | `MAGPIE_RUST_RETRIES` | 0 |
+| `--shared-idempotency` | `MAGPIE_RUST_SHARED_IDEMPOTENCY` | `false` |
+| `--failover-on-5xx` | `MAGPIE_RUST_FAILOVER_ON_5XX` | `false` |
+| `--anthropic-api-key` | `MAGPIE_RUST_ANTHROPIC_API_KEY` | unset (CLI/env only) |
+| `--openai-api-key` | `MAGPIE_RUST_OPENAI_API_KEY` | unset (CLI/env only) |
 
 The full behavior reference, privacy boundary, and limitations are in [README.zh-CN.md](README.zh-CN.md).
 
@@ -425,7 +482,7 @@ Claude Code, Codex, and OpenCode treat `429` as a transient upstream rate limit 
 
 | Document | What it covers |
 | --- | --- |
-| [Release notes (`v0.7.1`)](docs/releases/v0.7.1.md) | Bidirectional bridges, Responses SSE checks, safe 503 failover, and release-signed Android APK |
+| [Release notes (`v0.7.2`)](docs/releases/v0.7.2.md) | macOS ad-hoc DMG signing fix, human-readable CLI output, Homebrew tap, and `MAGPIE_RUST_*` / `.magpie-rust.bak` compatibility |
 | [Changelog](CHANGELOG.md) | Full version-by-version history |
 | [Architecture](docs/architecture.md) | Request flow, guardrails, bridge boundaries, and pause gate |
 | [Deployment guide](docs/deployment.md) | Prebuilt binaries, Docker Compose, health checks, and isolation flags |
@@ -450,7 +507,7 @@ cargo fmt --check && cargo test --locked
 
 ## Related Projects & Upstream Credits
 
-> **Upstream credit:** Huge thanks to [@yetone](https://github.com/yetone) and the 51K-star **[yetone/magpie](https://github.com/yetone/magpie)** project for pioneering the unified multi-plan agent pool workflow. Magpie-Rust is an independent pure-Rust rewrite built to deliver a 22× smaller binary (`4.7 MiB`), strict `5xx` anti-double-billing protection, per-task anti-loop budgets, and a one-tap phone kill-switch.
+> **Upstream credit & disclaimer:** Thanks to [@yetone](https://github.com/yetone) and **[yetone/magpie](https://github.com/yetone/magpie)** for popularizing multi-provider CLI routing ergonomics. **Magpie-Rust is an independent open-source project and is not affiliated with or endorsed by `yetone/magpie`.** It focuses specifically on API-key, key-based coding-plan, and local-model users who want a `4.7 MiB` pure-Rust seatbelt with `5xx` anti-double-billing, per-task anti-loop budgets, and a phone kill-switch (it does not implement OAuth subscription sign-in).
 
 More open-source Rust & AI agent tools by [@wnzai](https://github.com/wnzai):
 
@@ -477,7 +534,7 @@ More open-source Rust & AI agent tools by [@wnzai](https://github.com/wnzai):
 
 [![Star Magpie-Rust](https://img.shields.io/github/stars/wnzai/magpie-rust?style=for-the-badge&color=2563EB&labelColor=0B0B0E&label=Star%20Magpie-Rust)](https://github.com/wnzai/magpie-rust)
 
-<sub>MIT Licensed · Pure Rust · Zero Telemetry · Made by <a href="https://github.com/wnzai">@wnzai</a></sub>
+<sub>MIT Licensed · Pure Rust · Zero Telemetry · Independent project (not affiliated with yetone/magpie) · Made by <a href="https://github.com/wnzai">@wnzai</a></sub>
 
 </div>
 

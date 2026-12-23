@@ -54,7 +54,7 @@ impl Gateway {
         let mut process = Command::new(env!("CARGO_BIN_EXE_kestrel"));
         // Exercise CLI defaults independently of settings in the caller's shell.
         for (key, _) in std::env::vars() {
-            if key.starts_with("KESTREL_") {
+            if key.starts_with("KESTREL_") || key.starts_with("MAGPIE_RUST_") {
                 process.env_remove(key);
             }
         }
@@ -222,7 +222,7 @@ async fn assert_rejection(response: reqwest::Response, expected: Value) -> Value
     }
     assert_eq!(error["code"], error["reason"]);
     let message = error["message"].as_str().unwrap();
-    assert!(message.starts_with("Kestrel: "), "{message}");
+    assert!(message.starts_with("Magpie-Rust: "), "{message}");
     body
 }
 
@@ -784,7 +784,10 @@ async fn rejections_tell_the_client_what_to_change_and_not_to_retry() {
 fn run_cli(home: &std::path::Path, args: &[&str]) -> std::process::Output {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("KESTREL_") || key == "XDG_CONFIG_HOME" {
+        if key.starts_with("KESTREL_")
+            || key.starts_with("MAGPIE_RUST_")
+            || key == "XDG_CONFIG_HOME"
+        {
             command.env_remove(key);
         }
     }
@@ -810,7 +813,7 @@ fn first_run_errors_say_what_to_do() {
     assert!(!missing.status.success());
     let stderr = String::from_utf8_lossy(&missing.stderr);
     assert!(stderr.contains("kestrel init --upstream"), "{stderr}");
-    assert!(stderr.contains("KESTREL_UPSTREAM"), "{stderr}");
+    assert!(stderr.contains("MAGPIE_RUST_UPSTREAM"), "{stderr}");
 
     let v1 = run_cli(&home, &["serve", "--upstream", "http://127.0.0.1:9/v1"]);
     let stderr = String::from_utf8_lossy(&v1.stderr);
@@ -890,7 +893,10 @@ async fn init_writes_config_that_serve_and_clients_use() {
     // `kestrel serve` with no flags picks up the generated file.
     let mut process = Command::new(env!("CARGO_BIN_EXE_kestrel"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("KESTREL_") || key == "XDG_CONFIG_HOME" {
+        if key.starts_with("KESTREL_")
+            || key.starts_with("MAGPIE_RUST_")
+            || key == "XDG_CONFIG_HOME"
+        {
             process.env_remove(key);
         }
     }

@@ -5,6 +5,29 @@ All notable changes to Kestrel are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-23
+
+### Fixed
+
+- **macOS `.dmg` code signature**: `desktop.yml` now re-signs the sidecar and `Magpie-Rust Desktop.app` bundle ad-hoc (`codesign --force --deep --sign -`), rebuilds a clean UDZO `.dmg` with an `/Applications` symlink, and gates CI/Release on mounting the final `.dmg` and passing `codesign --verify --deep --strict` (previously linker-signed Mach-O failed with `code has no resources but signature indicates they must be present`).
+- **User-visible legacy `kestrel` naming**: `doctor` fixes, `scripts/install.sh` next steps, CLI help, and error messages now consistently use `magpie-rust` instead of `kestrel`.
+- **`--home` / `MAGPIE_RUST_HOME` environment preservation**: isolating config under `--home` / `MAGPIE_RUST_HOME` no longer wipes explicit environment overrides such as `MAGPIE_RUST_FAILOVER_ON_5XX`.
+
+### Added
+
+- **Human-readable CLI checklists with `--json`**: `magpie-rust doctor`, `magpie-rust disconnect`, `magpie-rust connect`, and `magpie-rust status` now output readable `✓` / `✗` checklists and next-step commands by default while preserving machine JSON via `--json`.
+- **Canonical `MAGPIE_RUST_*` env vars, `X-Magpie-Task-Id`, and `.magpie-rust.bak` backups**: added `MAGPIE_RUST_HOME`, `MAGPIE_RUST_FAILOVER_ON_5XX` (and full `MAGPIE_RUST_*` aliases), `X-Magpie-Task-Id`, and `.magpie-rust.bak` / `.magpie-rust.json` markers while keeping legacy `KESTREL_*`, `X-Kestrel-Task-Id`, and `.kestrel.bak` / `.kestrel.json` fully backward-compatible (with regression tests).
+- **Same-agent subscription passthrough (`--auth passthrough` / `magpie-rust claude passthrough`)**: forwards a client's own `Authorization` / `x-api-key` verbatim to its same-protocol official endpoint without storing or logging credentials, adds anti-loop budgets, duplicate blocking, phone kill-switch, and optional `429` failover to an API-key backup group (cross-protocol passthrough is blocked to respect ToS and isolate credentials).
+- **Zero-quarantine macOS Desktop installer (`install.sh --desktop`)**: downloads and SHA-256 verifies the macOS `.dmg` via `curl` (no browser quarantine flag) and installs `Magpie-Rust Desktop.app` ready to double-click.
+- **Built-in `openrouter` preset** and verified free-to-start Quick Start examples (`ollama`, `gemini`, `openrouter`).
+- **Homebrew Tap (`wnzai/homebrew-tap`)**: install via `brew install wnzai/tap/magpie-rust` on macOS arm64 and Linux x86_64, with automatic tap update in `release.yml` (when `HOMEBREW_TAP_TOKEN` is configured) and manual update instructions in `docs/deployment.md`.
+- **Community health files**: added `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/` (bug report & feature request forms), and `.github/PULL_REQUEST_TEMPLATE.md`.
+- Offline release-signed Android Companion APK (`magpie-rust-android-v0.7.2-vc12-release.apk` + `.sha256`, `versionCode=12`, `versionName=0.7.2`).
+
+### Changed
+
+- Updated all 8-language READMEs and the GitHub Pages site with honest API-key / coding-plan / local-model positioning, explicit subscription sign-in & "Who it's for" rows in the comparison table, macOS first-open instructions (`right-click -> Open` / `xattr -dr com.apple.quarantine`), and clear non-affiliation notice with `yetone/magpie`.
+
 ## [0.7.1] - 2026-12-23
 
 ### Added

@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Pure-Rust rewrite of 51K-star Magpie: 4.7 MiB single binary, 3.8 MiB idle RAM, +61 µs p50, 429 auto-failover, OpenAI ↔ Anthropic bridges, 5xx anti-double-billing, per-task anti-loop budgets, and a one-tap phone kill-switch.">
+<meta name="description" content="2 AM Claude Code 429 stalls & runaway agent loops, stopped: the 4.7 MiB pure-Rust seatbelt for API-key coding agents (GLM, Kimi, DeepSeek, local models). 429 auto-failover, OpenAI ↔ Anthropic bridges, zero 5xx double-billing, anti-loop budgets, phone kill-switch.">
 <link rel="icon" href="favicon.ico" sizes="16x16 32x32">
 <link rel="icon" href="logo-mark.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="logo-mark-180.png">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0B0B0E" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
-<meta property="og:title" content="Magpie-Rust v0.7.1 · Pure-Rust rewrite of 51K-star Magpie">
-<meta property="og:description" content="4.7 MiB single binary, 3.8 MiB RAM, +61 µs p50. 429 auto-failover, OpenAI ↔ Anthropic bridge, 5xx anti-double-billing, anti-loop budgets, and a one-tap phone kill-switch.">
-<meta property="og:image" content="https://wnzai.github.io/magpie-rust/social-preview.png?v=070">
+<meta property="og:title" content="Magpie-Rust v0.7.2 · The 4.7 MiB seatbelt for API-key coding agents">
+<meta property="og:description" content="Stop 2 AM 429 stalls and runaway agent bills. 4.7 MiB pure-Rust gateway for API keys, coding plans (GLM, Kimi, DeepSeek), and local models: 429 auto-failover, zero 5xx double-billing, anti-loop budgets, phone kill-switch.">
+<meta property="og:image" content="https://wnzai.github.io/magpie-rust/social-preview.png?v=072">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<title>Magpie-Rust v0.7.1 · Pure-Rust rewrite of 51K-star Magpie</title>
+<title>Magpie-Rust v0.7.2 · The 4.7 MiB seatbelt for API-key coding agents</title>
 <script>try{const t=localStorage.getItem("magpie.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}</script>
 <style>
 :root {
@@ -516,7 +516,7 @@ footer a:hover { color: var(--text); }
 <a class="skip" href="#main"><span data-i18n="skip">Skip to content</span></a>
 <header class="top">
   <div class="wrap-wide top-inner">
-    <a class="brand" href="./"><img src="logo-mark.svg" width="28" height="28" alt=""><span>Magpie-Rust</span><span class="brand-ver">v0.7.1</span></a>
+    <a class="brand" href="./"><img src="logo-mark.svg" width="28" height="28" alt=""><span>Magpie-Rust</span><span class="brand-ver">v0.7.2</span></a>
     <nav>
       <a href="#live-demo"><span data-i18n="navDemo">Live Demo</span></a>
       <a href="#compare"><span data-i18n="navCompare">Compare</span></a>
@@ -550,17 +550,17 @@ footer a:hover { color: var(--text); }
   <div class="hero-wrap">
     <section class="hero wrap-wide" id="top">
       <div class="hero-copy">
-        <p class="overline"><b>PURE RUST</b><span class="led"></span><span data-i18n="heroOverlineV2">51K-star Magpie rewrite · 22× smaller · MIT</span></p>
-        <h1 data-i18n="heroTitle">All your plans, one pool.</h1>
-        <p class="tagline"><span class="rs">magpie-rust</span> <span data-i18n="heroTagline">Pure Rust: the Magpie core, 1:1, plus anti-loop budgets and a phone kill-switch.</span></p>
-        <p class="lead"><span data-i18n="headline">Pool every API account, point Claude Code, Codex, OpenCode or Gemini CLI at any provider/model or failover group, with automatic failover on 429 / quota / connect failures and zero silent double-billing on 5xx (requires Idempotency-Key or --failover-on-5xx). One 4.7 MiB binary with per-task budgets, local loop blocking, and a phone kill-switch.</span></p>
+        <p class="overline"><b>PURE RUST</b><span class="led"></span><span data-i18n="heroOverlineV2">4.7 MiB seatbelt for API keys · 22× smaller · MIT</span></p>
+        <h1 data-i18n="heroTitle">No 2 AM 429s. No runaway bills.</h1>
+        <p class="tagline"><span class="rs">magpie-rust</span> <span data-i18n="heroTagline">The 4.7 MiB seatbelt for API-key coding agents.</span></p>
+        <p class="lead"><span data-i18n="headline">2 AM: Claude Code hits a 429 and freezes — or a looping agent burns through your API bill overnight. Built for API keys, key-based coding plans (GLM, Kimi, DeepSeek), and local models (no OAuth subscription login): 429 auto-failover, cross-protocol failover, zero 5xx double-billing, per-task anti-loop budgets, a phone kill-switch, and byte-exact .magpie-rust.bak restore.</span></p>
         <div class="install-bar" role="group" aria-label="Install">
           <span class="prompt" aria-hidden="true">$</span>
-          <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.1/scripts/install.sh | sh -s -- v0.7.1</code>
+          <code id="install-cmd">brew install wnzai/tap/magpie-rust</code>
           <button type="button" id="copy" class="copy-btn"><span data-i18n="copyInstall">Copy</span></button>
         </div>
         <div class="cta-row">
-          <a class="btn primary" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.1</a>
+          <a class="btn primary" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.2</a>
           <a class="btn hero-star-btn" href="https://github.com/wnzai/magpie-rust" target="_blank" rel="noopener">
             <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>
             <span data-i18n="starHero">Star on GitHub</span>
@@ -570,9 +570,9 @@ footer a:hover { color: var(--text); }
         </div>
         <p class="meta-note" data-dl-meta></p>
         <div class="hero-micro">
-          <span><i></i><span data-i18n="micro1">Claude Code &amp; Codex 0.179.0 verified</span></span>
+          <span><i></i><span data-i18n="micro1">API keys, coding plans &amp; local models</span></span>
           <span><i></i><span data-i18n="micro2">Zero silent 5xx double-billing</span></span>
-          <span><i></i><span data-i18n="micro3">.kestrel.bak byte-exact restore</span></span>
+          <span><i></i><span data-i18n="micro3">.magpie-rust.bak byte-exact restore</span></span>
         </div>
       </div>
 
@@ -713,8 +713,8 @@ footer a:hover { color: var(--text); }
   <section class="metric-band" id="compare" aria-label="Magpie vs Magpie-Rust comparison metrics">
     <div class="wrap-wide">
       <div class="metric-head">
-        <p class="metric-kicker" data-i18n="bandKicker">MAGPIE (51K★) vs MAGPIE-RUST — VERIFIED NUMBERS</p>
-        <p class="metric-src"><a href="#verified" data-i18n="bandSource">v0.7.1 release assets · v0.5.0 local mock baseline · yetone/magpie v0.1.7170 ↗</a></p>
+        <p class="metric-kicker" data-i18n="bandKicker">MAGPIE vs MAGPIE-RUST — VERIFIED NUMBERS</p>
+        <p class="metric-src"><a href="#verified" data-i18n="bandSource">v0.7.2 release assets · v0.5.0 local mock baseline · yetone/magpie v0.1.7170 ↗</a></p>
       </div>
       <div class="metric-grid">
         <div class="metric-cell">
@@ -743,7 +743,7 @@ footer a:hover { color: var(--text); }
         <span class="chip"><b></b><span data-i18n="u1">5xx Anti-Double-Billing</span></span>
         <span class="chip"><b></b><span data-i18n="u2">Per-Task Anti-Loop Budgets (HTTP 400)</span></span>
         <span class="chip"><b></b><span data-i18n="u3">Phone One-Tap Kill-Switch (HTTP 503)</span></span>
-        <span class="chip"><b></b><span data-i18n="u4">Byte-Exact .kestrel.bak Restore</span></span>
+        <span class="chip"><b></b><span data-i18n="u4">Byte-Exact .magpie-rust.bak Restore</span></span>
         <span class="chip"><b></b><span data-i18n="u5">Real Claude Code &amp; Codex 0.179.0 Bridges</span></span>
       </div>
     </div>
@@ -760,8 +760,8 @@ footer a:hover { color: var(--text); }
   <!-- WHY SWITCH: HEAD-TO-HEAD MATRIX + ASYMMETRIC BENTO -->
   <section id="why" class="block wrap reveal">
     <div class="section-head">
-      <h2 data-i18n="whyTitle">Why developers switch</h2>
-      <p class="section-lead" data-i18n="whyLead">Everything you love about 51K-star Magpie's daily CLI workflow — rebuilt in pure Rust for zero bloat, provable safety against runaway loops, and instant mobile cutoff.</p>
+      <h2 data-i18n="whyTitle">Honest comparison</h2>
+      <p class="section-lead" data-i18n="whyLead">Use yetone/magpie if you want to sign in with ChatGPT Pro / Claude Max subscriptions. Use Magpie-Rust if you run API keys, coding plans (GLM, Kimi, DeepSeek), or local models and want a 4.7 MiB seatbelt against 429 stalls and runaway bills.</p>
     </div>
 
     <div class="cmp-wrap scroll">
@@ -769,21 +769,27 @@ footer a:hover { color: var(--text); }
         <thead>
           <tr>
             <th scope="col" data-i18n="cmpDim">Dimension</th>
-            <th scope="col" class="col-ours">Magpie-Rust (v0.7.1)</th>
+            <th scope="col" class="col-ours">Magpie-Rust (v0.7.2)</th>
             <th scope="col">Magpie (yetone/magpie)</th>
             <th scope="col" data-i18n="cmpDirect">Direct / Unmanaged Keys</th>
           </tr>
         </thead>
         <tbody>
           <tr>
+            <td data-i18n="cmpSub">Subscription sign-in (ChatGPT Pro / Claude Max)</td>
+            <td class="col-ours"><span class="ok-mark">◐</span><span data-i18n="cmpSubOurs">Subscription passthrough (same agent keeps its own subscription + seatbelt + 429 API-key fallback; no cross-agent OAuth sharing due to ToS)</span></td>
+            <td class="dim"><span class="ok-mark">✓</span><span data-i18n="cmpSubMagpie">Cross-agent subscription sharing</span></td>
+            <td class="dim"><span class="no-mark">✕</span></td>
+          </tr>
+          <tr>
             <td data-i18n="cmpBin">CLI binary (macOS arm64)</td>
-            <td class="col-ours"><span class="ok-mark">✓</span><strong>4.7 MiB</strong> single Rust binary</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><strong>4.7 MiB</strong> single Rust binary (22× smaller)</td>
             <td class="dim">104.3 MiB Go binary (v0.1.7170)</td>
             <td class="dim">—</td>
           </tr>
           <tr>
             <td data-i18n="cmpDmg">Desktop installer (macOS)</td>
-            <td class="col-ours"><span class="ok-mark">✓</span><strong>8.8 MiB</strong> Tauri 2 DMG</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><strong>8.8 MiB</strong> Tauri 2 DMG (4.8× smaller)</td>
             <td class="dim">41.9 MiB DMG (v0.1.7170)</td>
             <td class="dim">—</td>
           </tr>
@@ -800,7 +806,7 @@ footer a:hover { color: var(--text); }
             <td class="dim">0 µs</td>
           </tr>
           <tr>
-            <td data-i18n="cmpCli">1:1 Magpie CLI workflow</td>
+            <td data-i18n="cmpCli">Magpie-style CLI commands</td>
             <td class="col-ours"><span class="ok-mark">✓</span><code>claude</code>/<code>codex</code>/<code>opencode</code>/<code>gemini</code>, <code>group</code>, <code>save</code>/<code>use</code>, <code>quota</code></td>
             <td class="dim">Native</td>
             <td class="dim"><span class="no-mark">✕</span>Hand-edit configs</td>
@@ -819,7 +825,7 @@ footer a:hover { color: var(--text); }
           </tr>
           <tr>
             <td data-i18n="cmpLoop">Per-task anti-loop budgets</td>
-            <td class="col-ours"><span class="ok-mark">✓</span>Local <code>HTTP 400</code> + duplicate window block</td>
+            <td class="col-ours"><span class="ok-mark">✓</span>Local <code>HTTP 400</code> + duplicate window block (<code>X-Magpie-Task-Id</code>)</td>
             <td class="dim"><span class="no-mark">✕</span>Not built-in</td>
             <td class="dim"><span class="no-mark">✕</span>Silent bill burn</td>
           </tr>
@@ -831,9 +837,15 @@ footer a:hover { color: var(--text); }
           </tr>
           <tr>
             <td data-i18n="cmpRestore">Byte-exact config restore</td>
-            <td class="col-ours"><span class="ok-mark">✓</span>Lossless <code>.kestrel.bak</code> + <code>.kestrel.json</code></td>
+            <td class="col-ours"><span class="ok-mark">✓</span>Lossless <code>.magpie-rust.bak</code> (reads legacy <code>.kestrel.bak</code>)</td>
             <td class="dim">Config rewrite</td>
             <td class="dim"><span class="no-mark">✕</span>Manual backup</td>
+          </tr>
+          <tr>
+            <td data-i18n="cmpWho">Who it’s for</td>
+            <td class="col-ours"><strong data-i18n="cmpWhoOurs">API-key, coding-plan (GLM / Kimi / DeepSeek), &amp; local-model users wanting a tiny seatbelt</strong></td>
+            <td class="dim" data-i18n="cmpWhoMagpie">Users pooling logged-in ChatGPT Pro / Claude Max / Copilot subscriptions</td>
+            <td class="dim" data-i18n="cmpWhoDirect">Single key, low-volume manual runs</td>
           </tr>
         </tbody>
       </table>
@@ -850,24 +862,24 @@ x-magpie-skipped-targets: anthropic:stateful_previous_response_id</code></pre>
       </article>
 
       <article class="bento-card bento-narrow">
-        <span class="bento-tag" data-i18n="b2Tag">1:1 MAGPIE WORKFLOW</span>
-        <h3 data-i18n="b2Title">Muscle memory intact.</h3>
-        <p data-i18n="b2Desc">Add accounts, group plans, bind any agent, save profiles, and inspect token usage — zero catalog drift.</p>
-        <pre class="bento-code"><code>magpie-rust group add opus-pool models=a,b,c routing=failover
+        <span class="bento-tag" data-i18n="b2Tag">MAGPIE-STYLE COMMANDS</span>
+        <h3 data-i18n="b2Title">Familiar CLI, zero bloat.</h3>
+        <p data-i18n="b2Desc">Add API-key accounts or local models, group them, bind any agent, save profiles, and inspect token usage — zero catalog drift.</p>
+        <pre class="bento-code"><code>magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY
 magpie-rust claude group/opus-pool
-magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
+magpie-rust up</code></pre>
       </article>
 
       <article class="bento-card bento-narrow">
         <span class="bento-tag" data-i18n="b3Tag">LOSSLESS WIRING</span>
-        <h3 data-i18n="b3Title">Byte-exact .kestrel.bak restore.</h3>
-        <p data-i18n="b3Desc">Before touching Claude Code, Codex, or OpenCode configs, Magpie-Rust writes a lossless backup and marker. Disconnect restores the exact original bytes — or warns if you edited the file yourself.</p>
+        <h3 data-i18n="b3Title">Byte-exact .magpie-rust.bak restore.</h3>
+        <p data-i18n="b3Desc">Before touching Claude Code, Codex, or OpenCode configs, Magpie-Rust writes a lossless backup and marker (and still restores legacy .kestrel.bak backups). Disconnect restores the exact original bytes — or warns if you edited the file yourself.</p>
       </article>
 
       <article class="bento-card bento-wide">
         <span class="bento-tag" data-i18n="b4Tag">ANTI-LOOP GUARDRAILS + MOBILE BREAKER</span>
         <h3 data-i18n="b4Title">Stop runaway loops at 400. Cut everything from your phone at 503.</h3>
-        <p data-i18n="b4Desc">Identical retries inside the duplicate window and tasks exceeding X-Kestrel-Task-Id request or byte caps stop locally with HTTP 400 (x-should-retry: false) before the upstream ever sees them. Away from your desk? Tap PAUSE over LAN HTTPS to reject new requests with HTTP 503 while in-flight turns finish cleanly.</p>
+        <p data-i18n="b4Desc">Identical retries inside the duplicate window and tasks exceeding X-Magpie-Task-Id request or byte caps stop locally with HTTP 400 (x-should-retry: false) before the upstream ever sees them. Away from your desk? Tap PAUSE over LAN HTTPS to reject new requests with HTTP 503 while in-flight turns finish cleanly.</p>
       </article>
     </div>
   </section>
@@ -876,27 +888,27 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
   <section id="download" class="block wrap reveal">
     <div class="section-head">
       <h2 data-i18n="dlTitle">Download for every platform</h2>
-      <p class="section-lead" data-i18n="artifacts">The installers are unsigned. macOS Gatekeeper and Windows SmartScreen may show warnings.</p>
+      <p class="section-lead" data-i18n="artifacts">macOS no-quarantine install (double-click directly): curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.2/scripts/install.sh | sh -s -- --desktop v0.7.2. Browser DMG download (ad-hoc signed, codesign --verify --deep --strict passes): right-click → Open or xattr -dr com.apple.quarantine "/Applications/Magpie-Rust Desktop.app".</p>
     </div>
     <div class="dl-grid">
-      <a class="dl" data-dl="mac" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-macos-arm64.dmg">
+      <a class="dl" data-dl="mac" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-macos-arm64.dmg">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg>
         <b>macOS</b><span>Apple Silicon · 8.8 MiB .dmg</span>
       </a>
-      <a class="dl" data-dl="win" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-windows-x64.msi">
+      <a class="dl" data-dl="win" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-windows-x64.msi">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.4 4.5v7H3zm0 13 7.4 1v-7H3zm8.4 1.2L21 21v-8.5h-9.6zm0-15.4v7.2H21V3z"/></svg>
         <b>Windows</b><span>x64 · .msi / .exe</span>
       </a>
-      <a class="dl" data-dl="linux" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-linux-x64.AppImage">
+      <a class="dl" data-dl="linux" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-linux-x64.AppImage">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-2 0-3.3 1.7-3.3 4.3 0 1.4.4 2.3-.4 3.6-1 1.6-2.8 3.8-2.8 6.6 0 .8.2 1.4.4 1.9-.8.4-1.6 1-1.4 1.8.3 1 2.3.9 3.9 1.6 1.3.6 2.4.4 2.8-.4h1.6c.4.8 1.5 1 2.8.4 1.6-.7 3.6-.6 3.9-1.6.2-.8-.6-1.4-1.4-1.8.2-.5.4-1.1.4-1.9 0-2.8-1.8-5-2.8-6.6-.8-1.3-.4-2.2-.4-3.6C15.3 3.7 14 2 12 2zm-1.3 3.4c.5 0 .8.6.8 1.2s-.2.9-.5 1c-.3-.2-.7-.3-1-.3 0-1 .2-1.9.7-1.9zm2.6 0c.5 0 .8.8.8 1.8l-1 .4c-.1-.2-.3-.4-.3-.9 0-.7.2-1.3.5-1.3z"/></svg>
         <b>Linux</b><span>x64 · .AppImage / .deb</span>
       </a>
-      <a class="dl" data-dl="android" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk">
+      <a class="dl" data-dl="android" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-android-v0.7.2-vc12-release.apk">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.6 9.5 19.4 6.4a.4.4 0 0 0-.7-.4l-1.8 3.1A11 11 0 0 0 12 8a11 11 0 0 0-4.9 1.1L5.3 6a.4.4 0 1 0-.7.4l1.8 3.1A10 10 0 0 0 1 18h22a10 10 0 0 0-5.4-8.5zM7 15.3a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm10 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
         <b>Android</b><span data-i18n="dlAndroid">Phone breaker · 20.5 KiB signed .apk</span>
       </a>
     </div>
-    <p class="caption"><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.1">SHA256SUMS.txt · v0.7.1 ↗</a></p>
+    <p class="caption"><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.2">SHA256SUMS.txt · v0.7.2 ↗</a> · macOS no-quarantine: <code>curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.2/scripts/install.sh | sh -s -- --desktop v0.7.2</code> · browser DMG: <code>xattr -dr com.apple.quarantine "/Applications/Magpie-Rust Desktop.app"</code></p>
   </section>
 
   <!-- AI AGENT ONE-LINER -->
@@ -980,7 +992,7 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       <div class="test-pkg-note">
         <span class="badge warn" data-i18n="androidTestBadge">Android APK · Release-signed</span>
         <span data-i18n="androidTestNote">Offline release-signed APK (not a Play Store listing). Verify its .sha256 and pinned certificate fingerprint before sideloading, or use the LAN PWA.</span>
-        <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a>
+        <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-android-v0.7.2-vc12-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a>
       </div>
     </div>
 
@@ -988,9 +1000,9 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       <div class="onboard-top">
         <div>
           <h2 data-i18n="desktopStartTitle">Install for your system, then confirm it is running</h2>
-          <p class="onboard-sub" data-i18n="desktopStartSub">Pick your OS to download Magpie-Rust Desktop v0.7.1 or use the CLI. Verify the gateway locally before connecting clients.</p>
+          <p class="onboard-sub" data-i18n="desktopStartSub">Pick your OS to download Magpie-Rust Desktop v0.7.2 or use the CLI. Verify the gateway locally before connecting clients.</p>
         </div>
-        <span class="badge" id="os-detected-badge">v0.7.1</span>
+        <span class="badge" id="os-detected-badge">v0.7.2</span>
       </div>
 
       <div class="os-row" role="group" aria-label="Operating system">
@@ -1000,7 +1012,7 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       </div>
 
       <div class="cta-row">
-        <a class="btn primary" id="os-download-btn" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.1</a>
+        <a class="btn primary" id="os-download-btn" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.2</a>
         <a class="btn subtle" href="#live-demo" data-i18n="tryDemoCta">Try Pause &amp; Resume demo</a>
         <a class="btn subtle" href="https://github.com/wnzai/magpie-rust">GitHub ↗</a>
       </div>
@@ -1035,7 +1047,7 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       </picture>
       <figcaption class="caption" data-i18n="mock">Recorded with a local mock server</figcaption>
     </figure>
-    <p><span data-i18n="wiring">Desktop and the CLI use the same endpoint overrides. Close clients first. Connect backs up each file to .kestrel.bak and writes a .kestrel.json marker. Disconnect restores original bytes or removes a newly created file. If a file changed, reconcile edits manually. Doctor checks the port, TCP latency and client wiring. Use --home DIR for an isolated setup.</span></p>
+    <p><span data-i18n="wiring">Desktop and the CLI use the same endpoint overrides. Close clients first. Connect backs up each file to .magpie-rust.bak and writes a .magpie-rust.json marker (legacy .kestrel.bak backups still restore cleanly). Disconnect restores original bytes or removes a newly created file. If a file changed, reconcile edits manually. Doctor checks the port, TCP latency and client wiring. Use --home DIR for an isolated setup.</span></p>
     <p><span data-i18n="desktopText">Start and stop the same magpie-rust binary with Tauri 2, write settings as with magpie-rust init, copy client commands and edit budgets and the duplicate window. The dashboard polls GET /api/status every second for task budgets, connectivity, p50/p99 latency and recent requests. Blocked requests appear in red with reasons. The app follows the system theme and offers eight languages in the header.</span></p>
     <picture id="desktop-shot">
       <source media="(prefers-color-scheme: dark)" srcset="app-dashboard-dark.png">
@@ -1044,8 +1056,8 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
     <div class="two">
       <div>
         <p>macOS arm64 (.dmg) · Windows x64 (.msi, .exe) · Linux x64 (.AppImage, .deb)</p>
-        <p><span data-i18n="artifacts">The installers are unsigned. macOS Gatekeeper and Windows SmartScreen may show warnings.</span></p>
-        <a class="btn" href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.1">Magpie-Rust Desktop v0.7.1 ↗</a>
+        <p><span data-i18n="artifacts">macOS DMG is ad-hoc signed (codesign --verify --deep --strict passes), not Apple-notarized. First open on macOS: right-click Magpie-Rust Desktop.app → Open, or run xattr -dr com.apple.quarantine "/Applications/Magpie-Rust Desktop.app". Windows SmartScreen may also warn.</span></p>
+        <a class="btn" href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.2">Magpie-Rust Desktop v0.7.2 ↗</a>
       </div>
       <a href="app-wizard-light.png"><img src="app-wizard-light.png" data-alt="wizardTitle" alt="Set up Magpie-Rust"></a>
     </div>
@@ -1062,7 +1074,7 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
       <div class="card">
         <svg class="icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="11" width="24" height="7" rx="3.5" fill="none" style="stroke:var(--green)" stroke-width="2"/><rect x="4" y="13" width="12" height="3" rx="1.5" style="fill:var(--green)"/></svg>
         <h3><span data-i18n="budget">Budget limits</span></h3>
-        <p><span data-i18n="caps">Limit body bytes per request and total bytes and requests per X-Kestrel-Task-Id. HTTP 400 names the flag to change in error.message and includes reason, estimate and limit.</span></p>
+        <p><span data-i18n="caps">Limit body bytes per request and total bytes and requests per X-Magpie-Task-Id (legacy: X-Kestrel-Task-Id). HTTP 400 names the flag to change in error.message and includes reason, estimate and limit.</span></p>
       </div>
       <div class="card">
         <svg class="icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="11" fill="none" style="stroke:var(--red)" stroke-width="2"/><path d="M7 21 L21 7" style="stroke:var(--red)" stroke-width="2"/></svg>
@@ -1091,18 +1103,18 @@ magpie-rust save work &amp;&amp; magpie-rust quota</code></pre>
     <h2><span data-i18n="install">Install</span></h2>
     <div class="two">
       <div>
-        <h3>Linux x86_64 · macOS arm64</h3>
-        <p><span data-i18n="installer">The installer checks v0.7.1 against .sha256 and installs it in ~/.local/bin.</span></p>
-        <pre><code>curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.1/scripts/install.sh | sh -s -- v0.7.1
-magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
+        <h3>Homebrew · Linux x86_64 · macOS arm64</h3>
+        <p><span data-i18n="installer">Install with Homebrew, or use the script (verifies v0.7.2 against .sha256 and installs to ~/.local/bin).</span></p>
+        <pre><code>brew install wnzai/tap/magpie-rust
+# or: curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.2/scripts/install.sh | sh -s -- v0.7.2
 magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY
-magpie-rust claude deepseek/deepseek-v4
-magpie-rust up &amp;&amp; claude</code></pre>
+magpie-rust claude group/opus-pool
+magpie-rust up</code></pre>
         <a class="readme" href="https://github.com/wnzai/magpie-rust/blob/main/README.md"><span data-i18n="tabSetup">Connect clients</span> · Claude Code / Codex / OpenCode</a>
       </div>
       <div>
         <h3>Windows x86_64</h3>
-        <p><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.1"><span data-i18n="release">Releases</span></a> · <span data-i18n="windows">Download the ZIP and .sha256, then verify with Get-FileHash.</span></p>
+        <p><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.2"><span data-i18n="release">Releases</span></a> · <span data-i18n="windows">Download the ZIP and .sha256, then verify with Get-FileHash.</span></p>
         <h3><span data-i18n="source">Build from source with stable Rust and Cargo</span></h3>
         <pre><code>cargo build --release --locked
 ./target/release/magpie-rust --version</code></pre>
@@ -1114,7 +1126,7 @@ magpie-rust claude group/opus-pool
 magpie-rust codex openai/gpt-5.5
 magpie-rust save work &amp;&amp; magpie-rust use work
 magpie-rust quota
-magpie-rust status --json
+magpie-rust status
 magpie-rust disconnect all &amp;&amp; magpie-rust down</code></pre>
     <p><span data-i18n="custom"></span> → <code>codex --profile kestrel</code> · <code>OPENAI_API_KEY</code></p>
   </section>
@@ -1122,7 +1134,7 @@ magpie-rust disconnect all &amp;&amp; magpie-rust down</code></pre>
   <section id="docker" class="block reveal">
     <h2>Docker</h2>
     <p><span data-i18n="dockerText">Compose binds only to host loopback (127.0.0.1:8787). Choose an upstream reachable from the container. Add authentication and TLS before exposing the gateway beyond localhost.</span></p>
-    <pre><code>KESTREL_UPSTREAM=http://upstream.example.invalid:8080 docker compose up --build
+    <pre><code>MAGPIE_RUST_UPSTREAM=http://upstream.example.invalid:8080 docker compose up --build
 curl --fail http://127.0.0.1:8787/healthz</code></pre>
   </section>
 
@@ -1136,23 +1148,24 @@ magpie-rust disconnect all</code></pre>
 magpie-rust serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
     <div class="scroll">
       <table class="std">
-        <thead><tr><th scope="col" data-i18n="flag">Flag</th><th scope="col" data-i18n="env">Env var</th><th scope="col" data-i18n="default">Default</th></tr></thead>
+        <thead><tr><th scope="col" data-i18n="flag">Flag</th><th scope="col" data-i18n="env">Env var (legacy KESTREL_* supported)</th><th scope="col" data-i18n="default">Default</th></tr></thead>
         <tbody>
-          <tr><td><code>--anthropic-upstream</code></td><td><code>KESTREL_ANTHROPIC_UPSTREAM</code></td><td>—</td></tr>
-          <tr><td><code>--openai-upstream</code></td><td><code>KESTREL_OPENAI_UPSTREAM</code></td><td>—</td></tr>
-          <tr><td><code>--fallback</code></td><td><code>KESTREL_FALLBACK_UPSTREAMS</code></td><td>—</td></tr>
-          <tr><td><code>--anthropic-api-key</code></td><td><code>KESTREL_ANTHROPIC_API_KEY</code></td><td data-i18n="cliKeyOnly">unset (CLI/env only)</td></tr>
-          <tr><td><code>--openai-api-key</code></td><td><code>KESTREL_OPENAI_API_KEY</code></td><td data-i18n="cliKeyOnly">unset (CLI/env only)</td></tr>
-          <tr><td><code>--shared-idempotency</code></td><td><code>KESTREL_SHARED_IDEMPOTENCY</code></td><td><code>false</code></td></tr>
-          <tr><td><code>--failover-on-5xx</code></td><td><code>KESTREL_FAILOVER_ON_5XX</code></td><td><code>false</code></td></tr>
-          <tr><td><code>--listen</code></td><td><code>KESTREL_LISTEN</code></td><td><code>127.0.0.1:8787</code></td></tr>
-          <tr><td><code>--upstream</code></td><td><code>KESTREL_UPSTREAM</code></td><td data-i18n="required">required</td></tr>
-          <tr><td><code>--max-request-bytes</code></td><td><code>KESTREL_MAX_REQUEST_BYTES</code></td><td>1,048,576</td></tr>
-          <tr><td><code>--max-task-requests</code></td><td><code>KESTREL_MAX_TASK_REQUESTS</code></td><td>32</td></tr>
-          <tr><td><code>--max-task-input-bytes</code></td><td><code>KESTREL_MAX_TASK_INPUT_BYTES</code></td><td>8,388,608</td></tr>
-          <tr><td><code>--duplicate-window-ms</code></td><td><code>KESTREL_DUPLICATE_WINDOW_MS</code></td><td data-i18n="disabled">2,000 (0 disables)</td></tr>
-          <tr><td><code>--max-identical-requests</code></td><td><code>KESTREL_MAX_IDENTICAL_REQUESTS</code></td><td>3</td></tr>
-          <tr><td><code>--max-attempts</code> / <code>--retries</code></td><td><code>KESTREL_MAX_ATTEMPTS</code> / <code>KESTREL_RETRIES</code></td><td>1 / 0</td></tr>
+          <tr><td><code>--home</code></td><td><code>MAGPIE_RUST_HOME</code></td><td>—</td></tr>
+          <tr><td><code>--anthropic-upstream</code></td><td><code>MAGPIE_RUST_ANTHROPIC_UPSTREAM</code></td><td>—</td></tr>
+          <tr><td><code>--openai-upstream</code></td><td><code>MAGPIE_RUST_OPENAI_UPSTREAM</code></td><td>—</td></tr>
+          <tr><td><code>--fallback</code></td><td><code>MAGPIE_RUST_FALLBACK_UPSTREAMS</code></td><td>—</td></tr>
+          <tr><td><code>--anthropic-api-key</code></td><td><code>MAGPIE_RUST_ANTHROPIC_API_KEY</code></td><td data-i18n="cliKeyOnly">unset (CLI/env only)</td></tr>
+          <tr><td><code>--openai-api-key</code></td><td><code>MAGPIE_RUST_OPENAI_API_KEY</code></td><td data-i18n="cliKeyOnly">unset (CLI/env only)</td></tr>
+          <tr><td><code>--shared-idempotency</code></td><td><code>MAGPIE_RUST_SHARED_IDEMPOTENCY</code></td><td><code>false</code></td></tr>
+          <tr><td><code>--failover-on-5xx</code></td><td><code>MAGPIE_RUST_FAILOVER_ON_5XX</code></td><td><code>false</code></td></tr>
+          <tr><td><code>--listen</code></td><td><code>MAGPIE_RUST_LISTEN</code></td><td><code>127.0.0.1:8787</code></td></tr>
+          <tr><td><code>--upstream</code></td><td><code>MAGPIE_RUST_UPSTREAM</code></td><td data-i18n="required">required</td></tr>
+          <tr><td><code>--max-request-bytes</code></td><td><code>MAGPIE_RUST_MAX_REQUEST_BYTES</code></td><td>1,048,576</td></tr>
+          <tr><td><code>--max-task-requests</code></td><td><code>MAGPIE_RUST_MAX_TASK_REQUESTS</code></td><td>32</td></tr>
+          <tr><td><code>--max-task-input-bytes</code></td><td><code>MAGPIE_RUST_MAX_TASK_INPUT_BYTES</code></td><td>8,388,608</td></tr>
+          <tr><td><code>--duplicate-window-ms</code></td><td><code>MAGPIE_RUST_DUPLICATE_WINDOW_MS</code></td><td data-i18n="disabled">2,000 (0 disables)</td></tr>
+          <tr><td><code>--max-identical-requests</code></td><td><code>MAGPIE_RUST_MAX_IDENTICAL_REQUESTS</code></td><td>3</td></tr>
+          <tr><td><code>--max-attempts</code> / <code>--retries</code></td><td><code>MAGPIE_RUST_MAX_ATTEMPTS</code> / <code>MAGPIE_RUST_RETRIES</code></td><td>1 / 0</td></tr>
         </tbody>
       </table>
     </div>
@@ -1160,11 +1173,11 @@ magpie-rust serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
 
   <section id="companion" class="card reveal" style="display:flex;align-items:center;justify-content:space-around;gap:2rem;flex-wrap:wrap;margin-block:2.5rem;">
     <div style="max-width:29rem">
-      <h2>Magpie-Rust Companion · v0.7.1</h2>
+      <h2>Magpie-Rust Companion · v0.7.2</h2>
       <p style="margin-bottom:.75rem" data-i18n="companion">Bidirectional Chat ↔ Messages and stateless Responses bridges, SSE checks, safe 503 failover, tray controls and a LAN companion. Offline mode keeps the interface only.</p>
       <p style="margin-bottom:.85rem"><span class="badge warn" data-i18n="androidTestBadge">Android APK · Release-signed</span></p>
       <p style="margin-bottom:.85rem" data-i18n="androidTestNote">Offline release-signed APK (not a Play Store listing). Verify its .sha256 and pinned certificate fingerprint before sideloading, or use the LAN PWA.</p>
-      <p><a href="https://github.com/wnzai/magpie-rust/blob/main/docs/releases/v0.7.1.md">HTTPS · QR · PWA →</a> · <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.1/magpie-rust-android-v0.7.1-vc11-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a></p>
+      <p><a href="https://github.com/wnzai/magpie-rust/blob/main/docs/releases/v0.7.2.md">HTTPS · QR · PWA →</a> · <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.2/magpie-rust-android-v0.7.2-vc12-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a></p>
     </div>
     <picture><source media="(prefers-color-scheme: dark)" srcset="phone-dark.png">
       <img data-themed-light="phone-light.png" data-themed-dark="phone-dark.png" src="phone-light.png" width="234" height="506" style="border-radius:20px" alt="Magpie-Rust Companion · mock.local">
@@ -1201,7 +1214,7 @@ magpie-rust serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
     <h2><span data-i18n="verified">Benchmarks</span></h2>
     <div class="card">
       <h3>JSON +61 µs p50 · SSE +91 µs p50 · 3.8 MiB idle RAM · 4.7 MiB binary</h3>
-      <p>v0.5.0 local mock · 14.8k / 7.0k req/s · 3.8–5.6 MiB RSS · v0.7.1 macOS arm64 binary 4.7 MiB (vs yetone/magpie v0.1.7170 CLI 104.3 MiB, Desktop DMG 8.8 MiB vs 41.9 MiB)</p>
+      <p>v0.5.0 local mock · 14.8k / 7.0k req/s · 3.8–5.6 MiB RSS · v0.7.2 macOS arm64 binary 4.7 MiB (vs yetone/magpie v0.1.7170 CLI 104.3 MiB, Desktop DMG 8.8 MiB vs 41.9 MiB)</p>
       <p><span data-i18n="benchmark">Apple M5, local mock with immediate replies. Model time excluded. Reproducible via the commands below.</span></p>
       <pre><code>cargo run --release --locked --example overhead -- target/release/magpie-rust
 gh api repos/yetone/magpie/releases/latest --jq '.assets[] | "\(.name): \(.size)"'</code></pre>
@@ -1215,7 +1228,7 @@ gh api repos/yetone/magpie/releases/latest --jq '.assets[] | "\(.name): \(.size)
     <div class="star-banner">
       <div>
         <h2 data-i18n="starBannerTitle">Saved you a 429 stall or a runaway bill?</h2>
-        <p data-i18n="starBannerBody">Star Magpie-Rust on GitHub — MIT licensed, pure Rust, zero telemetry. Inspired by upstream yetone/magpie.</p>
+        <p data-i18n="starBannerBody">Star Magpie-Rust on GitHub — MIT licensed, pure Rust, zero telemetry. Independent project; not affiliated with yetone/magpie.</p>
       </div>
       <div class="cta-row" style="margin:0;">
         <a class="btn primary" href="https://github.com/wnzai/magpie-rust" target="_blank" rel="noopener">
@@ -1231,7 +1244,7 @@ gh api repos/yetone/magpie/releases/latest --jq '.assets[] | "\(.name): \(.size)
 </main>
 <footer class="wrap">
   <p><a href="https://github.com/wnzai/magpie-rust">GitHub</a> · <a class="readme" href="https://github.com/wnzai/magpie-rust/blob/main/README.md">README</a> · <a href="https://github.com/wnzai/magpie-rust/blob/main/LICENSE">MIT</a> · <a href="https://github.com/yetone/magpie">Upstream Magpie</a> · <a href="https://github.com/wnzai/unrattle">UnRattle</a> · <a href="https://github.com/wnzai/curtain">Curtain</a> · <a href="https://github.com/wnzai/parachute">Parachute</a> · <a href="https://github.com/wnzai/portaplug">PortaPlug</a></p>
-  <p><span data-i18n="footer">No external fonts, trackers, or third-party scripts (optional GitHub API call for live star count).</span></p>
+  <p><span data-i18n="footer">Independent open-source project; not affiliated with or endorsed by yetone/magpie. No external fonts, trackers, or third-party scripts (optional GitHub API call for live star count).</span></p>
 </footer>
 <script src="languages.js"></script>
 </body>

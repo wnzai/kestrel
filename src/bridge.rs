@@ -50,7 +50,7 @@ pub fn responses_reject(reason: &'static str, detail: &'static str) -> Response 
         [("x-should-retry", "false")],
         Json(json!({
             "error": {
-                "message": format!("Kestrel: Responses bridge rejected request: {detail}"),
+                "message": format!("Magpie-Rust: Responses bridge rejected request: {detail}"),
                 "type": "invalid_request_error",
                 "code": reason,
             }

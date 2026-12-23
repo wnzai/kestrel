@@ -92,7 +92,10 @@ pub fn init(
 
 fn clean(stderr: &str) -> String {
     let text = stderr.trim();
-    text.strip_prefix("kestrel: ").unwrap_or(text).to_owned()
+    text.strip_prefix("magpie-rust: ")
+        .or_else(|| text.strip_prefix("kestrel: "))
+        .unwrap_or(text)
+        .to_owned()
 }
 
 impl Gateway {
@@ -152,7 +155,7 @@ impl Gateway {
                     }
                 } else if let Some(sender) = ready.take() {
                     let _ = sender.send(Err(clean(&line)));
-                } else if line.starts_with("kestrel: ") {
+                } else if line.starts_with("magpie-rust: ") || line.starts_with("kestrel: ") {
                     *last_error.lock().expect("error lock poisoned") = Some(clean(&line));
                 }
             }
@@ -230,13 +233,13 @@ pub fn wiring(
     }
     match action {
         "connect" | "disconnect" if matches!(client, "claude" | "codex" | "opencode" | "all") => {
-            cmd.args([action, client]);
+            cmd.args([action, client, "--json"]);
         }
         "doctor" => {
-            cmd.arg("doctor");
+            cmd.args(["doctor", "--json"]);
         }
         "clients" => {
-            cmd.args(["doctor", "--clients-only"]);
+            cmd.args(["doctor", "--clients-only", "--json"]);
         }
         _ => return Err("invalid client action".into()),
     }
@@ -268,7 +271,8 @@ pub fn diagnose(
     let mut cmd = command(binary);
     cmd.env("KESTREL_CONFIG", config)
         .arg("doctor")
-        .arg("--preview");
+        .arg("--preview")
+        .arg("--json");
     add_routes(&mut cmd, routes);
     let output = cmd.output().map_err(|e| e.to_string())?;
     if !output.status.success() {

@@ -187,3 +187,65 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "Magpie-Rust $GITHUB_REF_NAME" \
             --notes-file "../docs/releases/$GITHUB_REF_NAME.md"
+
+      - name: Update Homebrew tap formula (wnzai/homebrew-tap)
+        working-directory: dist
+        shell: bash
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ver="${VERSION#v}"
+          mac_sha=$(awk '{print $1}' magpie-rust-macos-arm64.tar.gz.sha256)
+          lin_sha=$(awk '{print $1}' magpie-rust-linux-x86_64.tar.gz.sha256)
+          if [ -z "${TAP_TOKEN:-}" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN secret is not set; skipping automatic wnzai/homebrew-tap update."
+            echo "Manual update values for Formula/magpie-rust.rb:"
+            echo "  version: $ver"
+            echo "  macos-arm64 sha256: $mac_sha"
+            echo "  linux-x86_64 sha256: $lin_sha"
+            exit 0
+          fi
+          tmp=$(mktemp -d)
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/wnzai/homebrew-tap.git" "$tmp/tap"
+          mkdir -p "$tmp/tap/Formula"
+          cat > "$tmp/tap/Formula/magpie-rust.rb" <<EOF
+          class MagpieRust < Formula
+            desc "Pure-Rust 4.7 MiB safety gateway for API-key AI coding agents"
+            homepage "https://github.com/wnzai/magpie-rust"
+            version "${ver}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/wnzai/magpie-rust/releases/download/v${ver}/magpie-rust-macos-arm64.tar.gz"
+                sha256 "${mac_sha}"
+              end
+            end
+
+            on_linux do
+              on_intel do
+                url "https://github.com/wnzai/magpie-rust/releases/download/v${ver}/magpie-rust-linux-x86_64.tar.gz"
+                sha256 "${lin_sha}"
+              end
+            end
+
+            def install
+              bin.install "magpie-rust"
+              bin.install "kestrel" if File.exist?("kestrel")
+            end
+
+            test do
+              assert_match "magpie-rust #{version}", shell_output("#{bin}/magpie-rust --version")
+            end
+          end
+          EOF
+          cd "$tmp/tap"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/magpie-rust.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "Update magpie-rust to v${ver}"
+            git push origin main
+          fi

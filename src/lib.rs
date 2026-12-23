@@ -39,19 +39,19 @@ use sha2::{Digest, Sha256};
 
 const QUICK_START: &str = "\
 Quick start:
+  magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY
   magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
-  magpie-rust provider add openai --api-key-env OPENAI_API_KEY
-  magpie-rust group add opus-pool models=anthropic/claude-opus-5-5,openai/gpt-5.2 routing=failover
+  magpie-rust group add opus-pool models=anthropic/claude-opus-5-5,deepseek/deepseek-v4 routing=failover
   magpie-rust claude group/opus-pool
-  magpie-rust save work && magpie-rust use work
-  magpie-rust up && magpie-rust quota
+  magpie-rust up && magpie-rust doctor && magpie-rust quota
 
-Legacy single-upstream mode also works unchanged:
-  kestrel init --upstream http://127.0.0.1:8080 && kestrel serve
+Single-upstream mode:
+  magpie-rust init --upstream http://127.0.0.1:8080 && magpie-rust serve
   ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
 
-Settings come from flags, then KESTREL_* environment variables, then the
-config file (KESTREL_CONFIG, default ~/.config/kestrel/kestrel.env).";
+Settings come from flags, then MAGPIE_RUST_* environment variables (legacy
+KESTREL_* aliases remain supported), then the config file (MAGPIE_RUST_CONFIG,
+default ~/.config/kestrel/kestrel.env).";
 
 /// Pure-Rust multi-provider AI gateway for Claude Code, Codex, OpenCode, and Gemini CLI:
 /// provider pools, failover groups, cross-protocol bridges, request budgets, and usage ledger.
@@ -61,7 +61,7 @@ struct Cli {
     #[command(subcommand)]
     command: Command,
     /// Isolate gateway and client configuration under this directory.
-    #[arg(long, global = true, env = "KESTREL_HOME")]
+    #[arg(long, global = true, env = "MAGPIE_RUST_HOME")]
     home: Option<std::path::PathBuf>,
 }
 
@@ -89,6 +89,9 @@ enum Command {
     Doctor {
         #[arg(long)]
         clients_only: bool,
+        /// Print raw machine-readable JSON instead of the human checklist.
+        #[arg(long)]
+        json: bool,
         /// Test an unsaved set of URLs instead of the saved routes.
         #[arg(long, requires = "upstream")]
         preview: bool,
@@ -144,62 +147,62 @@ enum Command {
 #[derive(Args)]
 struct Config {
     /// Address to listen on. Keep it on 127.0.0.1: the gateway has no client authentication.
-    #[arg(long, env = "KESTREL_LISTEN", default_value = "127.0.0.1:8787")]
+    #[arg(long, env = "MAGPIE_RUST_LISTEN", default_value = "127.0.0.1:8787")]
     listen: SocketAddr,
     /// Base URL of the OpenAI- or Anthropic-compatible API, without /v1
     /// (for example https://api.anthropic.com or http://127.0.0.1:8080).
-    #[arg(long, env = "KESTREL_UPSTREAM", value_parser = upstream_url)]
+    #[arg(long, env = "MAGPIE_RUST_UPSTREAM", value_parser = upstream_url)]
     upstream: Url,
     #[command(flatten)]
     routes: routes::Routes,
     /// Largest request body, in bytes, forwarded in a single request.
-    #[arg(long, env = "KESTREL_MAX_REQUEST_BYTES", default_value_t = 1_048_576, value_parser = clap::value_parser!(u64).range(1..=67_108_864))]
+    #[arg(long, env = "MAGPIE_RUST_MAX_REQUEST_BYTES", default_value_t = 1_048_576, value_parser = clap::value_parser!(u64).range(1..=67_108_864))]
     max_request_bytes: u64,
-    /// Requests allowed per X-Kestrel-Task-Id.
-    #[arg(long, env = "KESTREL_MAX_TASK_REQUESTS", default_value_t = 32, value_parser = clap::value_parser!(u32).range(1..))]
+    /// Requests allowed per X-Magpie-Task-Id (legacy: X-Kestrel-Task-Id).
+    #[arg(long, env = "MAGPIE_RUST_MAX_TASK_REQUESTS", default_value_t = 32, value_parser = clap::value_parser!(u32).range(1..))]
     max_task_requests: u32,
-    /// Total request-body bytes allowed per X-Kestrel-Task-Id.
-    #[arg(long, env = "KESTREL_MAX_TASK_INPUT_BYTES", default_value_t = 8_388_608, value_parser = clap::value_parser!(u64).range(1..=1_099_511_627_776))]
+    /// Total request-body bytes allowed per X-Magpie-Task-Id (legacy: X-Kestrel-Task-Id).
+    #[arg(long, env = "MAGPIE_RUST_MAX_TASK_INPUT_BYTES", default_value_t = 8_388_608, value_parser = clap::value_parser!(u64).range(1..=1_099_511_627_776))]
     max_task_input_bytes: u64,
     /// Window for counting identical requests, in milliseconds. 0 disables duplicate blocking.
-    #[arg(long, env = "KESTREL_DUPLICATE_WINDOW_MS", default_value_t = 2_000)]
+    #[arg(long, env = "MAGPIE_RUST_DUPLICATE_WINDOW_MS", default_value_t = 2_000)]
     duplicate_window_ms: u64,
     /// Identical requests allowed inside the duplicate window.
-    #[arg(long, env = "KESTREL_MAX_IDENTICAL_REQUESTS", default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, env = "MAGPIE_RUST_MAX_IDENTICAL_REQUESTS", default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
     max_identical_requests: u32,
     /// Private directory shared with the optional companion. Missing gate file blocks requests.
     #[arg(long)]
     control_dir: Option<std::path::PathBuf>,
     /// Allow keyed writes to fail over only when every target shares deduplication.
-    #[arg(long, env = "KESTREL_SHARED_IDEMPOTENCY")]
+    #[arg(long, env = "MAGPIE_RUST_SHARED_IDEMPOTENCY")]
     shared_idempotency: bool,
     /// Explicitly allow group POST requests to fail over on ambiguous 5xx / timeout errors
     /// without an Idempotency-Key (may double-bill if the first upstream already processed it).
-    #[arg(long, env = "KESTREL_FAILOVER_ON_5XX")]
+    #[arg(long, env = "MAGPIE_RUST_FAILOVER_ON_5XX")]
     failover_on_5xx: bool,
     /// Upper bound on connection attempts per request.
-    #[arg(long, env = "KESTREL_MAX_ATTEMPTS", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=10))]
+    #[arg(long, env = "MAGPIE_RUST_MAX_ATTEMPTS", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=10))]
     max_attempts: u32,
     /// Retries after an upstream connection failure. HTTP errors are never retried.
-    #[arg(long, env = "KESTREL_RETRIES", default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=9))]
+    #[arg(long, env = "MAGPIE_RUST_RETRIES", default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=9))]
     retries: u32,
     /// Independent API key used only when forwarding to an Anthropic upstream.
-    #[arg(long, env = "KESTREL_ANTHROPIC_API_KEY", hide_env_values = true)]
+    #[arg(long, env = "MAGPIE_RUST_ANTHROPIC_API_KEY", hide_env_values = true)]
     anthropic_api_key: Option<String>,
     /// Independent API key used only when forwarding to an OpenAI upstream.
-    #[arg(long, env = "KESTREL_OPENAI_API_KEY", hide_env_values = true)]
+    #[arg(long, env = "MAGPIE_RUST_OPENAI_API_KEY", hide_env_values = true)]
     openai_api_key: Option<String>,
     /// TTL in seconds for local Responses API session chaining (`previous_response_id`, `conversation`).
-    #[arg(long, env = "KESTREL_SESSION_TTL_SECS", default_value_t = 3_600)]
+    #[arg(long, env = "MAGPIE_RUST_SESSION_TTL_SECS", default_value_t = 3_600)]
     session_ttl_secs: u64,
     /// Maximum stored Responses sessions / conversations kept in memory (LRU eviction).
-    #[arg(long, env = "KESTREL_SESSION_MAX_ENTRIES", default_value_t = 1_024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
+    #[arg(long, env = "MAGPIE_RUST_SESSION_MAX_ENTRIES", default_value_t = 1_024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
     session_max_entries: u32,
     /// Persist local Responses sessions to disk (`responses-sessions.json` in config dir).
-    #[arg(long, env = "KESTREL_PERSIST_SESSIONS")]
+    #[arg(long, env = "MAGPIE_RUST_PERSIST_SESSIONS")]
     persist_sessions: bool,
     /// Explicit file path for persisting local Responses sessions (implies persistence).
-    #[arg(long, env = "KESTREL_SESSION_STORE_PATH")]
+    #[arg(long, env = "MAGPIE_RUST_SESSION_STORE_PATH")]
     session_store_path: Option<std::path::PathBuf>,
 }
 
@@ -245,7 +248,9 @@ struct Gateway {
 pub fn run_cli(bin_name: &'static str) -> ExitCode {
     // Resolve the isolation root before reading any settings.
     let mut args = std::env::args_os().skip(1);
-    let mut home = std::env::var_os("KESTREL_HOME");
+    let mut home = std::env::var_os("MAGPIE_RUST_HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("KESTREL_HOME").filter(|v| !v.is_empty()));
     let mut subcommand = None;
     let mut preview = false;
     let mut has_upstream_arg = false;
@@ -270,15 +275,12 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         if home.is_empty() {
             return fatal(bin_name, "empty --home");
         }
+        let cfg = std::path::PathBuf::from(&home).join(".config/kestrel/kestrel.env");
         // SAFETY: this runs before creating threads, as below.
         unsafe {
-            for k in setup::KEYS {
-                std::env::remove_var(k);
-            }
-            std::env::set_var(
-                "KESTREL_CONFIG",
-                std::path::PathBuf::from(home).join(".config/kestrel/kestrel.env"),
-            );
+            std::env::set_var("MAGPIE_RUST_HOME", &home);
+            std::env::set_var("MAGPIE_RUST_CONFIG", &cfg);
+            std::env::set_var("KESTREL_CONFIG", &cfg);
         }
     }
     let cmd = subcommand.as_deref().and_then(|s| s.to_str());
@@ -304,20 +306,31 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             if replace && setup::ROUTE_KEYS.contains(&key.as_str()) {
                 continue;
             }
+            let canonical = setup::canonical_key(&key);
             // SAFETY: no other threads exist yet; the runtime starts below.
-            unsafe { std::env::set_var(key, value) };
+            unsafe { std::env::set_var(canonical, value) };
         }
         path
     });
+    // Propagate legacy KESTREL_* environment variables into canonical MAGPIE_RUST_*
+    // variables when the canonical variable is unset.
+    for (new_key, legacy_key) in setup::ENV_ALIASES {
+        if std::env::var_os(new_key).is_none()
+            && let Some(val) = std::env::var_os(legacy_key)
+        {
+            // SAFETY: no other threads exist yet.
+            unsafe { std::env::set_var(new_key, val) };
+        }
+    }
     // Allow provider-pool-only setups to run `serve` or `doctor` without a separate `kestrel.env`.
     if matches!(cmd, Some("serve" | "doctor"))
         && !has_upstream_arg
         && !preview
-        && std::env::var_os("KESTREL_UPSTREAM").is_none()
+        && std::env::var_os("MAGPIE_RUST_UPSTREAM").is_none()
         && let Some(default_upstream) = registry::load_default_upstream()
     {
         // SAFETY: no other threads exist yet.
-        unsafe { std::env::set_var("KESTREL_UPSTREAM", default_upstream) };
+        unsafe { std::env::set_var("MAGPIE_RUST_UPSTREAM", default_upstream) };
     }
     let matches = match Cli::command()
         .name(bin_name)
@@ -338,7 +351,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
                 &format!(
                     "no upstream configured. Run `{bin_name} init --upstream <URL>` to write {place}, \
                      or add a provider with `{bin_name} provider add <name> ...`, \
-                     or pass --upstream <URL>, or set KESTREL_UPSTREAM."
+                     or pass --upstream <URL>, or set MAGPIE_RUST_UPSTREAM."
                 ),
             );
         }
@@ -356,10 +369,17 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Command::Up | Command::Down | Command::Status { .. } => {
             done(background::run(cli.command, cli.home).map_err(|e| e.to_string()))
         }
-        Command::Connect(c) => done(clients::run(cli.home, Some((c, true)), false)),
-        Command::Disconnect(c) => done(clients::run(cli.home, Some((c, false)), false)),
+        Command::Connect(c) => {
+            let json = c.json;
+            done(clients::run(cli.home, Some((c, true)), false, json))
+        }
+        Command::Disconnect(c) => {
+            let json = c.json;
+            done(clients::run(cli.home, Some((c, false)), false, json))
+        }
         Command::Doctor {
             clients_only,
+            json,
             upstream,
             routes,
             ..
@@ -367,14 +387,14 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             if let Some(url) = upstream {
                 // SAFETY: the CLI has not started the runtime yet.
                 unsafe {
-                    std::env::set_var("KESTREL_UPSTREAM", url.as_str());
+                    std::env::set_var("MAGPIE_RUST_UPSTREAM", url.as_str());
                     for (key, value) in setup::parse(&routes.settings()).expect("validated routes")
                     {
-                        std::env::set_var(key, value);
+                        std::env::set_var(setup::canonical_key(&key), value);
                     }
                 }
             }
-            done(clients::run(cli.home, None, clients_only))
+            done(clients::run(cli.home, None, clients_only, json))
         }
         Command::Configure { upstream, routes } => done(setup::configure(upstream, routes)),
         Command::Init(args) => match setup::init(args) {
@@ -418,7 +438,7 @@ async fn serve(
         Ok(listener) => listener,
         Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
             return Err(format!(
-                "{} is already in use, probably by another kestrel. Stop it, or pick a free port with --listen 127.0.0.1:<port> (or KESTREL_LISTEN).",
+                "{} is already in use, probably by another magpie-rust. Stop it, or pick a free port with --listen 127.0.0.1:<port> (or MAGPIE_RUST_LISTEN).",
                 config.listen
             )
             .into());
@@ -550,13 +570,13 @@ const REJECTED: StatusCode = StatusCode::BAD_REQUEST;
 fn message(reason: &str, estimate: u64, limit: u64) -> String {
     let text = match reason {
         "request_bytes_exceeded" => format!(
-            "request body is {estimate} bytes, over the per-request limit of {limit}. Restart kestrel with a larger --max-request-bytes (or KESTREL_MAX_REQUEST_BYTES)."
+            "request body is {estimate} bytes, over the per-request limit of {limit}. Restart magpie-rust with a larger --max-request-bytes (or MAGPIE_RUST_MAX_REQUEST_BYTES)."
         ),
         "task_requests_exceeded" => format!(
-            "this task already used its {limit} requests. Start a new X-Kestrel-Task-Id, or restart kestrel with a larger --max-task-requests."
+            "this task already used its {limit} requests. Start a new X-Magpie-Task-Id, or restart magpie-rust with a larger --max-task-requests."
         ),
         "task_input_bytes_exceeded" => format!(
-            "this task would reach {estimate} request-body bytes, over its limit of {limit}. Start a new X-Kestrel-Task-Id, or restart kestrel with a larger --max-task-input-bytes."
+            "this task would reach {estimate} request-body bytes, over its limit of {limit}. Start a new X-Magpie-Task-Id, or restart magpie-rust with a larger --max-task-input-bytes."
         ),
         "duplicate_request" => format!(
             "identical request #{estimate} inside the duplicate window (limit {limit}). The client looks stuck in a retry loop. Change the prompt, wait for --duplicate-window-ms, or raise --max-identical-requests."
@@ -565,23 +585,24 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
             "already tracking {limit} distinct recent requests. Wait for --duplicate-window-ms to pass, or set --duplicate-window-ms 0 to disable duplicate blocking."
         ),
         "task_tracker_capacity" => format!(
-            "already tracking {limit} tasks. Restart kestrel to clear task budgets, or send requests without X-Kestrel-Task-Id."
+            "already tracking {limit} tasks. Restart magpie-rust to clear task budgets, or send requests without X-Magpie-Task-Id."
         ),
         "upstream_connect_failed" => format!(
             "could not connect to the upstream after {estimate} attempt(s). Check that --upstream is correct and the upstream is running."
         ),
         "upstream_request_failed" => "the upstream request failed before a response arrived. Check the upstream and the --upstream URL.".to_owned(),
         "request_body_error" => "the request body could not be read.".to_owned(),
-        "invalid_task_id" => "X-Kestrel-Task-Id must be sent once, as 1-64 characters of A-Z, a-z, 0-9, '.', '_' or '-'.".to_owned(),
-        "unsupported_sse_encoding" => "the upstream compressed an SSE stream, which Kestrel cannot inspect. Disable compression on the upstream.".to_owned(),
+        "invalid_task_id" => "X-Magpie-Task-Id must be sent once, as 1-64 characters of A-Z, a-z, 0-9, '.', '_' or '-'.".to_owned(),
+        "unsupported_sse_encoding" => "the upstream compressed an SSE stream, which Magpie-Rust cannot inspect. Disable compression on the upstream.".to_owned(),
         "unknown_route_group" => "unknown routing group. Create it with `magpie-rust group add <name> --models ...`.".to_owned(),
         "empty_route_group" => "routing group has no enabled provider targets.".to_owned(),
         "provider_disabled" => "selected provider is disabled.".to_owned(),
         "missing_provider_credential" => "cross-protocol target provider has no API key configured (use --api-key-env or --api-key on `provider add`).".to_owned(),
+        "passthrough_cross_protocol_blocked" => "passthrough providers only forward a client's own credentials to their matching same-protocol endpoint; never cross-protocol.".to_owned(),
         "bridge_translation_failed" => "request could not be translated for the target provider protocol.".to_owned(),
         other => other.to_owned(),
     };
-    format!("Kestrel: {text}")
+    format!("Magpie-Rust: {text}")
 }
 
 /// Builds a rejection that Anthropic and OpenAI SDK clients both display.
@@ -631,6 +652,7 @@ fn static_reason(reason: &str) -> &'static str {
         "empty_route_group",
         "provider_disabled",
         "missing_provider_credential",
+        "passthrough_cross_protocol_blocked",
         "bridge_translation_failed",
     ];
     REASONS
@@ -859,7 +881,9 @@ fn is_safe_unprocessed_failover(reason: &str) -> bool {
 fn rewrite_model(body: &Bytes, new_model: &str, ensure_chat_stream_usage: bool) -> Option<Bytes> {
     let mut v: Value = serde_json::from_slice(body).ok()?;
     let obj = v.as_object_mut()?;
-    obj.insert("model".into(), json!(new_model));
+    if new_model != "*" && new_model != "passthrough" {
+        obj.insert("model".into(), json!(new_model));
+    }
     if ensure_chat_stream_usage
         && obj.get("stream").and_then(Value::as_bool) == Some(true)
         && obj.get("stream_options").is_none_or(Value::is_null)
@@ -960,6 +984,9 @@ fn prepare_candidate(
             })
         }
         ("/v1/messages", registry::Protocol::Openai) => {
+            if cand.provider.auth == registry::AuthMode::Passthrough {
+                return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
+            }
             // Cross-protocol: never forward Anthropic x-api-key to an OpenAI provider.
             let h = if let Some(key) = provider_key {
                 openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
@@ -984,6 +1011,9 @@ fn prepare_candidate(
             })
         }
         ("/v1/messages", registry::Protocol::OpenaiResponses) => {
+            if cand.provider.auth == registry::AuthMode::Passthrough {
+                return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
+            }
             // Cross-protocol: never forward Anthropic x-api-key to an OpenAI Responses provider.
             let h = if let Some(key) = provider_key {
                 openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
@@ -1008,6 +1038,9 @@ fn prepare_candidate(
             })
         }
         ("/v1/chat/completions", registry::Protocol::Anthropic) => {
+            if cand.provider.auth == registry::AuthMode::Passthrough {
+                return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
+            }
             // Cross-protocol: never forward OpenAI Authorization to Anthropic.
             let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
             let h = anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?;
@@ -1027,6 +1060,9 @@ fn prepare_candidate(
             })
         }
         ("/v1/responses", registry::Protocol::Anthropic) => {
+            if cand.provider.auth == registry::AuthMode::Passthrough {
+                return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
+            }
             // Cross-protocol: never forward OpenAI Authorization to Anthropic; expand local sessions if present.
             let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
             let h = anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?;
@@ -1147,6 +1183,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
 
     let mut headers = end_to_end(&parts.headers);
     headers.remove(task::HEADER);
+    headers.remove(task::LEGACY_HEADER);
     headers.remove("x-magpie-agent");
     headers.remove("x-kestrel-agent");
     headers.remove(header::HOST);

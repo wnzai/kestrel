@@ -88,7 +88,7 @@ async fn real_client_requests_stream_through_unchanged() {
 
     let mut process = Command::new(env!("CARGO_BIN_EXE_kestrel"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("KESTREL_") {
+        if key.starts_with("KESTREL_") || key.starts_with("MAGPIE_RUST_") {
             process.env_remove(key);
         }
     }

@@ -65,11 +65,33 @@ impl Protocol {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthMode {
+    /// Use configured api_key_env / api_key (default).
+    #[default]
+    ApiKey,
+    /// Forward the client's own Authorization / x-api-key header verbatim to this
+    /// same-protocol upstream without storing or logging credentials.
+    Passthrough,
+}
+
+impl AuthMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ApiKey => "api-key",
+            Self::Passthrough => "passthrough",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Provider {
     pub name: String,
     pub protocol: Protocol,
     pub base_url: String,
+    #[serde(default)]
+    pub auth: AuthMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,7 +108,11 @@ pub struct Provider {
 
 impl Provider {
     /// Resolves the runtime API key: environment reference takes priority over inline key.
+    /// Passthrough providers never supply a stored key (they forward the client's header on same-protocol routes).
     pub fn resolve_api_key(&self) -> Option<String> {
+        if self.auth == AuthMode::Passthrough {
+            return None;
+        }
         if let Some(env_name) = self.api_key_env.as_deref().filter(|s| !s.is_empty())
             && let Ok(val) = std::env::var(env_name)
         {
@@ -121,7 +147,9 @@ impl Provider {
 
     /// Safe redacted JSON view (never leaks raw API keys).
     pub fn public_json(&self) -> Value {
-        let source = if let Some(env_name) = &self.api_key_env {
+        let source = if self.auth == AuthMode::Passthrough {
+            "passthrough".to_owned()
+        } else if let Some(env_name) = &self.api_key_env {
             format!("env:{env_name}")
         } else if self
             .api_key
@@ -135,6 +163,7 @@ impl Provider {
         json!({
             "name": self.name,
             "protocol": self.protocol.as_str(),
+            "auth": self.auth.as_str(),
             "base_url": self.base_url,
             "models": self.models,
             "priority": self.priority,
@@ -513,8 +542,9 @@ pub fn load() -> Result<Registry, String> {
 }
 
 pub fn save(reg: &Registry) -> Result<PathBuf, String> {
-    let path = registry_path()
-        .ok_or("cannot find a config directory: set HOME, XDG_CONFIG_HOME, or KESTREL_CONFIG")?;
+    let path = registry_path().ok_or(
+        "cannot find a config directory: set HOME, XDG_CONFIG_HOME, or MAGPIE_RUST_CONFIG",
+    )?;
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let data = serde_json::to_vec_pretty(reg).map_err(|e| e.to_string())?;
@@ -541,6 +571,7 @@ pub fn preset(name: &str) -> Option<(Protocol, &'static str)> {
             Protocol::Openai,
             "https://generativelanguage.googleapis.com/v1beta/openai",
         )),
+        "openrouter" => Some((Protocol::Openai, "https://openrouter.ai/api")),
         "deepseek" => Some((Protocol::Openai, "https://api.deepseek.com")),
         "kimi" => Some((Protocol::Openai, "https://api.moonshot.cn")),
         "glm" => Some((Protocol::Openai, "https://open.bigmodel.cn/api/paas/v4")),
@@ -605,7 +636,7 @@ pub enum ProviderCmd {
 
 #[derive(Args)]
 pub struct ProviderAddArgs {
-    /// Provider name (presets: anthropic, openai, gemini, deepseek, kimi, glm, ollama; or any custom name).
+    /// Provider name (presets: anthropic, openai, gemini, openrouter, deepseek, kimi, glm, ollama; or any custom name).
     pub name: String,
     /// API protocol (defaults from preset, or openai for custom providers).
     #[arg(long, value_enum)]
@@ -613,6 +644,9 @@ pub struct ProviderAddArgs {
     /// Upstream base URL without trailing /v1 (defaults from preset when known).
     #[arg(long, value_parser = upstream_url)]
     pub base_url: Option<Url>,
+    /// Authentication mode (`api-key` or `passthrough` to forward the client's own header to its same-protocol official endpoint).
+    #[arg(long, value_enum, default_value_t = AuthMode::ApiKey)]
+    pub auth: AuthMode,
     /// API key literal, or env reference like `env:ANTHROPIC_API_KEY` / `$ANTHROPIC_API_KEY`.
     #[arg(long)]
     pub api_key: Option<String>,
@@ -699,7 +733,7 @@ pub struct UseArgs {
 
 #[derive(Args)]
 pub struct AgentShortcutArgs {
-    /// Target model or route group (`<provider>/<model>` or `group/<name>`). Omit to show current route.
+    /// Target model, route group, or `passthrough` (`<provider>/<model>`, `group/<name>`, or `passthrough`). Omit to show current route.
     pub target: Option<String>,
     /// Save the gateway route binding only without modifying the agent's config file.
     #[arg(long)]
@@ -756,6 +790,12 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                     api_key = Some(raw_key.to_owned());
                 }
             }
+            if args.auth == AuthMode::Passthrough && (api_key.is_some() || api_key_env.is_some()) {
+                return Err(
+                    "--auth passthrough forwards client headers without storing keys; omit --api-key and --api-key-env"
+                        .into(),
+                );
+            }
             let models: Vec<String> = args
                 .models
                 .into_iter()
@@ -767,6 +807,7 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                 name: args.name.clone(),
                 protocol,
                 base_url,
+                auth: args.auth,
                 api_key,
                 api_key_env,
                 models,
@@ -799,7 +840,9 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                 return Ok(());
             }
             if items.is_empty() {
-                if let Ok(legacy) = std::env::var("KESTREL_UPSTREAM") {
+                if let Ok(legacy) = std::env::var("MAGPIE_RUST_UPSTREAM")
+                    .or_else(|_| std::env::var("KESTREL_UPSTREAM"))
+                {
                     println!("No named providers configured yet (using legacy upstream {legacy}).");
                     println!(
                         "Add one with: magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY"
@@ -1016,6 +1059,58 @@ pub fn bind_agent(
 ) -> Result<(), String> {
     validate_agent(agent)?;
     let mut reg = load()?;
+    if target == "passthrough" {
+        let (prov_name, protocol, base_url) = match agent {
+            "claude" => (
+                "claude-sub",
+                Protocol::Anthropic,
+                "https://api.anthropic.com",
+            ),
+            "codex" => (
+                "codex-sub",
+                Protocol::OpenaiResponses,
+                "https://api.openai.com",
+            ),
+            "opencode" => ("openai-sub", Protocol::Openai, "https://api.openai.com"),
+            "gemini" => (
+                "gemini-sub",
+                Protocol::Openai,
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            ),
+            _ => unreachable!(),
+        };
+        reg.providers
+            .entry(prov_name.to_owned())
+            .or_insert_with(|| Provider {
+                name: prov_name.to_owned(),
+                protocol,
+                base_url: base_url.to_owned(),
+                auth: AuthMode::Passthrough,
+                api_key: None,
+                api_key_env: None,
+                models: Vec::new(),
+                priority: default_priority(),
+                weight: default_weight(),
+                enabled: true,
+            });
+        let spec = format!("{prov_name}/*");
+        if !no_wire {
+            crate::clients::wire_passthrough(home, agent)?;
+        }
+        reg.agent_routes.insert(agent.to_owned(), spec.clone());
+        save(&reg)?;
+        println!(
+            "Bound agent '{}' -> '{}' (subscription passthrough — client auth forwarded verbatim, never stored or logged){}",
+            agent,
+            spec,
+            if no_wire {
+                " [gateway route only]"
+            } else {
+                " [lossless .magpie-rust.bak wiring updated]"
+            }
+        );
+        return Ok(());
+    }
     reg.validate_target_spec(target)?;
     if !no_wire {
         crate::clients::wire_target(home, agent, target)?;
@@ -1029,7 +1124,7 @@ pub fn bind_agent(
         if no_wire {
             " (gateway route only)"
         } else {
-            " (gateway route + lossless .kestrel.bak wiring updated)"
+            " (gateway route + lossless .magpie-rust.bak wiring updated)"
         }
     );
     Ok(())
@@ -1202,6 +1297,7 @@ mod tests {
                 name: "p1".into(),
                 protocol: Protocol::Openai,
                 base_url: "http://127.0.0.1:9001".into(),
+                auth: AuthMode::ApiKey,
                 api_key: Some("k1".into()),
                 api_key_env: None,
                 models: vec!["m1".into()],
@@ -1216,6 +1312,7 @@ mod tests {
                 name: "p2".into(),
                 protocol: Protocol::Anthropic,
                 base_url: "http://127.0.0.1:9002".into(),
+                auth: AuthMode::ApiKey,
                 api_key: Some("k2".into()),
                 api_key_env: None,
                 models: vec!["m2".into()],
@@ -1264,6 +1361,7 @@ mod tests {
             name: "openai".into(),
             protocol: Protocol::Openai,
             base_url: "https://api.openai.com".into(),
+            auth: AuthMode::ApiKey,
             api_key: Some("sk-super-secret-value".into()),
             api_key_env: None,
             models: vec!["gpt-5.2".into()],

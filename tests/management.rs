@@ -96,3 +96,187 @@ fn managed_lifecycle() {
     }
     assert!(!pid_file.exists());
 }
+
+#[test]
+fn doctor_disconnect_connect_and_status_human_vs_json_and_legacy_backup_restore() {
+    use sha2::{Digest, Sha256};
+
+    let home = tempfile::tempdir().unwrap();
+
+    // 1. Default doctor output is human-readable checklist with magpie-rust commands (no kestrel).
+    let doctor_human = run(&home, &["doctor"], true);
+    assert!(
+        doctor_human.contains("Magpie-Rust Doctor"),
+        "{doctor_human}"
+    );
+    assert!(doctor_human.contains("✗ claude"), "{doctor_human}");
+    assert!(
+        doctor_human.contains("magpie-rust connect codex"),
+        "{doctor_human}"
+    );
+    assert!(
+        !doctor_human.contains("kestrel connect"),
+        "doctor should not print legacy kestrel fixes: {doctor_human}"
+    );
+    assert!(
+        !doctor_human.trim_start().starts_with('{'),
+        "default doctor should not be raw JSON: {doctor_human}"
+    );
+
+    // --json preserves machine JSON format with magpie-rust fixes.
+    let doctor_json: serde_json::Value =
+        serde_json::from_str(&run(&home, &["doctor", "--json"], true)).unwrap();
+    assert_eq!(doctor_json["clients"]["claude"], false);
+    assert!(
+        doctor_json["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| !f.as_str().unwrap_or_default().contains("kestrel"))
+    );
+
+    // 2. Fresh connect creates .magpie-rust.bak / .magpie-rust.json and human output.
+    let claude_path = home.path().join(".claude/settings.json");
+    fs::create_dir_all(claude_path.parent().unwrap()).unwrap();
+    let original_claude = "{\n  \"theme\": \"dark\"\n}\n";
+    fs::write(&claude_path, original_claude).unwrap();
+
+    let connect_human = run(&home, &["connect", "claude"], true);
+    assert!(connect_human.contains("✓ claude"), "{connect_human}");
+    assert!(
+        home.path()
+            .join(".claude/settings.json.magpie-rust.bak")
+            .is_file()
+    );
+    assert!(
+        home.path()
+            .join(".claude/settings.json.magpie-rust.json")
+            .is_file()
+    );
+
+    // 3. Human status shows readable Upstreams & Clients (not raw JSON objects).
+    let status_human = run(&home, &["status"], true);
+    assert!(status_human.contains("✗ Stopped"), "{status_human}");
+    assert!(
+        status_human.contains("Upstreams:\n  (none)"),
+        "{status_human}"
+    );
+    assert!(status_human.contains("✓ claude"), "{status_human}");
+    assert!(!status_human.contains("{\"claude\""), "{status_human}");
+
+    // 4. Default disconnect outputs human checklist; --json outputs raw JSON.
+    let disconnect_human = run(&home, &["disconnect", "claude"], true);
+    assert!(
+        disconnect_human.contains("Magpie-Rust Disconnect"),
+        "{disconnect_human}"
+    );
+    assert!(disconnect_human.contains("✓ claude"), "{disconnect_human}");
+    assert_eq!(fs::read_to_string(&claude_path).unwrap(), original_claude);
+    assert!(
+        !home
+            .path()
+            .join(".claude/settings.json.magpie-rust.bak")
+            .exists()
+    );
+    assert!(
+        !home
+            .path()
+            .join(".claude/settings.json.magpie-rust.json")
+            .exists()
+    );
+
+    let disconnect_json: serde_json::Value =
+        serde_json::from_str(&run(&home, &["disconnect", "claude", "--json"], true)).unwrap();
+    assert_eq!(disconnect_json["clients"]["claude"], false);
+
+    // 5. Legacy .kestrel.bak + .kestrel.json (managed: "kestrel") is recognized by doctor
+    //    and restored byte-for-byte by disconnect!
+    let digest = |b: &[u8]| format!("{:x}", Sha256::digest(b));
+    let installed_legacy = "{\n  \"env\": {\n    \"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:8787\"\n  },\n  \"theme\": \"dark\"\n}";
+    fs::write(&claude_path, installed_legacy).unwrap();
+    let legacy_bak = home.path().join(".claude/settings.json.kestrel.bak");
+    let legacy_meta = home.path().join(".claude/settings.json.kestrel.json");
+    fs::write(&legacy_bak, original_claude).unwrap();
+    fs::write(
+        &legacy_meta,
+        serde_json::json!({
+            "managed": "kestrel",
+            "listen": "127.0.0.1:8787",
+            "existed": true,
+            "original": digest(original_claude.as_bytes()),
+            "installed": digest(installed_legacy.as_bytes()),
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let legacy_doc: serde_json::Value =
+        serde_json::from_str(&run(&home, &["doctor", "--json"], true)).unwrap();
+    assert_eq!(
+        legacy_doc["clients"]["claude"], true,
+        "legacy .kestrel.bak should be recognized as connected"
+    );
+
+    // Tampered legacy file must fail safely.
+    fs::write(&claude_path, "{}").unwrap();
+    run(&home, &["disconnect", "claude"], false);
+    assert_eq!(fs::read_to_string(&claude_path).unwrap(), "{}");
+
+    // Intact legacy file restores byte-for-byte and removes .kestrel.bak/.kestrel.json.
+    fs::write(&claude_path, installed_legacy).unwrap();
+    run(&home, &["disconnect", "claude"], true);
+    assert_eq!(fs::read_to_string(&claude_path).unwrap(), original_claude);
+    assert!(!legacy_bak.exists());
+    assert!(!legacy_meta.exists());
+}
+
+#[test]
+fn env_var_aliases_magpie_rust_home_and_legacy_kestrel_home() {
+    let new_home = tempfile::tempdir().unwrap();
+    let legacy_home = tempfile::tempdir().unwrap();
+
+    let exec = |envs: &[(&str, &str)], args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("KESTREL_") || k.starts_with("MAGPIE_RUST_") {
+                cmd.env_remove(k);
+            }
+        }
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        let out = cmd.args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // Legacy KESTREL_HOME isolates config under legacy_home.
+    exec(
+        &[("KESTREL_HOME", legacy_home.path().to_str().unwrap())],
+        &["init", "--upstream", "http://127.0.0.1:8080"],
+    );
+    assert!(
+        legacy_home
+            .path()
+            .join(".config/kestrel/kestrel.env")
+            .is_file()
+    );
+
+    // New MAGPIE_RUST_HOME isolates config under new_home and wins over KESTREL_HOME.
+    exec(
+        &[
+            ("MAGPIE_RUST_HOME", new_home.path().to_str().unwrap()),
+            ("KESTREL_HOME", legacy_home.path().to_str().unwrap()),
+        ],
+        &["init", "--upstream", "http://127.0.0.1:8081"],
+    );
+    let new_cfg = fs::read_to_string(new_home.path().join(".config/kestrel/kestrel.env")).unwrap();
+    assert!(new_cfg.contains("127.0.0.1:8081"), "{new_cfg}");
+    let legacy_cfg =
+        fs::read_to_string(legacy_home.path().join(".config/kestrel/kestrel.env")).unwrap();
+    assert!(legacy_cfg.contains("127.0.0.1:8080"), "{legacy_cfg}");
+}

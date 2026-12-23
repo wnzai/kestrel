@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 fn config_path() -> Result<PathBuf, String> {
     config::config_path()
-        .ok_or_else(|| "cannot find a config directory: set HOME or KESTREL_CONFIG".into())
+        .ok_or_else(|| "cannot find a config directory: set HOME or MAGPIE_RUST_CONFIG".into())
 }
 
 #[tauri::command]
@@ -97,7 +97,7 @@ pub fn run() {
                 .build()?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().ok_or("missing icon")?.clone())
-                .tooltip("Kestrel")
+                .tooltip("Magpie-Rust")
                 .menu(&menu)
                 .on_menu_event(|app, event| {
                     let id = event.id().as_ref();
@@ -153,7 +153,7 @@ pub fn run() {
             gateway_status
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Kestrel Desktop")
+        .expect("error while building Magpie-Rust Desktop")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-labelledby="title desc">
-  <title id="title">Magpie-Rust — Pure Rust rewrite of 51K-star Magpie</title>
+  <title id="title">Magpie-Rust — 4.7 MiB seatbelt for API-key coding agents</title>
   <desc id="desc">Animated dark-mode banner showing Magpie-Rust routing requests from Claude Code and Codex through 127.0.0.1:8787, auto-failing over from Anthropic 429 to OpenAI 200 OK in a 4.7 MiB pure Rust binary with 3.8 MiB RAM and +61 microseconds p50 latency.</desc>
   <defs>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -93,14 +93,14 @@
   <!-- Left Typography & Specs -->
   <g transform="translate(46, 46)">
     <!-- Eyebrow pill -->
-    <rect x="0" y="0" width="286" height="30" rx="15" fill="#141419" stroke="rgba(255,255,255,0.12)"/>
+    <rect x="0" y="0" width="320" height="30" rx="15" fill="#141419" stroke="rgba(255,255,255,0.12)"/>
     <circle cx="16" cy="15" r="4" fill="#34D399" class="live-dot"/>
     <text x="29" y="19.5" class="mono" font-size="11.5" font-weight="600" fill="#F1F5F9">PURE RUST</text>
-    <text x="104" y="19.5" class="sans" font-size="11.5" font-weight="500" fill="#94A3B8">· 51K-star Magpie, 22× smaller</text>
+    <text x="104" y="19.5" class="sans" font-size="11.5" font-weight="500" fill="#94A3B8">· API-key seatbelt · 22× smaller</text>
 
     <!-- Display Wordmark -->
     <text x="0" y="96" class="sans" font-size="60" font-weight="800" fill="#F8FAFC" letter-spacing="-2.8">Magpie-Rust</text>
-    <text x="0" y="132" class="sans" font-size="19.5" font-weight="600" fill="#CBD5E1" letter-spacing="-0.4">All your AI coding plans, one local pool.</text>
+    <text x="0" y="132" class="sans" font-size="19.5" font-weight="600" fill="#CBD5E1" letter-spacing="-0.4">The 4.7 MiB seatbelt for API-key coding agents.</text>
     <text x="0" y="159" class="sans" font-size="14" fill="#94A3B8">429 auto-failover · OpenAI ↔ Anthropic bridge · anti-loop budgets · phone kill-switch</text>
 
     <!-- Spec Metric Strip -->
