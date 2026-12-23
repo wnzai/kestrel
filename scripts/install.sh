@@ -48,7 +48,8 @@ printf '%s\n' "$tag" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+' ||
 
 case "$tag" in
     v0.1.0|v0.1.1) archive=kestrel-$tag-$target.tar.gz ;;
-    *) archive=$platform.tar.gz ;;
+    v0.2.0|v0.3.0|v0.4.0|v0.4.1|v0.5.0|v0.5.1|v0.6.0) archive=$platform.tar.gz ;;
+    *) archive=magpie-rust-$platform.tar.gz ;;
 esac
 destination=${MAGPIE_INSTALL_DIR:-${KESTREL_INSTALL_DIR:-"$HOME/.local/bin"}}
 work_dir=$(mktemp -d)

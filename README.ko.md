@@ -4,19 +4,24 @@
 
 # Magpie-Rust
 
-### 모든 요금제를, 하나의 풀로.
+### **5.1만 스타 [Magpie](https://github.com/yetone/magpie)의 순수 Rust 재작성: 4.7 MiB 단일 바이너리 · 60개 테스트 통과 — 군더더기를 걷어내고 AI 루프 과금 방지와 휴대폰 긴급 정지를 더했습니다.**
 
-**Pure Rust로 Magpie 코어를 1:1 재현: 모든 API 계정을 하나의 풀로, 어떤 에이전트든 어떤 provider/model로.**<br/>
-Claude Code·Codex·OpenCode·Gemini CLI를 `provider/model` 또는 `group/name`에 연결하면 429 / 503이 와도 다음 계정으로 자동 전환합니다. 구성을 프로필로 저장해 전환하고 `quota`로 실제 토큰 사용량을 확인하세요. Magpie에 없는 작업별 루프 방지 예산과 휴대폰 차단 버튼까지 담은 3.90 MiB 단일 바이너리입니다.
+Magpie의 일상 워크플로우를 1:1로 계승(`claude`/`codex`/`opencode`/`gemini <provider/model|group>`, `group`, `save`/`use`, `quota`)하며 실제 Claude Code 및 Codex 0.179.0 요청으로 검증했습니다. `429`·할당량 초과·연결 실패 시 동일/크로스 프로토콜 자동 전환, `5xx` 중복 과금 방지(기본 비재전송, `Idempotency-Key` 또는 `--failover-on-5xx`로 제어), 바이트 단위 설정 복원을 기본 제공합니다.
 
-[![GitHub Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&logo=github&color=0A0A0A&labelColor=F5F5F7&logoColor=0A0A0A)](https://github.com/wnzai/magpie-rust/stargazers) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=10B981&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml) [![Pure Rust](https://img.shields.io/badge/pure-Rust-0A0A0A?style=flat-square&logo=rust&labelColor=F5F5F7&logoColor=0A0A0A)](Cargo.toml) [![License MIT](https://img.shields.io/badge/license-MIT-0A0A0A?style=flat-square&labelColor=F5F5F7)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/releases) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F5F5F7)](LICENSE) [![Rust](https://img.shields.io/badge/Rust-pure-0B0B0E?style=flat-square&logo=rust&labelColor=F5F5F7&logoColor=0B0B0E)](Cargo.toml) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F5F5F7)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
-**[🌐 웹사이트](https://wnzai.github.io/magpie-rust/?lang=ko)** · **[🕹️ 라이브 데모](https://wnzai.github.io/magpie-rust/?lang=ko#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk)** · [Release notes](docs/releases/v0.6.0.md)
+**[🌐 웹사이트](https://wnzai.github.io/magpie-rust/?lang=ko)** · **[🕹️ 라이브 데모](https://wnzai.github.io/magpie-rust/?lang=ko#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk)** · [Release notes](docs/releases/v0.7.0.md)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.0/scripts/install.sh | sh -s -- v0.7.0
+```
+
+```sh
+magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
+magpie-rust claude anthropic/claude-opus-5-5
+magpie-rust up && magpie-rust quota
 ```
 
 <a href="https://wnzai.github.io/magpie-rust/?lang=ko#live-demo">
@@ -39,9 +44,9 @@ curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/inst
 
 | 😵 직접 호출 / 도구마다 키 하나 | 🔀 Magpie-Rust 풀 + 라우팅 | 🦀 Pure Rust 추가 보호 |
 | :--- | :--- | :--- |
-| 요금제 한도가 차면 에이전트가 멈춘다 | **`magpie-rust group add opus-pool models=a,b,c routing=failover`: 429 / 503이면 다음 계정으로** | 작업별 요청 수·바이트 예산과 중복 창으로 루프 차단(`HTTP 400`), 업스트림은 받지도 않음 |
+| 요금제 한도가 차면 에이전트가 멈춘다 | **`magpie-rust group add opus-pool models=a,b,c routing=failover`: 429·할당량 초과·연결 실패 시면 다음 계정으로** | 작업별 요청 수·바이트 예산과 중복 창으로 루프 차단(`HTTP 400`), 업스트림은 받지도 않음 |
 | 클라이언트마다 네이티브 API와 모델에 묶인다 | **`magpie-rust claude deepseek/deepseek-v4`: 어떤 에이전트든 어떤 `provider/model`로, OpenAI ↔ Anthropic 브리지** | 휴대폰 / 트레이 차단기로 새 요청을 `HTTP 503` 일시정지 |
-| 구성을 바꿀 때마다 설정 3개를 손으로 수정 | **`magpie-rust save work && magpie-rust use work`, `magpie-rust quota`로 실제 토큰 사용량** | `3.90 MiB` 바이너리 · 유휴 RAM `3.8 MiB` · `+61 µs` p50 · `.kestrel.bak` 무손실 복원 |
+| 구성을 바꿀 때마다 설정 3개를 손으로 수정 | **`magpie-rust save work && magpie-rust use work`, `magpie-rust quota`로 실제 토큰 사용량** | `4.7 MiB` 바이너리 · 유휴 RAM `3.8 MiB` · `+61 µs` p50 · `.kestrel.bak` 무손실 복원 |
 
 ### 한 줄로 설치
 
@@ -67,12 +72,12 @@ macOS arm64 / Linux x86_64. 스크립트가 `.sha256`을 검증한 뒤 `magpie-r
 
 > github.com/wnzai/magpie-rust에서 magpie-rust를 설치하고 릴리스 체크섬을 검증해 줘. `magpie-rust provider add`로 프로바이더를 추가하고 페일오버 그룹을 만든 뒤 `magpie-rust claude group/<name>`으로 에이전트를 연결해. `magpie-rust up`과 `magpie-rust doctor`를 실행하고, 유료 요청 없이 `magpie-rust quota`를 보여 줘.
 
-### 다운로드 (v0.6.0)
+### 다운로드 (v0.7.0)
 
 | macOS | Windows | Linux | Android 차단기 |
 | :---: | :---: | :---: | :---: |
-| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk) |
-| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/SHA256SUMS.txt) |
+| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk) |
+| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/SHA256SUMS.txt) |
 
 > [!NOTE]
 > **솔직한 안내:** 웹사이트 스테이지, GIF, 스크린샷은 시뮬레이션 또는 모의 데이터이며 사용자 컴퓨터에 접속하지 않습니다. 오버헤드 수치는 v0.5.0 로컬 모의 기준입니다. 설정 디렉터리와 백업 확장자는 `kestrel` 이름을 유지하며, `kestrel` 바이너리는 호환 별칭으로 남아 있습니다.
@@ -103,7 +108,7 @@ magpie-rust serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream h
 
 연결 실패, 시간 초과, HTTP 429/5xx 또는 명시적 할당량 소진(402/422)에만 순서대로 전환합니다. 스트림 시작 후나 빈 HTTP 200에는 전환하지 않습니다. 시간 초과 시에도 원래 서버에서 처리했을 수 있습니다. **신뢰하는 서버만 지정하세요. 시도하는 각 서버에 원래 본문과 Authorization 또는 x-api-key가 전달됩니다. 원격 측정은 없습니다.** POST 전송 후 전환하려면 --shared-idempotency 및 신뢰하는 서버 간 Idempotency-Key 중복 제거가 필요합니다.
 
-`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.6.0 릴리스 노트](docs/releases/v0.6.0.md) (양방향 Chat ↔ Messages 및 무상태 Responses 브리지, SSE 검증, 503 안전 전환, 정식 서명 Android APK)
+`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.7.0 릴리스 노트](docs/releases/v0.7.0.md) (양방향 Chat ↔ Messages 및 무상태 Responses 브리지, SSE 검증, 503 안전 전환, 정식 서명 Android APK)
 
 
 - **사용 한도** — 요청별 본문 크기와 X-Kestrel-Task-Id별 총 바이트 및 요청 수를 제한합니다. HTTP 400의 error.message에 조정할 옵션을 표시하고 reason, estimate, limit을 반환합니다.
@@ -127,7 +132,7 @@ curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/inst
 magpie-rust --version
 ```
 
-필요하면 출력된 `export PATH=...`로 `~/.local/bin`을 추가하세요. 버전 고정 예시 `... | sh -s -- v0.6.0`
+필요하면 출력된 `export PATH=...`로 `~/.local/bin`을 추가하세요. 버전 고정 예시 `... | sh -s -- v0.7.0`
 
 Windows x86_64 — ZIP과 .sha256을 내려받아 Get-FileHash로 검증하세요. [배포 안내](docs/deployment.md#install-a-github-release)
 
@@ -242,7 +247,7 @@ curl --fail http://127.0.0.1:8787/healthz
 <table><tr>
 <td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-dark.png" />
-  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.6.0 실제 화면 (모의 상태 데이터로 렌더링, 실제 유료 호출 아님): 되돌릴 수 있는 클라이언트 연결, 장애 조치 기록, 작업별 예산, 로컬에서 차단된 요청." width="100%" />
+  <img src="docs/screenshots/app-dashboard-light.png" alt="Magpie-Rust Desktop v0.7.0 실제 화면 (모의 상태 데이터로 렌더링, 실제 유료 호출 아님): 되돌릴 수 있는 클라이언트 연결, 장애 조치 기록, 작업별 예산, 로컬에서 차단된 요청." width="100%" />
 </picture></td>
 <td width="22%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
@@ -250,9 +255,9 @@ curl --fail http://127.0.0.1:8787/healthz
 </picture></td>
 </tr></table>
 
-<sub>Magpie-Rust Desktop v0.6.0 실제 화면 (모의 상태 데이터로 렌더링, 실제 유료 호출 아님): 되돌릴 수 있는 클라이언트 연결, 장애 조치 기록, 작업별 예산, 로컬에서 차단된 요청.</sub>
+<sub>Magpie-Rust Desktop v0.7.0 실제 화면 (모의 상태 데이터로 렌더링, 실제 유료 호출 아님): 되돌릴 수 있는 클라이언트 연결, 장애 조치 기록, 작업별 예산, 로컬에서 차단된 요청.</sub>
 
-[Magpie-Rust Desktop v0.6.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
+[Magpie-Rust Desktop v0.7.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
 
 설치 파일에 서명이 없어 macOS Gatekeeper와 Windows SmartScreen에서 경고가 표시될 수 있습니다.
 
@@ -303,7 +308,7 @@ Apple M5에서 즉시 응답하는 로컬 모의 서버로 측정했습니다. �
 
 Apple M5 (10코어) · macOS 26.5 · 4 KiB + `x-api-key` · 22 × Anthropic SSE
 
-**v0.4.x · 2026-12-22** · [v0.6.0 ↗](docs/releases/v0.6.0.md#local-verification)
+**v0.4.x · 2026-12-22** · [v0.7.0 ↗](docs/releases/v0.7.0.md#local-verification)
 
 | API | p50 직접 연결 | p50 Magpie-Rust | p99 직접 연결 | p99 Magpie-Rust | 처리량 (직접 연결) | 처리량 (Magpie-Rust) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -390,7 +395,7 @@ cargo test --offline --locked
 <details>
 <summary><strong>Magpie와 비교해 왜 핵심 기능만 남긴 경량 구조인가요?</strong></summary>
 
-Magpie-Rust는 `3.90 MiB` 순수 Rust 단일 바이너리(유휴 RAM `3.8 MiB`, JSON `+61 µs` p50)로서 업스트림 모델 ID와 `/v1/models`를 변경 없이 통과시키는 로컬 안전 계층에 집중합니다. 동기화가 어긋나기 쉬운 모델 카탈로그, 플러그인 마켓, MCP Hub, 자동 분류기를 의도적으로 제외해 유지보수 부담과 장애 지점을 최소화했습니다.
+Magpie-Rust는 `4.7 MiB` 순수 Rust 단일 바이너리(유휴 RAM `3.8 MiB`, JSON `+61 µs` p50)로서 업스트림 모델 ID와 `/v1/models`를 변경 없이 통과시키는 로컬 안전 계층에 집중합니다. 동기화가 어긋나기 쉬운 모델 카탈로그, 플러그인 마켓, MCP Hub, 자동 분류기를 의도적으로 제외해 유지보수 부담과 장애 지점을 최소화했습니다.
 
 </details>
 
@@ -405,7 +410,7 @@ Claude Code, Codex, OpenCode는 `429`를 업스트림 속도 제한으로 판단
 
 | 문서 | 설명 |
 | --- | --- |
-| [릴리스 노트 (`v0.6.0`)](docs/releases/v0.6.0.md) | 양방향 브리지, Responses SSE 검증, 안전한 503 장애 조치, 서명된 Android APK |
+| [릴리스 노트 (`v0.7.0`)](docs/releases/v0.7.0.md) | 양방향 브리지, Responses SSE 검증, 안전한 503 장애 조치, 서명된 Android APK |
 | [변경 기록 (CHANGELOG)](CHANGELOG.md) | 버전별 전체 변경 이력 |
 | [아키텍처](docs/architecture.md) | 요청 흐름, 가드레일, 브리지 경계, 일시 중지 게이트 |
 | [배포 가이드](docs/deployment.md) | 프리빌트 바이너리, Docker Compose, 헬스 체크, 격리 옵션 |

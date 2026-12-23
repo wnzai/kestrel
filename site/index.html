@@ -10,13 +10,13 @@
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0B0B0E" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
-<meta property="og:title" content="Magpie-Rust v0.6.0 · Ultra-light Rust gateway for Claude Code, OpenAI Codex &amp; OpenCode">
+<meta property="og:title" content="Magpie-Rust v0.7.0 · Ultra-light Rust gateway for Claude Code, OpenAI Codex &amp; OpenCode">
 <meta property="og:description" content="Lightweight single-binary alternative to Magpie: OpenAI ↔ Anthropic bridges, per-task budgets, anti-loop blocking, safe idempotent 503 failover, reversible .kestrel.bak wiring, and remote phone pause.">
 <meta property="og:image" content="https://wnzai.github.io/magpie-rust/social-preview.png?v=051-2">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<title>Magpie-Rust v0.6.0 · Ultra-light local Rust gateway for Claude Code, OpenAI Codex &amp; OpenCode</title>
+<title>Magpie-Rust v0.7.0 · Ultra-light local Rust gateway for Claude Code, OpenAI Codex &amp; OpenCode</title>
 <script>try{const t=localStorage.getItem("magpie.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}</script>
 <style>
 :root {
@@ -346,22 +346,22 @@ footer a { color: var(--muted); }
 <main id="main">
   <section class="hero wrap" id="top">
     <div class="hero-copy">
-      <p class="overline"><b>v0.6.0</b><span class="led"></span><span data-i18n="heroOverline">Pure Rust · 1:1 Magpie core · MIT</span></p>
+      <p class="overline"><b>v0.7.0</b><span class="led"></span><span data-i18n="heroOverline">Pure Rust · 1:1 Magpie core · MIT</span></p>
       <h1 data-i18n="heroTitle">All your plans, one pool.</h1>
       <p class="tagline"><span class="rs">magpie-rust</span> <span data-i18n="heroTagline">Pure Rust. Anti-loop budgets. Phone kill-switch.</span></p>
-      <p class="lead"><span data-i18n="headline">Pool every API account, point Claude Code, Codex, OpenCode or Gemini CLI at any provider/model or failover group, and let 429 / 503 move to the next account on its own. One 3.90 MiB binary with per-task budgets, local loop blocking and a phone button that pauses everything.</span></p>
+      <p class="lead"><span data-i18n="headline">Pool every API account, point Claude Code, Codex, OpenCode or Gemini CLI at any provider/model or failover group, with automatic failover on 429 / quota / connect failures and zero silent double-billing on 5xx (requires Idempotency-Key or --failover-on-5xx). One 4.7 MiB binary with per-task budgets, local loop blocking, and a phone kill-switch.</span></p>
       <div class="install-bar" role="group" aria-label="Install">
         <span class="prompt" aria-hidden="true">$</span>
-        <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh</code>
+        <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.0/scripts/install.sh | sh -s -- v0.7.0</code>
         <button type="button" id="copy" class="copy-btn"><span data-i18n="copyInstall">Copy</span></button>
       </div>
       <div class="cta-row">
-        <a class="btn primary" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg">Download Desktop v0.6.0</a>
+        <a class="btn primary" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.0</a>
         <a class="btn" href="#download"><span data-i18n="navDownload">Download</span> · macOS / Windows / Linux / Android</a>
       </div>
       <p class="meta-note" data-dl-meta></p>
       <dl class="readout" aria-label="v0.5.0 local mock baseline">
-        <div><dt data-i18n="binary">Binary</dt><dd>3.90<small>MiB</small></dd></div>
+        <div><dt data-i18n="binary">Binary</dt><dd>4.7<small>MiB</small></dd></div>
         <div><dt>RAM</dt><dd>3.8<small>MiB</small></dd></div>
         <div><dt>p50</dt><dd>+61<small>µs</small></dd></div>
       </dl>
@@ -469,7 +469,7 @@ footer a { color: var(--muted); }
         <span class="col-tag" data-i18n="col3Tag">PURE RUST</span>
         <h3 data-i18n="col3Title">One binary, nothing lost</h3>
         <ul>
-          <li data-i18n="col3a">3.90 MiB binary, 3.8 MiB idle RAM, +61 µs JSON p50</li>
+          <li data-i18n="col3a">4.7 MiB binary, 3.8 MiB idle RAM, +61 µs JSON p50</li>
           <li data-i18n="col3b">Forwards upstream model IDs unchanged, no catalog drift</li>
           <li data-i18n="col3c">connect / disconnect with .kestrel.bak byte-exact restore</li>
           <li data-i18n="col3d">No telemetry. Runs on 127.0.0.1.</li>
@@ -485,24 +485,24 @@ footer a { color: var(--muted); }
       <p class="section-lead" data-i18n="artifacts">The installers are unsigned. macOS Gatekeeper and Windows SmartScreen may show warnings.</p>
     </div>
     <div class="dl-grid">
-      <a class="dl" data-dl="mac" href="https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg">
+      <a class="dl" data-dl="mac" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg>
         <b>macOS</b><span>Apple Silicon · .dmg</span>
       </a>
-      <a class="dl" data-dl="win" href="https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-windows-x64.msi">
+      <a class="dl" data-dl="win" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-windows-x64.msi">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.4 4.5v7H3zm0 13 7.4 1v-7H3zm8.4 1.2L21 21v-8.5h-9.6zm0-15.4v7.2H21V3z"/></svg>
         <b>Windows</b><span>x64 · .msi / .exe</span>
       </a>
-      <a class="dl" data-dl="linux" href="https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-linux-x64.AppImage">
+      <a class="dl" data-dl="linux" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-linux-x64.AppImage">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-2 0-3.3 1.7-3.3 4.3 0 1.4.4 2.3-.4 3.6-1 1.6-2.8 3.8-2.8 6.6 0 .8.2 1.4.4 1.9-.8.4-1.6 1-1.4 1.8.3 1 2.3.9 3.9 1.6 1.3.6 2.4.4 2.8-.4h1.6c.4.8 1.5 1 2.8.4 1.6-.7 3.6-.6 3.9-1.6.2-.8-.6-1.4-1.4-1.8.2-.5.4-1.1.4-1.9 0-2.8-1.8-5-2.8-6.6-.8-1.3-.4-2.2-.4-3.6C15.3 3.7 14 2 12 2zm-1.3 3.4c.5 0 .8.6.8 1.2s-.2.9-.5 1c-.3-.2-.7-.3-1-.3 0-1 .2-1.9.7-1.9zm2.6 0c.5 0 .8.8.8 1.8l-1 .4c-.1-.2-.3-.4-.3-.9 0-.7.2-1.3.5-1.3z"/></svg>
         <b>Linux</b><span>x64 · .AppImage / .deb</span>
       </a>
-      <a class="dl" data-dl="android" href="https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk">
+      <a class="dl" data-dl="android" href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk">
         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.6 9.5 19.4 6.4a.4.4 0 0 0-.7-.4l-1.8 3.1A11 11 0 0 0 12 8a11 11 0 0 0-4.9 1.1L5.3 6a.4.4 0 1 0-.7.4l1.8 3.1A10 10 0 0 0 1 18h22a10 10 0 0 0-5.4-8.5zM7 15.3a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm10 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
         <b>Android</b><span data-i18n="dlAndroid">Phone breaker · signed .apk</span>
       </a>
     </div>
-    <p class="caption"><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0">SHA256SUMS.txt · v0.6.0 ↗</a></p>
+    <p class="caption"><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0">SHA256SUMS.txt · v0.7.0 ↗</a></p>
   </section>
 
   <!-- AI AGENT ONE-LINER -->
@@ -586,7 +586,7 @@ footer a { color: var(--muted); }
       <div class="test-pkg-note">
         <span class="badge warn" data-i18n="androidTestBadge">Android APK · Release-signed</span>
         <span data-i18n="androidTestNote">Offline release-signed APK (not a Play Store listing). Verify its .sha256 and pinned certificate fingerprint before sideloading, or use the LAN PWA.</span>
-        <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a>
+        <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a>
       </div>
     </div>
 
@@ -595,9 +595,9 @@ footer a { color: var(--muted); }
       <div class="onboard-top">
         <div>
           <h2 data-i18n="desktopStartTitle">Install for your system, then confirm it is running</h2>
-          <p class="onboard-sub" data-i18n="desktopStartSub">Pick your OS to download Magpie-Rust Desktop v0.6.0 or use the CLI. Verify the gateway locally before connecting clients.</p>
+          <p class="onboard-sub" data-i18n="desktopStartSub">Pick your OS to download Magpie-Rust Desktop v0.7.0 or use the CLI. Verify the gateway locally before connecting clients.</p>
         </div>
-        <span class="badge" id="os-detected-badge">v0.6.0</span>
+        <span class="badge" id="os-detected-badge">v0.7.0</span>
       </div>
 
       <div class="os-row" role="group" aria-label="Operating system">
@@ -607,7 +607,7 @@ footer a { color: var(--muted); }
       </div>
 
       <div class="cta-row">
-        <a class="btn primary" id="os-download-btn" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-desktop-macos-arm64.dmg">Download Desktop v0.6.0</a>
+        <a class="btn primary" id="os-download-btn" data-dl-primary href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-desktop-macos-arm64.dmg">Download Desktop v0.7.0</a>
         <a class="btn subtle" href="#live-demo" data-i18n="tryDemoCta">Try Pause &amp; Resume demo</a>
         <a class="btn subtle" href="https://github.com/wnzai/magpie-rust">GitHub ↗</a>
       </div>
@@ -652,7 +652,7 @@ footer a { color: var(--muted); }
       <div>
         <p>macOS arm64 (.dmg) · Windows x64 (.msi, .exe) · Linux x64 (.AppImage, .deb)</p>
         <p><span data-i18n="artifacts">The installers are unsigned. macOS Gatekeeper and Windows SmartScreen may show warnings.</span></p>
-        <a class="btn" href="https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0">Magpie-Rust Desktop v0.6.0 ↗</a>
+        <a class="btn" href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0">Magpie-Rust Desktop v0.7.0 ↗</a>
       </div>
       <a href="app-wizard-light.png"><img src="app-wizard-light.png" data-alt="wizardTitle" alt="Set up Magpie-Rust"></a>
     </div>
@@ -698,8 +698,8 @@ footer a { color: var(--muted); }
     <div class="two">
       <div>
         <h3>Linux x86_64 · macOS arm64</h3>
-        <p><span data-i18n="installer">The installer checks v0.6.0 against .sha256 and installs it in ~/.local/bin.</span></p>
-        <pre><code>curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.6.0/scripts/install.sh | sh -s -- v0.6.0
+        <p><span data-i18n="installer">The installer checks v0.7.0 against .sha256 and installs it in ~/.local/bin.</span></p>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.7.0/scripts/install.sh | sh -s -- v0.7.0
 magpie-rust provider add anthropic --api-key-env ANTHROPIC_API_KEY
 magpie-rust provider add deepseek --api-key-env DEEPSEEK_API_KEY
 magpie-rust claude deepseek/deepseek-v4
@@ -708,7 +708,7 @@ magpie-rust up &amp;&amp; claude</code></pre>
       </div>
       <div>
         <h3>Windows x86_64</h3>
-        <p><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.6.0"><span data-i18n="release">Releases</span></a> · <span data-i18n="windows">Download the ZIP and .sha256, then verify with Get-FileHash.</span></p>
+        <p><a href="https://github.com/wnzai/magpie-rust/releases/tag/v0.7.0"><span data-i18n="release">Releases</span></a> · <span data-i18n="windows">Download the ZIP and .sha256, then verify with Get-FileHash.</span></p>
         <h3><span data-i18n="source">Build from source with stable Rust and Cargo</span></h3>
         <pre><code>cargo build --release --locked
 ./target/release/magpie-rust --version</code></pre>
@@ -750,6 +750,7 @@ magpie-rust serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
           <tr><td><code>--anthropic-api-key</code></td><td><code>KESTREL_ANTHROPIC_API_KEY</code></td><td data-i18n="cliKeyOnly">unset (CLI/env only)</td></tr>
           <tr><td><code>--openai-api-key</code></td><td><code>KESTREL_OPENAI_API_KEY</code></td><td data-i18n="cliKeyOnly">unset (CLI/env only)</td></tr>
           <tr><td><code>--shared-idempotency</code></td><td><code>KESTREL_SHARED_IDEMPOTENCY</code></td><td><code>false</code></td></tr>
+          <tr><td><code>--failover-on-5xx</code></td><td><code>KESTREL_FAILOVER_ON_5XX</code></td><td><code>false</code></td></tr>
           <tr><td><code>--listen</code></td><td><code>KESTREL_LISTEN</code></td><td><code>127.0.0.1:8787</code></td></tr>
           <tr><td><code>--upstream</code></td><td><code>KESTREL_UPSTREAM</code></td><td data-i18n="required">required</td></tr>
           <tr><td><code>--max-request-bytes</code></td><td><code>KESTREL_MAX_REQUEST_BYTES</code></td><td>1,048,576</td></tr>
@@ -765,11 +766,11 @@ magpie-rust serve --max-task-requests 16 --duplicate-window-ms 2000</code></pre>
 
   <section id="companion" class="card" style="display:flex;align-items:center;justify-content:space-around;gap:2rem;flex-wrap:wrap">
     <div style="max-width:29rem">
-      <h2>Magpie-Rust Companion · v0.6.0</h2>
+      <h2>Magpie-Rust Companion · v0.7.0</h2>
       <p style="margin-bottom:.75rem" data-i18n="companion">Bidirectional Chat ↔ Messages and stateless Responses bridges, SSE checks, safe 503 failover, tray controls and a LAN companion. Offline mode keeps the interface only.</p>
       <p style="margin-bottom:.85rem"><span class="badge warn" data-i18n="androidTestBadge">Android APK · Release-signed</span></p>
       <p style="margin-bottom:.85rem" data-i18n="androidTestNote">Offline release-signed APK (not a Play Store listing). Verify its .sha256 and pinned certificate fingerprint before sideloading, or use the LAN PWA.</p>
-      <p><a href="https://github.com/wnzai/magpie-rust/blob/main/docs/releases/v0.6.0.md">HTTPS · QR · PWA →</a> · <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.6.0/kestrel-android-v0.6.0-vc9-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a></p>
+      <p><a href="https://github.com/wnzai/magpie-rust/blob/main/docs/releases/v0.7.0.md">HTTPS · QR · PWA →</a> · <a href="https://github.com/wnzai/magpie-rust/releases/download/v0.7.0/magpie-rust-android-v0.7.0-vc10-release.apk" data-i18n="androidTestLink">Download Android APK ↗</a></p>
     </div>
     <picture><source media="(prefers-color-scheme: dark)" srcset="phone-dark.png">
       <img src="phone-light.png" width="234" height="506" style="border-radius:20px" alt="Magpie-Rust Companion · mock.local">

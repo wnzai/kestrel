@@ -94,7 +94,7 @@ jobs:
       - name: Upload bundles
         uses: actions/upload-artifact@v4
         with:
-          name: kestrel-desktop-${{ matrix.name }}
+          name: magpie-rust-desktop-${{ matrix.name }}
           path: |
             app/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
             app/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi

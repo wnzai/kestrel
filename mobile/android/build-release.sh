@@ -53,7 +53,7 @@ javac --release 8 -classpath "$api" -d "$work" Main.java
 "$tools/zipalign" -f 4 "$work/base.apk" "$work/aligned.apk"
 
 mkdir -p "$OUT_DIR"
-apk="$OUT_DIR/kestrel-android-v${version_name}-vc${version_code}-release.apk"
+apk="$OUT_DIR/magpie-rust-android-v${version_name}-vc${version_code}-release.apk"
 
 sign_args=(
   sign

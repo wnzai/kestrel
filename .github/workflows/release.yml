@@ -117,7 +117,7 @@ jobs:
               subprocess.run([executable, "serve", "--help"], check=True)
               entries[name] = executable
 
-          archive = Path("dist", f"{os.environ['PLATFORM']}.{extension}")
+          archive = Path("dist", f"magpie-rust-{os.environ['PLATFORM']}.{extension}")
           archive.parent.mkdir()
           if extension == "zip":
               with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
@@ -131,7 +131,7 @@ jobs:
           archive.with_suffix(archive.suffix + ".sha256").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: kestrel-${{ matrix.target }}
+          name: magpie-rust-${{ matrix.target }}
           path: dist/
           if-no-files-found: error
 
@@ -149,7 +149,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
-          pattern: kestrel-*
+          pattern: magpie-rust-*
           merge-multiple: true
       - name: Verify and publish release assets
         working-directory: dist
@@ -159,7 +159,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob globstar
-          assets=(linux-x86_64.tar.gz macos-arm64.tar.gz windows-x86_64.zip)
+          assets=(magpie-rust-linux-x86_64.tar.gz magpie-rust-macos-arm64.tar.gz magpie-rust-windows-x86_64.zip)
           for archive in "${assets[@]}"; do
             sha256sum --strict --check "$archive.sha256"
             assets+=("$archive.sha256")
@@ -176,14 +176,14 @@ jobs:
             mv -- "$1" "$name"
             assets+=("$name")
           }
-          stage kestrel-desktop-macos-arm64.dmg **/*.dmg
-          stage kestrel-desktop-windows-x64.msi **/*.msi
-          stage kestrel-desktop-windows-x64.exe **/*.exe
-          stage kestrel-desktop-linux-x64.AppImage **/*.AppImage
-          stage kestrel-desktop-linux-x64.deb **/*.deb
+          stage magpie-rust-desktop-macos-arm64.dmg **/*.dmg
+          stage magpie-rust-desktop-windows-x64.msi **/*.msi
+          stage magpie-rust-desktop-windows-x64.exe **/*.exe
+          stage magpie-rust-desktop-linux-x64.AppImage **/*.AppImage
+          stage magpie-rust-desktop-linux-x64.deb **/*.deb
 
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           sha256sum --strict --check SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Kestrel $GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Magpie-Rust $GITHUB_REF_NAME" \
             --notes-file "../docs/releases/$GITHUB_REF_NAME.md"

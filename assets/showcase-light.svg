@@ -101,5 +101,5 @@
   <rect x="904" y="522" width="236" height="48" rx="24" fill="#0A0A0A"/>
   <circle cx="934" cy="546" r="13" fill="#EF4444"/><text x="934" y="550" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif" font-size="9" font-weight="800" fill="#FFFFFF">II</text>
   <text x="956" y="551" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif" font-size="14" font-weight="600" fill="#FFFFFF">Phone kill-switch · 503</text>
-  <text x="60" y="604" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6B7280">3.90 MiB binary · 3.8 MiB idle RAM · +61 µs p50 · no telemetry · 127.0.0.1 only</text>
+  <text x="60" y="604" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6B7280">4.7 MiB binary · 3.8 MiB idle RAM · +61 µs p50 · no telemetry · 127.0.0.1 only</text>
 </svg>

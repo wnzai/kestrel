@@ -20,8 +20,8 @@ The pinned SHA-256 digest is stored in [`release-cert.sha256`](release-cert.sha2
 Users can independently verify any downloaded APK:
 
 ```sh
-apksigner verify --verbose --print-certs kestrel-android-v0.6.0-vc9-release.apk
-shasum -a 256 -c kestrel-android-v0.6.0-vc9-release.apk.sha256
+apksigner verify --verbose --print-certs magpie-rust-android-v0.7.0-vc10-release.apk
+shasum -a 256 -c magpie-rust-android-v0.7.0-vc10-release.apk.sha256
 ```
 
 ## Offline Local Build & Sign Workflow
@@ -43,8 +43,8 @@ bash mobile/android/build-release.sh
 ```
 
 Outputs (gitignored under `mobile/android/dist/`):
-- `kestrel-android-v<versionName>-vc<versionCode>-release.apk`
-- `kestrel-android-v<versionName>-vc<versionCode>-release.apk.sha256`
+- `magpie-rust-android-v<versionName>-vc<versionCode>-release.apk`
+- `magpie-rust-android-v<versionName>-vc<versionCode>-release.apk.sha256`
 
 ## Version Upgrades
 

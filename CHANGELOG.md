@@ -5,11 +5,27 @@ All notable changes to Kestrel are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
+### Added
+
+- Pure-Rust `magpie-rust` CLI binary (with `kestrel` preserved as a backward-compatible alias): named multi-provider pools (`provider add/list/show/remove`), failover and weighted round-robin routing groups (`group add/list/remove`), direct agent binding shortcuts (`claude|codex|opencode|gemini <provider/model | group/name>`), scene profiles (`save` / `use` / `profile`), and a persisted usage/429/503/failover ledger (`quota`).
+- Explicit `--failover-on-5xx` (`KESTREL_FAILOVER_ON_5XX`) opt-in flag for unkeyed group 5xx failover, plus visible `x-magpie-skipped-targets` and `x-magpie-failover-skipped` diagnostic headers and `candidate_skipped` / `failover_blocked` stderr events.
+- Offline release-signed Android Companion APK (`magpie-rust-android-v0.7.0-vc10-release.apk` + `.sha256`, `versionCode=10`, `versionName=0.7.0`).
+
+### Fixed
+
+- **Real Claude Code `?beta=true` group routing bypass** (#13): provider/group dispatch now matches on URL path only and forwards query strings verbatim on same-protocol routes (previously `/v1/messages?beta=true` bypassed pools and hit default upstream with `model: "group/..."`).
+- **Real Claude Code & Codex CLI 0.179.0 cross-protocol bridging and silent backup drops** (#13): Messages → Chat now accepts array `system`, `cache_control`, `metadata`, `context_management`, `output_config`, `top_k`, `tool_result` arrays/mixed blocks, empty `tools`, and maps `thinking` / `output_config.effort` → `reasoning_effort`; Responses → Messages now maps `reasoning.effort` → Anthropic `thinking`, degrades `include: ["reasoning.encrypted_content"]`, `text.verbosity`, `prompt_cache_key`, `client_metadata`, and prior `reasoning` items, and skips Anthropic `thinking` blocks in JSON/SSE with contiguous `output_index`. Skipped backups are now logged (`candidate_skipped`) and surfaced in `x-magpie-skipped-targets` / `x-magpie-failover-skipped` headers.
+- **Unkeyed group 5xx POST replay** (#13): group POST failover now switches automatically by default only on guaranteed-unprocessed failures (`connect_failed`, HTTP `429`, `402`/`422` quota exhausted); ambiguous `500`/`502`/`503`/`504` and read timeouts require `--shared-idempotency` + `Idempotency-Key` or explicit `--failover-on-5xx`.
+- Hardened client config JSON patching for empty/whitespace-only files (#13).
+
 ### Changed
 
-- Desktop dashboard redesigned in a white / cool-black theme and wired to the PR #10 `/api/status` fields: agent routes (Claude Code, Codex, OpenCode, Gemini CLI), provider pool with 429/503 counts, failover groups, profiles, usage ledger and phone breaker state.
+- Desktop dashboard redesigned in a white / cool-black theme and wired to the `/api/status` pool fields: agent routes (Claude Code, Codex, OpenCode, Gemini CLI), provider pool with 429/503 counts, failover groups, profiles, usage ledger and phone breaker state.
 - Website rebuilt as a white / cool-black page with a manual theme toggle and an interactive stage: a macOS window (agent → `provider/model`, group 429 failover, profile switch, quota bars) next to an iPhone with the PAUSE button and four scene buttons.
-- New light/dark showcase SVGs, demo GIFs, desktop and site screenshots; all 8 READMEs now use `magpie-rust` commands (`provider add`, `group add`, `claude <target>`, `save`/`use`, `quota`).
+- Release title and primary asset naming migrated to `Magpie-Rust v0.7.0` (`magpie-rust-*` CLI archives, desktop installers, and Android APK), while keeping `kestrel` inside CLI archives and `scripts/install.sh` backward-compatible with older tags.
+- Refined all 8 language READMEs and the GitHub Pages site to `v0.7.0` with verified binary size (`4.7 MiB`) and 60 passing Rust tests.
 
 ## [0.6.0] - 2026-12-22
 
@@ -141,8 +157,9 @@ All notable changes to Kestrel are recorded here. The format follows
 - CLI archives for three platforms, checksums, shell installer, Docker
   Compose, deployment documentation and a static website.
 
-[Unreleased]: https://github.com/wnzai/kestrel/compare/v0.6.0...HEAD
-[0.6.0]: https://github.com/wnzai/kestrel/compare/v0.5.1...v0.6.0
+[Unreleased]: https://github.com/wnzai/magpie-rust/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/wnzai/magpie-rust/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/wnzai/magpie-rust/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/wnzai/kestrel/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/wnzai/kestrel/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/wnzai/kestrel/compare/v0.4.0...v0.4.1
