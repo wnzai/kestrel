@@ -1,7 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
   <title id="t">Magpie-Rust (16-32 px)</title>
-  <rect width="256" height="256" rx="56" fill="#FFFFFF"/><g fill="none" stroke-width="32" stroke-linecap="butt" stroke-linejoin="miter">
- <path d="M112 128 L80 80 L16 80" stroke="#0B0B0E"/>
- <path d="M112 128 L80 176 L16 176" stroke="#0B0B0E"/>
- <path d="M120 128 L16 128" stroke="#F74C00"/></g><path d="M96 136 C96 92 128 64 168 64 C200 64 220 84 222 112 L248 128 L220 140 C212 176 184 200 148 200 C116 200 96 172 96 136 Z" fill="#0B0B0E"/><path d="M128 152 L208 140 C200 168 180 184 152 184 C140 184 132 172 128 152 Z" fill="#FFFFFF"/>
+  <rect width="256" height="256" rx="56" fill="#FFFFFF"/><path d="M121.6 112.0 L144.0 89.6 L201.6 147.2 L179.2 169.6 Z" fill="#0B0B0E"/><path d="M182.4 147.2 L230.4 195.2" stroke="#F74C00" stroke-width="30.4" stroke-linecap="butt"/><path d="M57.6 38.4 L102.4 48.0 L144.0 89.6 L150.4 134.4 L118.4 160.0 L67.2 156.8 L32.0 124.8 L28.8 73.6 Z" fill="#0B0B0E"/><path d="M44.8 16.0 L80.0 12.8 L102.4 35.2 L102.4 70.4 L80.0 92.8 L44.8 92.8 L25.6 70.4 L25.6 35.2 Z" fill="#0B0B0E"/><path d="M28.8 38.4 L0.0 54.4 L28.8 70.4 Z" fill="#0B0B0E"/><path d="M48.0 112.0 L144.0 112.0 L144.0 128.0 L128.0 144.0 L64.0 144.0 L48.0 128.0 Z" fill="#FFFFFF"/>
 </svg>

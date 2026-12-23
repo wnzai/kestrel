@@ -41,9 +41,8 @@ ico[2].save(f'{OUT}/favicon.ico', format='ICO', sizes=[(16, 16), (32, 32), (48, 
 
 # --- macOS menu-bar template: black + alpha, belly knocked out ---
 def template(px):
-    # small art bbox is x 16..248, y 64..200; center it in a square
-    art = primary('#000000', '#FFFFFF', acc='#000000', small=True)
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 12 240 240">{art}</svg>'
+    art = primary('#000000', '#FFFFFF', acc='#000000', small=True, margin=4)
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">{art}</svg>'
     im = png(svg, px)
     out = Image.new('RGBA', im.size, (0, 0, 0, 0))
     pix = []
@@ -56,12 +55,17 @@ template(22).save(f'{OUT}/tray-template.png', optimize=True)
 template(44).save(f'{OUT}/tray-template@2x.png', optimize=True)
 
 # --- Android adaptive icon (432 px = 108 dp @ xxxhdpi, safe zone = 66 dp circle) ---
-fg_art = primary(INK, WHITE)          # full-detail art, bbox ~ x34..238, y78..182
-cx, cy = 136, 130                     # art center
-# art half-diagonal ~114 units; safe-zone radius is 33 dp -> 33/114 ~= 0.29
-scale = 0.29
-fg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">'
-      f'<g transform="translate(54 54) scale({scale}) translate({-cx} {-cy})">{fg_art}</g></svg>')
+# Scale the art so its farthest drawn pixel sits on the 66 dp safe-zone circle
+# (radius 33 dp around the 54 dp center), measured from a test render.
+fg_art = primary(INK, WHITE)
+def _fg(scale):
+    off = 54 - 128 * scale
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">'
+            f'<g transform="translate({off:.3f} {off:.3f}) scale({scale:.5f})">{fg_art}</g></svg>')
+import math
+probe = png(_fg(60 / 256), 432).getchannel('A')
+rmax = max(math.hypot(x - 216, y - 216) for y in range(0, 432, 2) for x in range(0, 432, 2) if probe.getpixel((x, y)) > 0)
+fg = _fg(60 / 256 * 130 / rmax)   # 130 px of the 132 px safe radius, small cushion
 png(fg, 432).save(f'{OUT}/android-foreground.png', optimize=True)
 Image.new('RGBA', (432, 432), WHITE).save(f'{OUT}/android-background.png', optimize=True)
 open(f'{OUT}/android-foreground.svg', 'w').write(svg_doc(fg[fg.index('<g'):fg.rindex('</svg>')], '0 0 108 108', TITLE + ' adaptive foreground', 108, 108))
@@ -72,12 +76,12 @@ def lockup(dark, fn=primary):
     fs = 52
     d, tw, cap = build_text.text_path('Magpie-Rust', fs, 'InterDisplay-SemiBold')
     desc = 0.24 * fs                           # Inter descender depth for g/p
-    s = 0.56; ax, ay = 30, 76                  # bird art trim box x30..242, y76..186
-    art_w = (242 - ax) * s; art_h = (186 - ay) * s
-    pad = 10; gap = 20
+    s = 0.34                                   # 256-unit art square -> 87 px
+    art_w = art_h = 256 * s
+    pad = 6; gap = 16
     base = pad + art_h / 2 + cap / 2           # cap-height centered on the bird
     H = round(max(pad + art_h + pad, base + desc + pad)); W = round(pad + art_w + gap + tw + pad)
-    inner = (f'<g transform="translate({pad} {pad}) scale({s}) translate({-ax} {-ay})">{fn(ink, paper)}</g>\n'
+    inner = (f'<g transform="translate({pad} {pad}) scale({s})">{fn(ink, paper, margin=0)}</g>\n'
              f'  <path transform="translate({pad + art_w + gap:.2f} {base:.2f})" d="{d}" fill="{ink}"/>')
     return svg_doc(inner, f'0 0 {W} {H}', TITLE, W, H), W, H
 for dark in (False, True):

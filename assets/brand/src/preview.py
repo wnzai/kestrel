@@ -21,16 +21,17 @@ panel_w = sum(SIZES) + GAP * (len(SIZES) - 1) + M * 2
 row_h = 256 + 100
 W = panel_w * 2
 HEAD = 70
-H = HEAD + 90 + row_h * 2 + 400
+FAV_H = 300
+H = HEAD + 90 + row_h * 2 + 400 + FAV_H
 img = Image.new('RGBA', (W, H), '#FFFFFF')
 img.alpha_composite(Image.new('RGBA', (panel_w, H - HEAD), '#0B0B0E'), (panel_w, HEAD))
 img.alpha_composite(Image.new('RGBA', (W, HEAD), '#F2F2F4'), (0, 0))
-img.alpha_composite(label('Magpie-Rust brand mark. Primary and alternate at 16 / 32 / 88 / 256 px, then a README-top mock.', 22, INK, 'Inter-SemiBold'), (M, 20))
+img.alpha_composite(label('Magpie-Rust brand mark. Primary and alternate at 16 / 32 / 88 / 256 px, README-top mock, favicon line-up.', 22, INK, 'Inter-SemiBold'), (M, 20))
 for col, dark in enumerate((False, True)):
     fg = WHITE if dark else INK; sub = '#8A8A93' if dark else '#6B6B72'
     x0 = col * panel_w + M
     img.alpha_composite(label('On dark  #0B0B0E' if dark else 'On light  #FFFFFF', 18, sub), (x0, HEAD + 24))
-    for r, (name, fn) in enumerate((('Primary: router-tail magpie', primary), ('Alternate: perched magpie, forked tail', backup))):
+    for r, (name, fn) in enumerate((('Primary: faceted magpie, three-strand tail', primary), ('Alternate: soft-geometry magpie, same tail', backup))):
         y0 = HEAD + 70 + r * row_h
         img.alpha_composite(label(name, 20, fg, 'Inter-SemiBold'), (x0, y0))
         x = x0
@@ -46,7 +47,7 @@ for col, dark in enumerate((False, True)):
     fg = WHITE if dark else INK; sub = '#8A8A93' if dark else '#57606A'; link = '#4493F8' if dark else '#0969DA'
     rule = '#30363D' if dark else '#D0D7DE'
     cx = col * panel_w + panel_w // 2
-    img.alpha_composite(Image.new('RGBA', (panel_w, H - y0), '#0D1117' if dark else '#FFFFFF'), (col * panel_w, y0))
+    img.alpha_composite(Image.new('RGBA', (panel_w, H - FAV_H - y0), '#0D1117' if dark else '#FFFFFF'), (col * panel_w, y0))
     img.alpha_composite(label('README top on GitHub ' + ('dark #0D1117' if dark else 'light #FFFFFF') + ' (mock)', 16, sub), (col * panel_w + M, y0))
     y = y0 + 50
     bar_parts = [('English', fg, 'Inter-SemiBold')] + [(t, link, 'Inter-Medium') for t in ('简体中文', '繁體中文', '日本語', '한국어', 'Español', 'Deutsch', 'Français')]
@@ -69,6 +70,42 @@ for col, dark in enumerate((False, True)):
     img.alpha_composite(tag, (cx - tag.width // 2, y)); y += tag.height + 4
     tag2 = label('429 auto-failover, anti-loop budgets, phone kill-switch.', 16, sub)
     img.alpha_composite(tag2, (cx - tag2.width // 2, y))
+
+# Favicon line-up: our 16/32 px marks next to favicons of well-known projects, in a
+# browser-tab strip at 1x and the same strip at 2x (32 px). Reference favicons are read
+# from FAVICON_DIR at build time and are not committed.
+FAV_DIR = os.environ.get('FAVICON_DIR', 'favicons')
+REFS = [('GitHub', 'github.com.ico'), ('Rust', 'rust.png'), ('Node.js', 'nodejs.org.ico'), ('Python', 'www.python.org.ico'),
+        ('Deno', 'deno.com.ico'), ('Vite', 'vite.svg'), ('Tauri', 'tauri.app.ico'), ('React', 'react.dev.ico')]
+def ref_icon(path, s):
+    if path.endswith('.svg'):
+        return png(open(path).read(), s)
+    im = Image.open(path)
+    if path.endswith('.ico') and hasattr(im, 'ico'):
+        best = min(im.ico.sizes(), key=lambda z: (z[0] < s, abs(z[0] - s)))
+        im = im.ico.getimage(best)
+    return im.convert('RGBA').resize((s, s), Image.LANCZOS)
+def own_icon(fn, s, dark=False): return png(tile(fn, dark, True), s)
+y0 = H - FAV_H
+img.alpha_composite(Image.new('RGBA', (W, FAV_H), '#F2F2F4'), (0, y0))
+img.alpha_composite(label('Favicon line-up: ours (first two) next to common project favicons, browser-tab strip at 16 px (top) and 32 px (bottom)', 16, '#57606A'), (M, y0 + 14))
+items = [('Magpie-Rust', lambda s: own_icon(primary, s)), ('Alt', lambda s: own_icon(backup, s))]
+for name, f in REFS:
+    p = os.path.join(FAV_DIR, f)
+    if os.path.exists(p): items.append((name, lambda s, p=p: ref_icon(p, s)))
+y = y0 + 50
+for s, fs, tab_h in ((16, 12, 30), (32, 18, 50)):
+    x = M
+    for name, f in items:
+        t = label(name, fs, '#1F2328', 'Inter-Medium')
+        tw = s + 8 + t.width + 22
+        if x + tw > W - M:
+            x = M; y += tab_h + 8
+        img.alpha_composite(Image.new('RGBA', (tw, tab_h), '#FFFFFF'), (x, y))
+        img.alpha_composite(f(s), (x + 10, y + (tab_h - s) // 2))
+        img.alpha_composite(t, (x + 10 + s + 6, y + (tab_h - t.height) // 2 + 1))
+        x += tw + 6
+    y += tab_h + 24
 out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'preview.png')
 img.convert('RGB').save(out, optimize=True)
 print(img.size)
