@@ -5,10 +5,15 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.*;
 import java.io.*;
 import java.net.*;
@@ -22,6 +27,7 @@ import org.json.JSONObject;
  * with zero user/device data, strict 3 s timeout, 24 h cooldown, and never auto-install.
  */
 public class Main extends Activity {
+    private static final int SURFACE_BG = Color.rgb(244, 246, 243);
     private static final String UPDATE_PREFS = "magpie_update_prefs";
     private static final String PREF_AUTO_CHECK = "auto_check";
     private static final String PREF_LAST_CHECK = "last_check_ms";
@@ -81,10 +87,12 @@ public class Main extends Activity {
         super.onCreate(saved);
         appVersion = resolveAppVersion();
         ScrollView screen = new ScrollView(this);
+        screen.setFillViewport(true);
+        screen.setBackgroundColor(SURFACE_BG);
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(22),dp(46),dp(22),dp(42));
-        panel.setBackgroundColor(Color.rgb(244,246,243));
+        panel.setBackgroundColor(SURFACE_BG);
         screen.addView(panel);
         label("Magpie-Rust Companion v" + appVersion,24);
 
@@ -156,9 +164,73 @@ public class Main extends Activity {
 
         updateStatus = label("Updates: v" + appVersion + " · GitHub stable releases only (no silent install)", 13);
         setContentView(screen);
+        applySystemBarsAndInsets(screen);
         sync();
         renderCachedUpdate();
         maybeAutoCheckUpdate();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyLightSystemBars();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyLightSystemBars() {
+        Window window = getWindow();
+        if (window == null) return;
+        View decor = window.getDecorView();
+        decor.setBackgroundColor(SURFACE_BG);
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            window.setStatusBarColor(SURFACE_BG);
+            window.setNavigationBarColor(SURFACE_BG);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(mask, mask);
+            }
+        } else {
+            int flags = decor.getSystemUiVisibility()
+                | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(flags);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applySystemBarsAndInsets(ScrollView screen) {
+        applyLightSystemBars();
+        screen.setOnApplyWindowInsetsListener((v, insets) -> {
+            int topInset, bottomInset, leftInset, rightInset;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                );
+                topInset = bars.top;
+                bottomInset = bars.bottom;
+                leftInset = bars.left;
+                rightInset = bars.right;
+            } else {
+                topInset = insets.getSystemWindowInsetTop();
+                bottomInset = insets.getSystemWindowInsetBottom();
+                leftInset = insets.getSystemWindowInsetLeft();
+                rightInset = insets.getSystemWindowInsetRight();
+            }
+            panel.setPadding(
+                dp(22) + leftInset,
+                dp(18) + topInset,
+                dp(22) + rightInset,
+                dp(24) + bottomInset
+            );
+            return insets;
+        });
+        screen.requestApplyInsets();
     }
 
     private void renderCachedUpdate() {
