@@ -806,93 +806,93 @@ footer a:hover { color: var(--text); }
           </tr>
           <tr>
             <td data-i18n="cmpBin">CLI binary (macOS arm64)</td>
-            <td class="col-ours"><span class="ok-mark">✓</span><strong>5.5 MiB</strong> single Rust binary (20× smaller)</td>
-            <td class="dim">111.1 MiB Go binary (v0.1.7254)</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpBinOurs"><strong>5.5 MiB</strong> single Rust binary (20× smaller)</span></td>
+            <td class="dim" data-i18n="cmpBinMagpie">111.1 MiB Go binary (v0.1.7254)</td>
             <td class="dim">—</td>
           </tr>
           <tr>
             <td data-i18n="cmpDmg">Desktop installer (macOS)</td>
-            <td class="col-ours"><span class="ok-mark">✓</span><strong>6.1 MiB</strong> Tauri 2 DMG (7.4× smaller)</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpDmgOurs"><strong>6.1 MiB</strong> Tauri 2 DMG (7.4× smaller)</span></td>
             <td class="dim">44.5 MiB DMG (v0.1.7254)</td>
             <td class="dim">—</td>
           </tr>
           <tr>
             <td data-i18n="cmpRam">Idle / loaded RAM</td>
-            <td class="col-ours"><span class="ok-mark">✓</span><strong>4.6 MiB</strong> idle · 5.6 MiB post-load</td>
-            <td class="dim">Go runtime + GUI shell</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpRamOurs"><strong>4.6 MiB</strong> idle · 5.6 MiB post-load</span></td>
+            <td class="dim" data-i18n="cmpRamMagpie">Go runtime + GUI shell</td>
             <td class="dim">—</td>
           </tr>
           <tr>
             <td data-i18n="cmpLat">Added p50 latency</td>
             <td class="col-ours"><span class="ok-mark">✓</span><strong>+61 µs</strong> JSON · +91 µs SSE</td>
-            <td class="dim">Local Go proxy hop</td>
+            <td class="dim" data-i18n="cmpLatMagpie">Local Go proxy hop</td>
             <td class="dim">0 µs</td>
           </tr>
           <tr>
             <td data-i18n="cmpCli">Magpie-style CLI commands</td>
             <td class="col-ours"><span class="ok-mark">✓</span><code>claude</code>/<code>codex</code>/<code>opencode</code>/<code>gemini</code>, <code>group</code>, <code>save</code>/<code>use</code>, <code>quota</code></td>
-            <td class="dim">Native</td>
-            <td class="dim"><span class="no-mark">✕</span>Hand-edit configs</td>
+            <td class="dim" data-i18n="cmpCliMagpie">Native</td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpCliDirect">Hand-edit configs</span></td>
           </tr>
           <tr>
             <td data-i18n="cmp429">429 &amp; cross-protocol failover</td>
-            <td class="col-ours"><span class="ok-mark">✓</span>Auto-hop + OpenAI ↔ Anthropic fail-closed bridge</td>
-            <td class="dim">Built-in</td>
-            <td class="dim"><span class="no-mark">✕</span>Agent stops on 429</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n="cmp429Ours">Auto-hop + OpenAI ↔ Anthropic fail-closed bridge</span></td>
+            <td class="dim" data-i18n="cmpBuiltin">Built-in</td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmp429Direct">Agent stops on 429</span></td>
           </tr>
           <tr>
             <td data-i18n="cmp5xx">5xx anti-double-billing</td>
-            <td class="col-ours"><span class="ok-mark">✓</span>Default-safe (opt-in <code>Idempotency-Key</code> / <code>--failover-on-5xx</code>)</td>
-            <td class="dim">Standard retry</td>
-            <td class="dim"><span class="no-mark">✕</span>Client-dependent</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmp5xxOurs">Default-safe (opt-in <code>Idempotency-Key</code> / <code>--failover-on-5xx</code>)</span></td>
+            <td class="dim" data-i18n="cmp5xxMagpie">Standard retry</td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmp5xxDirect">Client-dependent</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpLoop">Per-task anti-loop budgets</td>
-            <td class="col-ours"><span class="ok-mark">✓</span>Local <code>HTTP 400</code> + duplicate window block (<code>X-Magpie-Task-Id</code>)</td>
-            <td class="dim"><span class="no-mark">✕</span>Not built-in</td>
-            <td class="dim"><span class="no-mark">✕</span>Silent bill burn</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpLoopOurs">Local <code>HTTP 400</code> + duplicate window block (<code>X-Magpie-Task-Id</code>)</span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpNotBuiltin">Not built-in</span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpLoopDirect">Silent bill burn</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpPhone">Phone one-tap kill-switch</td>
-            <td class="col-ours"><span class="ok-mark">✓</span>LAN HTTPS PWA + 20.5 KiB signed APK → <code>HTTP 503</code></td>
-            <td class="dim"><span class="no-mark">✕</span>Not built-in</td>
-            <td class="dim"><span class="no-mark">✕</span>No remote cutoff</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpPhoneOurs">LAN HTTPS PWA + 20.5 KiB signed APK → <code>HTTP 503</code></span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpNotBuiltin">Not built-in</span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpPhoneDirect">No remote cutoff</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpRestore">Byte-exact config restore</td>
-            <td class="col-ours"><span class="ok-mark">✓</span>Lossless <code>.magpie-rust.bak</code> (auto-migrates legacy backups)</td>
-            <td class="dim">Config rewrite</td>
-            <td class="dim"><span class="no-mark">✕</span>Manual backup</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpRestoreOurs">Lossless <code>.magpie-rust.bak</code> (auto-migrates legacy backups)</span></td>
+            <td class="dim" data-i18n="cmpRestoreMagpie">Config rewrite</td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpRestoreDirect">Manual backup</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpPrivacy">In-memory privacy redaction</td>
-            <td class="col-ours"><span class="ok-mark">✓</span><code>magpie-rust privacy on</code> (stable placeholders, JSON/SSE/bridge, RAM-only)</td>
-            <td class="dim"><span class="ok-mark">✓</span>Built-in</td>
-            <td class="dim"><span class="no-mark">✕</span>Raw secrets sent</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpPrivacyOurs"><code>magpie-rust privacy on</code> (stable placeholders, JSON/SSE/bridge, RAM-only)</span></td>
+            <td class="dim"><span class="ok-mark">✓</span><span data-i18n="cmpBuiltin">Built-in</span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpPrivacyDirect">Raw secrets sent</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpCost">Cost tracking</td>
-            <td class="col-ours"><span class="ok-mark">✓</span>Built-in pricing table + <code>price set</code>, <code>quota</code> USD cost</td>
-            <td class="dim"><span class="ok-mark">✓</span>Built-in</td>
-            <td class="dim"><span class="no-mark">✕</span>Check dashboards</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpCostOurs">Built-in pricing table + <code>price set</code>, <code>quota</code> USD cost</span></td>
+            <td class="dim"><span class="ok-mark">✓</span><span data-i18n="cmpBuiltin">Built-in</span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpCostDirect">Check dashboards</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpUsage">Least-used (<code>usage</code>) routing</td>
             <td class="col-ours"><span class="ok-mark">✓</span><code>failover</code> / <code>round-robin</code> / <code>usage</code></td>
-            <td class="dim"><span class="ok-mark">✓</span>Built-in</td>
-            <td class="dim"><span class="no-mark">✕</span>Manual switching</td>
+            <td class="dim"><span class="ok-mark">✓</span><span data-i18n="cmpBuiltin">Built-in</span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpManualSwitch">Manual switching</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpShare">LAN sharing + per-caller quotas</td>
-            <td class="col-ours"><span class="ok-mark">✓</span><code>share on</code> + <code>key add</code> (SHA-256 keys, daily/monthly caps → <code>429</code>, <code>/api/status</code> gated)</td>
-            <td class="dim"><span class="ok-mark">✓</span>Built-in</td>
-            <td class="dim"><span class="no-mark">✕</span>Share raw keys</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpShareOurs"><code>share on</code> + <code>key add</code> (SHA-256 keys, daily/monthly caps → <code>429</code>, <code>/api/status</code> gated)</span></td>
+            <td class="dim"><span class="ok-mark">✓</span><span data-i18n="cmpBuiltin">Built-in</span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpShareDirect">Share raw keys</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpPace"><code>pace</code> routing</td>
-            <td class="col-ours"><span class="ok-mark">✓</span><code>routing=pace</code> (<code>remaining_quota / time_to_reset</code> via <code>--quota-limit</code> &amp; <code>--quota-reset</code>)</td>
-            <td class="dim"><span class="ok-mark">✓</span>Built-in</td>
-            <td class="dim"><span class="no-mark">✕</span>Manual switching</td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpPaceOurs"><code>routing=pace</code> (<code>remaining_quota / time_to_reset</code> via <code>--quota-limit</code> &amp; <code>--quota-reset</code>)</span></td>
+            <td class="dim"><span class="ok-mark">✓</span><span data-i18n="cmpBuiltin">Built-in</span></td>
+            <td class="dim"><span class="no-mark">✕</span><span data-i18n="cmpManualSwitch">Manual switching</span></td>
           </tr>
           <tr>
             <td data-i18n="cmpWho">Who it’s for</td>
