@@ -1,4 +1,15 @@
-use std::{fs, net::TcpListener, process::Command, sync::mpsc, time::Duration};
+use std::{
+    fs,
+    net::TcpListener,
+    process::Command,
+    sync::{Mutex, mpsc},
+    time::Duration,
+};
+
+/// Serializes ephemeral port reservation -> release -> bind sequences inside this
+/// test binary so sibling tests running in parallel cannot steal a just-freed
+/// port before `doctor` or `up` uses it.
+static PORT_ALLOC_LOCK: Mutex<()> = Mutex::new(());
 
 fn invoke(home: &tempfile::TempDir, args: &[&str], capture: bool, ok: bool) -> String {
     // Exercise std::process::Command::output itself. Its pipe reads must reach
@@ -56,12 +67,10 @@ fn custom_profile_roundtrip() {
 }
 #[test]
 fn managed_lifecycle() {
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let home = tempfile::tempdir().unwrap();
-    let addr = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    let listen_guard = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listen_guard.local_addr().unwrap().to_string();
     run(
         &home,
         &[
@@ -73,6 +82,7 @@ fn managed_lifecycle() {
         ],
         true,
     );
+    drop(listen_guard);
     run(&home, &["up"], true);
     assert!(run(&home, &["up"], true).contains("Already"));
     let status = || {
@@ -466,20 +476,24 @@ fn doctor_recognizes_managed_gateway_and_lists_all_enabled_providers() {
         }
     }
 
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let home = tempfile::tempdir().unwrap();
-    let listen = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    // Keep all three listeners bound simultaneously while choosing ports so the OS
+    // cannot immediately reuse a just-dropped ephemeral port for another socket in
+    // this test (e.g. giving `listen` and `good_listener` the exact same port).
     let good_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let good_url = format!("http://{}", good_listener.local_addr().unwrap());
-    let bad_port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let bad_url = format!("http://127.0.0.1:{bad_port}");
+    let good_addr = good_listener.local_addr().unwrap();
+    let listen_guard = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listen_addr = listen_guard.local_addr().unwrap();
+    let bad_guard = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bad_addr = bad_guard.local_addr().unwrap();
+    assert_ne!(listen_addr.port(), good_addr.port());
+    assert_ne!(listen_addr.port(), bad_addr.port());
+    assert_ne!(good_addr.port(), bad_addr.port());
+
+    let listen = listen_addr.to_string();
+    let good_url = format!("http://{good_addr}");
+    let bad_url = format!("http://{bad_addr}");
 
     let run_env = |args: &[&str]| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
@@ -541,6 +555,11 @@ fn doctor_recognizes_managed_gateway_and_lists_all_enabled_providers() {
         "routing=failover",
     ]);
     run_env(&["claude", "group/g"]);
+
+    // Release `listen_guard` and `bad_guard` only right before `doctor` so
+    // `listen` is genuinely free and `bad_url` refuses connections.
+    drop(listen_guard);
+    drop(bad_guard);
 
     // Before `up`: port is available and both enabled providers are checked.
     let before = run_env(&["doctor"]);
@@ -644,6 +663,8 @@ fn doctor_reports_external_port_conflict_and_other_home_gateway() {
         String::from_utf8(out.stdout).unwrap()
     };
 
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
     // 1. External non-magpie listener occupying the port -> must report ✗ already in use.
     let home_a = tempfile::tempdir().unwrap();
     let blocker = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -665,11 +686,8 @@ fn doctor_reports_external_port_conflict_and_other_home_gateway() {
     // 2. A gateway managed by a DIFFERENT home occupying the port -> must still report ✗.
     let home_other = tempfile::tempdir().unwrap();
     let home_self = tempfile::tempdir().unwrap();
-    let shared_addr = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    let shared_guard = TcpListener::bind("127.0.0.1:0").unwrap();
+    let shared_addr = shared_guard.local_addr().unwrap().to_string();
     run_in(
         home_other.path(),
         &shared_addr,
@@ -681,6 +699,7 @@ fn doctor_reports_external_port_conflict_and_other_home_gateway() {
             &shared_addr,
         ],
     );
+    drop(shared_guard);
     run_in(home_other.path(), &shared_addr, &["up"]);
     let _guard = DownGuard(home_other.path().to_path_buf(), shared_addr.clone());
 
