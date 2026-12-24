@@ -28,6 +28,8 @@
 
 **[🌐 公式サイト](https://wnzai.github.io/magpie-rust/?lang=ja)** · **[🕹️ ライブデモ](https://wnzai.github.io/magpie-rust/?lang=ja#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-android-v0.9.5-vc22-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
+**[インストール不要のデモ](https://wnzai.github.io/magpie-rust/#live-demo) · [初回起動と警告](docs/first-run.md)**
+
 ```sh
 brew install wnzai/tap/magpie-rust
 # または: curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.5/scripts/install.sh | sh -s -- v0.9.5
@@ -485,6 +487,10 @@ cargo fmt --check && cargo test --locked
 - **[Curtain](https://github.com/wnzai/curtain)** — Computer Use エージェントが Mac 画面で見ている内容を可視化・マスキング。
 - **[Parachute](https://github.com/wnzai/parachute)** — AI 送信前に機密テキストやスクリーンショットをローカルで自動マスキングし、隠しプロンプト注入を検出。
 - **[PortaPlug](https://github.com/wnzai/portaplug)** — OpenAI/Codex プラグインを Claude Code・Cursor・OpenCode でシームレスに実行。
+
+コミュニティ · [LINUX DO](https://linux.do/)
+
+[他のツール ↗](https://github.com/wnzai) · [PixelPatch](https://github.com/wnzai/pixelpatch) · [Kerf3D](https://github.com/wnzai/kerf3d)
 
 ## ⭐ Star History
 

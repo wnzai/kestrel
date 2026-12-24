@@ -28,6 +28,8 @@
 
 **[🌐 웹사이트](https://wnzai.github.io/magpie-rust/?lang=ko)** · **[🕹️ 라이브 데모](https://wnzai.github.io/magpie-rust/?lang=ko#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-android-v0.9.5-vc22-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
+**[설치 없이 체험](https://wnzai.github.io/magpie-rust/#live-demo) · [첫 실행 및 보안 경고](docs/first-run.md)**
+
 ```sh
 brew install wnzai/tap/magpie-rust
 # 또는: curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.5/scripts/install.sh | sh -s -- v0.9.5
@@ -485,6 +487,10 @@ cargo fmt --check && cargo test --locked
 - **[Curtain](https://github.com/wnzai/curtain)** — 컴퓨터 제어 에이전트가 Mac 화면에서 보는 내용을 확인하고 가리는 로컬 감사·마스킹 레이어.
 - **[Parachute](https://github.com/wnzai/parachute)** — AI 전송 전 민감 텍스트와 스크린샷을 로컬에서 자동 마스킹하고 숨겨진 프롬프트 인젝션을 탐지합니다.
 - **[PortaPlug](https://github.com/wnzai/portaplug)** — OpenAI/Codex 플러그인을 Claude Code, Cursor, OpenCode에서 매끄럽게 변환·실행합니다.
+
+커뮤니티 · [LINUX DO](https://linux.do/)
+
+[다른 도구 ↗](https://github.com/wnzai) · [PixelPatch](https://github.com/wnzai/pixelpatch) · [Kerf3D](https://github.com/wnzai/kerf3d)
 
 ## ⭐ Star History
 

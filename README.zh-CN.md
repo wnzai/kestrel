@@ -28,6 +28,9 @@
 
 **[🌐 官网](https://wnzai.github.io/magpie-rust/?lang=zh-CN)** · **[🕹️ 在线交互演示](https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-android-v0.9.5-vc22-release.apk)** · **[⭐ 点个 Star](https://github.com/wnzai/magpie-rust)**
 
+**[免安装体验](https://wnzai.github.io/magpie-rust/#live-demo) · [首次使用与系统拦截说明](docs/first-run.md#中文)**<br>
+macOS 未公证，Windows 未签名。受管设备可能禁止运行。
+
 ```sh
 brew install wnzai/tap/magpie-rust
 # 或：curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.5/scripts/install.sh | sh -s -- v0.9.5
@@ -117,11 +120,11 @@ magpie-rust up && magpie-rust doctor && magpie-rust quota
 | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/SHA256SUMS.txt) |
 
 > [!TIP]
-> **macOS 桌面端一键安装（校验 SHA-256、无浏览器隔离属性）：** `curl` 下载不带浏览器 quarantine 属性，`--desktop` 校验 `SHA256SUMS.txt` 后直接安装到 `/Applications`（或 `~/Applications`），并完整保留 `~/.config/magpie-rust` 配置：
+> **macOS 桌面安装** · 脚本核对 SHA-256 并保留已有配置。
 > ```sh
 > curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.5/scripts/install.sh | sh -s -- --desktop v0.9.5
 > ```
-> 如果从浏览器下载了 `.dmg`：安装包已做完整 ad-hoc 签名（`codesign --verify --deep --strict` 通过，未做 Apple 公证）。**macOS 15 及更新版本**需先双击尝试打开，再前往 **系统设置 → 隐私与安全性 → 仍要打开**（macOS 11–14 可右键 → 打开）。Windows `.msi`/`.exe` 未做 Authenticode 签名（请先校验 `SHA256SUMS.txt`，SmartScreen 提示时点 **更多信息 → 仍要运行**）。
+> [首次使用与系统拦截说明](docs/first-run.md#中文) · macOS (ad hoc) / Windows (unsigned)
 
 > [!TIP]
 > **各端检查更新与升级：** CLI 运行 `magpie-rust update`，桌面端打开 **设置 → 版本更新**，Android 熔断端点击 **Check for updates**。仅提醒稳定版、24 小时限频、3 秒超时离线不阻塞、不上传任何用户数据、绝不静默安装，升级保留全部配置。可通过 `magpie-rust update --auto off`、`MAGPIE_RUST_NO_UPDATE_CHECK=1` 或 GUI 开关随时关闭。老版本（`v0.9.2` 及以前）首次升级步骤见 [deployment.md](docs/deployment.md#upgrading-from-v092-or-earlier-first-time-upgrade)。
@@ -597,6 +600,10 @@ cargo fmt --check && cargo test --locked
 - **[Curtain](https://github.com/wnzai/curtain)** — 看清并遮蔽计算机操控 Agent 在你 Mac 屏幕上看到的内容（Skydive / Claude Computer Use 本地审计与打码防护层）。
 - **[Parachute](https://github.com/wnzai/parachute)** — 发给 AI 前在本地给隐私文本与截图自动打码，并扫描网页隐藏指令。
 - **[PortaPlug](https://github.com/wnzai/portaplug)** — 把 OpenAI/Codex 插件无缝转换并运行到 Claude Code / Cursor / OpenCode。
+
+社区友链 · [LINUX DO](https://linux.do/)
+
+[更多工具 ↗](https://github.com/wnzai) · [PixelPatch](https://github.com/wnzai/pixelpatch) · [Kerf3D](https://github.com/wnzai/kerf3d)
 
 ## ⭐ Star History
 

@@ -34,13 +34,14 @@ jobs:
             Linux) file="magpie-rust-linux-x86_64.tar.gz" ;;
           esac
           mkdir package
+          echo "$tag" > package/tag.txt
           gh release download "$tag" -p "$file" -p SHA256SUMS.txt -D package
           cd package
           awk -v f="$file" '$2==f {print}' SHA256SUMS.txt > selected.txt
           test "$(wc -l < selected.txt)" -eq 1
           if [[ "$RUNNER_OS" == macOS ]]; then shasum -a 256 -c selected.txt; else sha256sum -c selected.txt; fi
           case "$file" in
-            *.zip) unzip "$file" ;;
+            *.zip) python -m zipfile -e "$file" . ;;
             *) tar xzf "$file" ;;
           esac
       - name: Exercise the packaged binary
@@ -48,4 +49,28 @@ jobs:
         run: |
           exe=package/magpie-rust
           if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          if [[ "$RUNNER_OS" == Windows ]]; then python scripts/first-run.py "$exe"; exit $?; fi
           python3 scripts/first-run.py "$exe"
+      - name: Install Windows Desktop and check its bundled gateway
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $msi = 'magpie-rust-desktop-windows-x64.msi'
+          gh release download (Get-Content package/tag.txt) -p $msi
+          $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (!(Get-Content package/SHA256SUMS.txt).Contains("$hash  $msi")) { throw "MSI hash mismatch" }
+          (Get-AuthenticodeSignature $msi).Status
+          $path = (Resolve-Path $msi).Path
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$path`" /qn /norestart" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Install failed $($install.ExitCode)" }
+          try {
+            $dir = Join-Path $env:ProgramFiles 'Magpie-Rust Desktop'
+            Get-ChildItem $dir
+            python scripts/first-run.py (Join-Path $dir 'magpie-rust.exe')
+            if ($LASTEXITCODE -ne 0) { throw "Bundled gateway failed" }
+          } finally {
+            $remove = Start-Process msiexec.exe -ArgumentList "/x `"$path`" /qn /norestart" -Wait -PassThru
+            if ($remove.ExitCode -ne 0) { throw "Uninstall failed $($remove.ExitCode)" }
+          }

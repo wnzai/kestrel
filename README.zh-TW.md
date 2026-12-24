@@ -28,6 +28,8 @@
 
 **[🌐 官網](https://wnzai.github.io/magpie-rust/?lang=zh-TW)** · **[🕹️ 線上互動展示](https://wnzai.github.io/magpie-rust/?lang=zh-TW#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-android-v0.9.5-vc22-release.apk)** · **[⭐ 點個 Star](https://github.com/wnzai/magpie-rust)**
 
+**[免安裝體驗](https://wnzai.github.io/magpie-rust/#live-demo) · [首次使用與系統警告](docs/first-run.md#中文)**
+
 ```sh
 brew install wnzai/tap/magpie-rust
 # 或：curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.5/scripts/install.sh | sh -s -- v0.9.5
@@ -491,6 +493,10 @@ cargo fmt --check && cargo test --locked
 - **[Curtain](https://github.com/wnzai/curtain)** — 看清並遮蔽電腦操控 Agent 在你 Mac 螢幕上看到的內容（Skydive / Claude Computer Use 本機稽核與打碼防護層）。
 - **[Parachute](https://github.com/wnzai/parachute)** — 傳給 AI 前在本機為隱私文字與截圖自動打碼，並掃描網頁隱藏指令。
 - **[PortaPlug](https://github.com/wnzai/portaplug)** — 將 OpenAI/Codex 外掛無縫轉換並執行於 Claude Code / Cursor / OpenCode。
+
+社群友站 · [LINUX DO](https://linux.do/)
+
+[更多工具 ↗](https://github.com/wnzai) · [PixelPatch](https://github.com/wnzai/pixelpatch) · [Kerf3D](https://github.com/wnzai/kerf3d)
 
 ## ⭐ Star History
 
