@@ -1153,3 +1153,226 @@ fn up_recovers_from_stale_pid_lease_after_sigkill() {
     run_env(&["down"]);
     assert!(!pid_file.exists());
 }
+
+#[test]
+fn connect_profile_use_and_disconnect_preserve_permissions_for_all_clients() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+
+    let codex_cfg = root.join(".codex/config.toml");
+    let claude_cfg = root.join(".claude/settings.json");
+    let opencode_cfg = root.join(".config/opencode/opencode.json");
+    let gemini_cfg = root.join(".gemini/settings.json");
+    let gemini_env = root.join(".gemini/.env");
+
+    for p in [
+        &codex_cfg,
+        &claude_cfg,
+        &opencode_cfg,
+        &gemini_cfg,
+        &gemini_env,
+    ] {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+    }
+
+    let orig_codex = b"# Codex\nmodel = \"gpt-orig\"\n";
+    let orig_claude = b"{\n  \"theme\": \"dark\"\n}\n";
+    let orig_opencode = b"{\n  \"model\": \"orig/m\"\n}\n";
+    let orig_gemini = b"{\n  \"selectedAuthType\": \"gemini-api-key\"\n}\n";
+    let orig_gemini_env = b"CUSTOM_VAR=1\n";
+
+    fs::write(&codex_cfg, orig_codex).unwrap();
+    fs::write(&claude_cfg, orig_claude).unwrap();
+    fs::write(&opencode_cfg, orig_opencode).unwrap();
+    fs::write(&gemini_cfg, orig_gemini).unwrap();
+    fs::write(&gemini_env, orig_gemini_env).unwrap();
+
+    #[cfg(unix)]
+    let set_mode = |p: &std::path::Path, mode: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    #[cfg(unix)]
+    let get_mode = |p: &std::path::Path| -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(p).unwrap().permissions().mode() & 0o777
+    };
+
+    #[cfg(unix)]
+    {
+        set_mode(&codex_cfg, 0o644);
+        set_mode(&claude_cfg, 0o640);
+        set_mode(&opencode_cfg, 0o644);
+        set_mode(&gemini_cfg, 0o640);
+        set_mode(&gemini_env, 0o640);
+    }
+
+    let run_cmd = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_")
+                || k.starts_with("CODEX_")
+                || k.starts_with("CLAUDE_")
+                || k.starts_with("OPENCODE_")
+                || k.starts_with("GEMINI_")
+                || k == "XDG_CONFIG_HOME"
+                || k == "APPDATA"
+            {
+                cmd.env_remove(k);
+            }
+        }
+        let out = cmd
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MAGPIE_RUST_HOME", root)
+            .env("MAGPIE_RUST_LISTEN", "127.0.0.1:18792")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let targets: [(&std::path::Path, &[u8], u32); 5] = [
+        (&codex_cfg, orig_codex, 0o644),
+        (&claude_cfg, orig_claude, 0o640),
+        (&opencode_cfg, orig_opencode, 0o644),
+        (&gemini_cfg, orig_gemini, 0o640),
+        (&gemini_env, orig_gemini_env, 0o640),
+    ];
+
+    #[cfg(unix)]
+    let assert_modes_and_sidecars = |stage: &str| {
+        for (path, _, expected) in targets {
+            let actual = get_mode(path);
+            assert_eq!(
+                actual,
+                expected,
+                "{stage}: {} mode changed (expected {:o}, got {:o})",
+                path.display(),
+                expected,
+                actual
+            );
+            for suffix in [".magpie-rust.bak", ".magpie-rust.json"] {
+                let mut sidecar = path.as_os_str().to_owned();
+                sidecar.push(suffix);
+                let sidecar_path = std::path::PathBuf::from(sidecar);
+                let sm = get_mode(&sidecar_path);
+                assert_eq!(
+                    sm & !expected,
+                    0,
+                    "{stage}: sidecar {} mode {:o} is wider than original {:o}",
+                    sidecar_path.display(),
+                    sm,
+                    expected
+                );
+                assert_eq!(
+                    sm & 0o077,
+                    0,
+                    "{stage}: sidecar {} should not expose group/other bits (got {:o})",
+                    sidecar_path.display(),
+                    sm
+                );
+            }
+        }
+    };
+
+    // 1. `connect all` preserves every client config's permissions and keeps backups/markers <= original.
+    run_cmd(&[
+        "init",
+        "--upstream",
+        "http://127.0.0.1:1",
+        "--listen",
+        "127.0.0.1:18792",
+    ]);
+    run_cmd(&["connect", "all"]);
+    #[cfg(unix)]
+    assert_modes_and_sidecars("after connect all");
+
+    // 2. Direct agent bindings + `save` + `use <profile>` keep permissions intact across all 4 clients.
+    run_cmd(&[
+        "provider",
+        "add",
+        "pa",
+        "--protocol",
+        "anthropic",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "--api-key-env",
+        "KEY_A",
+        "--models",
+        "m-a",
+    ]);
+    run_cmd(&[
+        "provider",
+        "add",
+        "pb",
+        "--protocol",
+        "openai-responses",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "--api-key-env",
+        "KEY_B",
+        "--models",
+        "m-b",
+    ]);
+    run_cmd(&["claude", "pa/m-a"]);
+    run_cmd(&["codex", "pb/m-b"]);
+    run_cmd(&["opencode", "pb/m-b"]);
+    run_cmd(&["gemini", "pa/m-a"]);
+    run_cmd(&["save", "prof-a"]);
+    #[cfg(unix)]
+    assert_modes_and_sidecars("after binding prof-a");
+
+    run_cmd(&["claude", "pb/m-b"]);
+    run_cmd(&["codex", "pa/m-a"]);
+    run_cmd(&["opencode", "pa/m-a"]);
+    run_cmd(&["gemini", "pb/m-b"]);
+    run_cmd(&["save", "prof-b"]);
+    #[cfg(unix)]
+    assert_modes_and_sidecars("after binding prof-b");
+
+    run_cmd(&["use", "prof-a"]);
+    #[cfg(unix)]
+    assert_modes_and_sidecars("after use prof-a");
+
+    run_cmd(&["use", "prof-b"]);
+    #[cfg(unix)]
+    assert_modes_and_sidecars("after use prof-b");
+
+    // 3. `disconnect all` restores both exact original bytes AND exact original permissions.
+    run_cmd(&["disconnect", "all"]);
+    for (path, orig_bytes, expected) in targets {
+        assert_eq!(
+            fs::read(path).unwrap(),
+            orig_bytes,
+            "{} bytes not restored",
+            path.display()
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            get_mode(path),
+            expected,
+            "{} mode not restored after disconnect (expected {:o}, got {:o})",
+            path.display(),
+            expected,
+            get_mode(path)
+        );
+        #[cfg(not(unix))]
+        let _ = expected;
+    }
+
+    // 4. Newly created client file (did not exist before connect) keeps 0600 on Unix and is removed on disconnect.
+    fs::remove_file(&claude_cfg).unwrap();
+    run_cmd(&["connect", "claude"]);
+    assert!(claude_cfg.exists());
+    #[cfg(unix)]
+    assert_eq!(get_mode(&claude_cfg), 0o600);
+    run_cmd(&["disconnect", "claude"]);
+    assert!(!claude_cfg.exists());
+}

@@ -5,6 +5,16 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-25
+
+### Fixed
+
+- **Preserve client config file permissions across `connect`, `use <profile>`, and `disconnect` (`src/clients.rs`)**: atomic writes for existing Codex, Claude Code, OpenCode, and Gemini CLI (including `.env`) config files now preserve the original Unix permission bits (e.g. `0644`, `0640`) and record `"mode"` in `.magpie-rust.json` so `disconnect` restores both exact bytes and original permissions. Backup (`.magpie-rust.bak`) and marker (`.magpie-rust.json`) files remain restricted to owner-only (`<= original mode`, `0600`), newly created files default to `0600`, and Windows remains cleanly supported.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 23 → 24, `versionName=0.9.7`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.7`.
+
 ## [0.9.6] - 2026-12-25
 
 ### Fixed
