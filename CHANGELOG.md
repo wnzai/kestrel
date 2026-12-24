@@ -5,6 +5,17 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-25
+
+### Fixed
+
+- **Preserve dotfiles symlinks across `connect`, agent binding, `use <profile>`, and `disconnect` (`src/clients.rs`)**: when a client config (e.g. `~/.codex/config.toml` or `~/.claude/settings.json`) is a symlink pointing to a regular file (such as `~/dotfiles/...`), Magpie-Rust now resolves the target file and updates/restores it atomically while keeping the symlink itself intact (preserving both relative/absolute link targets and target file permissions). Dangling symlinks and symlinks pointing to directories/non-files fail cleanly with a readable error without modifying or deleting the symlink.
+- **Serialize concurrent client config wiring with per-client advisory locks (`src/clients.rs`)**: concurrent `connect`, `disconnect`, and agent-wiring commands on the same client config now coordinate via an exclusive lock under the Magpie-Rust config directory (`locks/<hash>.lock`), preventing `File exists (os error 17)` races and protecting `.magpie-rust.bak` backups.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 24 → 25, `versionName=0.9.8`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.8`.
+
 ## [0.9.7] - 2026-12-25
 
 ### Fixed
