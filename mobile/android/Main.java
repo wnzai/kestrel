@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -28,6 +30,7 @@ import org.json.JSONObject;
  */
 public class Main extends Activity {
     private static final int SURFACE_BG = Color.rgb(244, 246, 243);
+    private static final int DARK_NAV_BG = Color.rgb(28, 32, 33);
     private static final String UPDATE_PREFS = "magpie_update_prefs";
     private static final String PREF_AUTO_CHECK = "auto_check";
     private static final String PREF_LAST_CHECK = "last_check_ms";
@@ -163,8 +166,24 @@ public class Main extends Activity {
         panel.addView(autoCheckBox);
 
         updateStatus = label("Updates: v" + appVersion + " · GitHub stable releases only (no silent install)", 13);
-        setContentView(screen);
-        applySystemBarsAndInsets(screen);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(SURFACE_BG);
+        root.addView(screen, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        View navBarScrim = new View(this);
+        navBarScrim.setBackgroundColor(DARK_NAV_BG);
+        navBarScrim.setVisibility(View.GONE);
+        navBarScrim.setClickable(false);
+        navBarScrim.setFocusable(false);
+        root.addView(navBarScrim, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            0,
+            Gravity.BOTTOM
+        ));
+        setContentView(root);
+        applySystemBarsAndInsets(root, navBarScrim);
         sync();
         renderCachedUpdate();
         maybeAutoCheckUpdate();
@@ -175,39 +194,52 @@ public class Main extends Activity {
         if (hasFocus) applyLightSystemBars();
     }
 
+    private boolean isSystemDarkMode() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+    }
+
     @SuppressWarnings("deprecation")
     private void applyLightSystemBars() {
         Window window = getWindow();
         if (window == null) return;
+        boolean darkNav = isSystemDarkMode();
         View decor = window.getDecorView();
         decor.setBackgroundColor(SURFACE_BG);
         if (Build.VERSION.SDK_INT >= 29) {
+            // Avoid Android 15 painting a light-theme translucent white scrim over our dark nav bar
+            // background when the system is in dark mode.
             window.setNavigationBarContrastEnforced(false);
         }
         if (Build.VERSION.SDK_INT < 35) {
             window.setStatusBarColor(SURFACE_BG);
-            window.setNavigationBarColor(SURFACE_BG);
+            window.setNavigationBarColor(darkNav ? DARK_NAV_BG : SURFACE_BG);
         }
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
                 int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(mask, mask);
+                int appearance = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | (darkNav ? 0 : WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                controller.setSystemBarsAppearance(appearance, mask);
             }
         } else {
-            int flags = decor.getSystemUiVisibility()
-                | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (darkNav) {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            } else {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
             decor.setSystemUiVisibility(flags);
         }
     }
 
     @SuppressWarnings("deprecation")
-    private void applySystemBarsAndInsets(ScrollView screen) {
+    private void applySystemBarsAndInsets(View root, View navBarScrim) {
         applyLightSystemBars();
-        screen.setOnApplyWindowInsetsListener((v, insets) -> {
-            int topInset, bottomInset, leftInset, rightInset;
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int topInset, bottomInset, leftInset, rightInset, navBottom;
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets bars = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
@@ -216,11 +248,13 @@ public class Main extends Activity {
                 bottomInset = bars.bottom;
                 leftInset = bars.left;
                 rightInset = bars.right;
+                navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
             } else {
                 topInset = insets.getSystemWindowInsetTop();
                 bottomInset = insets.getSystemWindowInsetBottom();
                 leftInset = insets.getSystemWindowInsetLeft();
                 rightInset = insets.getSystemWindowInsetRight();
+                navBottom = bottomInset;
             }
             panel.setPadding(
                 dp(22) + leftInset,
@@ -228,9 +262,19 @@ public class Main extends Activity {
                 dp(22) + rightInset,
                 dp(24) + bottomInset
             );
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) navBarScrim.getLayoutParams();
+            if (isSystemDarkMode() && navBottom > 0) {
+                if (lp.height != navBottom) {
+                    lp.height = navBottom;
+                    navBarScrim.setLayoutParams(lp);
+                }
+                navBarScrim.setVisibility(View.VISIBLE);
+            } else {
+                navBarScrim.setVisibility(View.GONE);
+            }
             return insets;
         });
-        screen.requestApplyInsets();
+        root.requestApplyInsets();
     }
 
     private void renderCachedUpdate() {
