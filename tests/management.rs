@@ -720,3 +720,211 @@ fn doctor_reports_external_port_conflict_and_other_home_gateway() {
 
     run_in(home_other.path(), &shared_addr, &["down"]);
 }
+
+#[test]
+fn codex_and_gemini_env_preserve_crlf_and_restore_byte_exact() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("MAGPIE_RUST_HOME", home.path())
+            .env("MAGPIE_RUST_LISTEN", "127.0.0.1:18787")
+            .args(args);
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    let codex_path = home.path().join(".codex/config.toml");
+    std::fs::create_dir_all(codex_path.parent().unwrap()).unwrap();
+    let codex_orig = b"# User comment\r\nmodel = \"o3-mini\"\r\n\r\n[profiles.custom]\r\n# Keep me\r\nmodel = \"gpt-4.1\"\r\n";
+    std::fs::write(&codex_path, codex_orig).unwrap();
+
+    let gemini_env_path = home.path().join(".gemini/.env");
+    std::fs::create_dir_all(gemini_env_path.parent().unwrap()).unwrap();
+    let gemini_env_orig = b"EXISTING_VAR=keep\r\n";
+    std::fs::write(&gemini_env_path, gemini_env_orig).unwrap();
+
+    run(&[
+        "provider",
+        "add",
+        "deepseek",
+        "--api-key-env",
+        "DEEPSEEK_API_KEY",
+    ]);
+    run(&["codex", "deepseek/deepseek-v4"]);
+    run(&["gemini", "deepseek/deepseek-v4"]);
+
+    let codex_wired = std::fs::read_to_string(&codex_path).unwrap();
+    assert!(codex_wired.contains("\r\n"), "lost CRLF:\n{codex_wired:?}");
+    assert!(
+        !codex_wired.replace("\r\n", "").contains('\n'),
+        "mixed LF into CRLF Codex TOML:\n{codex_wired:?}"
+    );
+    assert!(codex_wired.contains("# User comment"));
+    assert!(codex_wired.contains("# Keep me"));
+
+    let gemini_wired = std::fs::read_to_string(&gemini_env_path).unwrap();
+    assert!(
+        gemini_wired.contains("\r\n"),
+        "lost CRLF in gemini .env:\n{gemini_wired:?}"
+    );
+    assert!(
+        !gemini_wired.replace("\r\n", "").contains('\n'),
+        "mixed LF into CRLF gemini .env:\n{gemini_wired:?}"
+    );
+    assert!(gemini_wired.contains("EXISTING_VAR=keep"));
+
+    run(&["disconnect", "all"]);
+    assert_eq!(std::fs::read(&codex_path).unwrap(), codex_orig);
+    assert_eq!(std::fs::read(&gemini_env_path).unwrap(), gemini_env_orig);
+    assert!(!home.path().join(".gemini/settings.json").exists());
+}
+
+#[test]
+fn passthrough_group_and_profile_switch_preserve_passthrough_wiring() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("MAGPIE_RUST_HOME", home.path())
+            .env("MAGPIE_RUST_LISTEN", "127.0.0.1:18788")
+            .args(args);
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    run(&[
+        "provider",
+        "add",
+        "claude-sub",
+        "--protocol",
+        "anthropic",
+        "--base-url",
+        "https://api.anthropic.com",
+        "--auth",
+        "passthrough",
+    ]);
+    run(&[
+        "provider",
+        "add",
+        "deepseek",
+        "--api-key-env",
+        "DEEPSEEK_API_KEY",
+    ]);
+    run(&[
+        "group",
+        "add",
+        "sub-fallback",
+        "models=claude-sub/*,deepseek/deepseek-chat",
+        "routing=failover",
+    ]);
+
+    // Single-step binding of a passthrough-primary group must use passthrough wiring
+    // (preserve client auth and model instead of injecting ANTHROPIC_MODEL / fake token).
+    let bind_out = run(&["claude", "group/sub-fallback"]);
+    assert!(bind_out.contains("passthrough"), "{bind_out}");
+
+    let claude_path = home.path().join(".claude/settings.json");
+    let read_claude_env = || -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&claude_path).unwrap())
+            .unwrap()["env"]
+            .clone()
+    };
+    let env_sub = read_claude_env();
+    assert_eq!(env_sub["ANTHROPIC_BASE_URL"], "http://127.0.0.1:18788");
+    assert!(env_sub.get("ANTHROPIC_MODEL").is_none(), "{env_sub}");
+    assert!(env_sub.get("ANTHROPIC_AUTH_TOKEN").is_none(), "{env_sub}");
+
+    run(&["save", "sub-mode"]);
+    run(&["claude", "deepseek/deepseek-chat"]);
+    let env_api = read_claude_env();
+    assert_eq!(env_api["ANTHROPIC_MODEL"], "deepseek/deepseek-chat");
+    assert_eq!(env_api["ANTHROPIC_AUTH_TOKEN"], "magpie-rust-local");
+
+    // Switching back to the saved passthrough profile must restore passthrough wiring.
+    run(&["use", "sub-mode"]);
+    let env_restored = read_claude_env();
+    assert_eq!(env_restored["ANTHROPIC_BASE_URL"], "http://127.0.0.1:18788");
+    assert!(
+        env_restored.get("ANTHROPIC_MODEL").is_none(),
+        "profile switch leaked ANTHROPIC_MODEL into passthrough wiring: {env_restored}"
+    );
+    assert!(
+        env_restored.get("ANTHROPIC_AUTH_TOKEN").is_none(),
+        "profile switch leaked ANTHROPIC_AUTH_TOKEN into passthrough wiring: {env_restored}"
+    );
+}
+
+#[test]
+fn up_surfaces_port_conflict_reason_in_stderr() {
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let blocker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listen = blocker.local_addr().unwrap().to_string();
+
+    let mut init_cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+    for (k, _) in std::env::vars() {
+        if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+            init_cmd.env_remove(k);
+        }
+    }
+    let init_out = init_cmd
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("MAGPIE_RUST_HOME", home.path())
+        .args([
+            "init",
+            "--upstream",
+            "http://127.0.0.1:1",
+            "--listen",
+            &listen,
+        ])
+        .output()
+        .unwrap();
+    assert!(init_out.status.success());
+
+    let mut up_cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+    for (k, _) in std::env::vars() {
+        if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+            up_cmd.env_remove(k);
+        }
+    }
+    let up_out = up_cmd
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("MAGPIE_RUST_HOME", home.path())
+        .env("MAGPIE_RUST_LISTEN", &listen)
+        .arg("up")
+        .output()
+        .unwrap();
+    assert!(!up_out.status.success());
+    let stderr = String::from_utf8_lossy(&up_out.stderr);
+    assert!(
+        stderr.contains("already in use"),
+        "expected port conflict reason directly in `up` stderr, got:\n{stderr}"
+    );
+    drop(blocker);
+}

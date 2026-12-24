@@ -2,12 +2,30 @@
 use crate::{Command, clients, setup};
 use serde_json::{Value, json};
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Read, Seek, SeekFrom},
     net::SocketAddr,
     path::PathBuf,
     process::{Command as Process, Stdio},
     time::Duration,
 };
+
+fn read_startup_error(log_path: &std::path::Path, start_offset: u64) -> Option<String> {
+    let mut file = fs::File::open(log_path).ok()?;
+    file.seek(SeekFrom::Start(start_offset)).ok()?;
+    let mut buf = Vec::new();
+    file.take(16 * 1024).read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('{'))
+        .map(|line| {
+            line.strip_prefix("magpie-rust: ")
+                .unwrap_or(line)
+                .to_owned()
+        })
+}
 
 const LEASE: &str = "MAGPIE_RUST_BACKGROUND_LEASE";
 fn open_lock(path: &std::path::Path) -> io::Result<fs::File> {
@@ -301,10 +319,12 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                         .into(),
                 );
             }
+            let log_path = path.with_extension("log");
             let log = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(path.with_extension("log"))?;
+                .open(&log_path)?;
+            let log_start = log.metadata().map(|m| m.len()).unwrap_or(0);
             let mut child = Process::new(env::current_exe()?);
             #[cfg(unix)]
             {
@@ -351,11 +371,15 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
             let _ = fs::remove_file(&path);
             let _ = child.kill();
             let _ = child.wait();
-            return Err(io::Error::other(format!(
-                "gateway failed to start. Check {} or run `magpie-rust doctor`.",
-                path.with_extension("log").display()
-            ))
-            .into());
+            let detail = read_startup_error(&log_path, log_start)
+                .map(|msg| format!("{msg} (log: {})", log_path.display()))
+                .unwrap_or_else(|| {
+                    format!(
+                        "gateway failed to start. Check {} or run `magpie-rust doctor`.",
+                        log_path.display()
+                    )
+                });
+            return Err(io::Error::other(detail).into());
         }
         _ => unreachable!(),
     }

@@ -22,5 +22,11 @@ export function snippets({ listen, model, configDir }) {
       note: "Chat Completions · Bearer",
       code: `export OPENAI_API_KEY=sk-...\nOPENCODE_CONFIG=${dir}/opencode.json opencode   # model: magpie-rust/${model}`,
     },
+    {
+      id: "gemini",
+      title: "Gemini CLI",
+      note: "Gemini API · GOOGLE_GEMINI_BASE_URL",
+      code: `export GOOGLE_GEMINI_BASE_URL=${base}\nexport GEMINI_API_KEY=magpie-rust-local\ngemini`,
+    },
   ];
 }

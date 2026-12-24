@@ -18,7 +18,14 @@ export function createBridge(mock = globalThis.__MAGPIE_RUST_MOCK__) {
     wiring: ({ action, client }) => {
       state.clients ??= {};
       if (action === "connect" || action === "disconnect") state.clients[client] = action === "connect";
-      return { clients: state.clients, port_available: !state.running, upstreams: state.status?.upstreams ?? [] };
+      const doc = state.doctor ?? {};
+      return {
+        clients: state.clients,
+        port_available: doc.port_available ?? !state.running,
+        gateway_running: doc.gateway_running ?? Boolean(state.running),
+        registry_error: doc.registry_error ?? null,
+        upstreams: doc.upstreams ?? state.status?.upstreams ?? [],
+      };
     },
     save_settings: ({ settings, routes }) => {
       state.setup.routes = routes;
@@ -43,8 +50,8 @@ export function createBridge(mock = globalThis.__MAGPIE_RUST_MOCK__) {
         return { ...u, cached: !manual };
       }
       return {
-        current_version: state.setup?.appVersion || state.status?.version || "0.9.4",
-        latest_version: state.setup?.appVersion || state.status?.version || "0.9.4",
+        current_version: state.setup?.appVersion || state.status?.version || "0.9.5",
+        latest_version: state.setup?.appVersion || state.status?.version || "0.9.5",
         update_available: false,
         status: "up_to_date",
         cached: !manual,

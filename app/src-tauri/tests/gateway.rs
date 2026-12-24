@@ -145,7 +145,7 @@ fn client_overrides_round_trip_with_isolated_home() {
     for action in ["connect", "connect", "disconnect", "disconnect"] {
         gateway::wiring(&binary, &path, Some(home), action, "all").unwrap();
         let status = gateway::wiring(&binary, &path, Some(home), "clients", "all").unwrap();
-        for client in ["claude", "codex", "opencode"] {
+        for client in ["claude", "codex", "opencode", "gemini"] {
             assert_eq!(status["clients"][client], action == "connect");
         }
         if action == "connect" {
@@ -156,6 +156,18 @@ fn client_overrides_round_trip_with_isolated_home() {
     assert_eq!(std::fs::read_to_string(codex).unwrap(), original);
     assert!(!home.join(".claude/settings.json").exists());
     assert!(!home.join(".config/opencode/opencode.json").exists());
+    assert!(!home.join(".gemini/settings.json").exists());
+    assert!(!home.join(".gemini/.env").exists());
+
+    // Individual Gemini CLI wiring must also be accepted by Desktop's sidecar bridge.
+    gateway::wiring(&binary, &path, Some(home), "connect", "gemini").unwrap();
+    let gem_on = gateway::wiring(&binary, &path, Some(home), "clients", "all").unwrap();
+    assert_eq!(gem_on["clients"]["gemini"], true);
+    gateway::wiring(&binary, &path, Some(home), "disconnect", "gemini").unwrap();
+    let gem_off = gateway::wiring(&binary, &path, Some(home), "clients", "all").unwrap();
+    assert_eq!(gem_off["clients"]["gemini"], false);
+    assert!(!home.join(".gemini/settings.json").exists());
+    assert!(!home.join(".gemini/.env").exists());
 }
 
 #[test]

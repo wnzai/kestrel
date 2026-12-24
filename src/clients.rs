@@ -46,6 +46,13 @@ fn read(p: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+fn apply_line_endings(text: String, crlf: bool) -> String {
+    if !crlf {
+        return text;
+    }
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
 fn patch(
     name: &str,
     original: Option<&[u8]>,
@@ -56,6 +63,8 @@ fn patch(
     if name == "codex" {
         let raw = std::str::from_utf8(original.unwrap_or_default())
             .map_err(|_| io::Error::other("expected UTF-8 TOML"))?;
+        let crlf = raw.contains("\r\n");
+        let nl = if crlf { "\r\n" } else { "\n" };
         let mut doc = raw
             .parse::<toml_edit::DocumentMut>()
             .map_err(|_| io::Error::other("invalid Codex TOML"))?;
@@ -64,24 +73,16 @@ fn patch(
             .is_some_and(|p| p.as_str() != Some("openai") && p.as_str() != Some("magpie-rust"))
         {
             let model_line = target
-                .map(|m| format!("model = \"{m}\"\n"))
+                .map(|m| format!("model = \"{m}\"{nl}"))
                 .unwrap_or_default();
             // Append to the original bytes so even CRLF and comment spacing survive.
-            let installed = format!(
-                r#"{raw}
-
-# BEGIN Magpie-Rust managed profile
-[model_providers.magpie-rust]
-name = "Magpie-Rust"
-base_url = "{base}/v1"
-wire_api = "responses"
-requires_openai_auth = false
-
-[profiles.magpie-rust]
-model_provider = "magpie-rust"
-{model_line}# END Magpie-Rust managed profile
-"#
+            let suffix = apply_line_endings(
+                format!(
+                    "\n\n# BEGIN Magpie-Rust managed profile\n[model_providers.magpie-rust]\nname = \"Magpie-Rust\"\nbase_url = \"{base}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n\n[profiles.magpie-rust]\nmodel_provider = \"magpie-rust\"\n{model_line}# END Magpie-Rust managed profile\n"
+                ),
+                crlf,
             );
+            let installed = format!("{raw}{suffix}");
             installed.parse::<toml_edit::DocumentMut>().map_err(|_| {
                 io::Error::other(
                     "cannot append Magpie-Rust profile without conflicting with existing tables",
@@ -100,11 +101,14 @@ model_provider = "magpie-rust"
         } else {
             doc["openai_base_url"] = toml_edit::value(format!("{base}/v1"));
         }
-        return Ok(format!("# Magpie-Rust managed endpoint\n{doc}").into_bytes());
+        let out = apply_line_endings(format!("# Magpie-Rust managed endpoint\n{doc}"), crlf);
+        return Ok(out.into_bytes());
     }
     if name == "gemini-env" {
         let raw = std::str::from_utf8(original.unwrap_or_default())
             .map_err(|_| io::Error::other("expected UTF-8 .env"))?;
+        let crlf = raw.contains("\r\n");
+        let nl = if crlf { "\r\n" } else { "\n" };
         let mut lines: Vec<String> = raw
             .lines()
             .filter(|l| {
@@ -131,8 +135,8 @@ model_provider = "magpie-rust"
                 lines.push("GEMINI_API_KEY=magpie-rust-local".into());
             }
         }
-        let mut out = lines.join("\n");
-        out.push('\n');
+        let mut out = lines.join(nl);
+        out.push_str(nl);
         return Ok(out.into_bytes());
     }
     let slice = original
