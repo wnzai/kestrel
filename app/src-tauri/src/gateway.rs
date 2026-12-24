@@ -303,7 +303,9 @@ pub fn wiring(
         cmd.arg("--home").arg(home);
     }
     match action {
-        "connect" | "disconnect" if matches!(client, "claude" | "codex" | "opencode" | "all") => {
+        "connect" | "disconnect"
+            if matches!(client, "claude" | "codex" | "opencode" | "gemini" | "all") =>
+        {
             cmd.args([action, client, "--json"]);
         }
         "doctor" => {

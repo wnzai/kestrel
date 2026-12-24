@@ -5,6 +5,20 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-24
+
+### Fixed
+
+- **Codex & Gemini `.env` CRLF preservation during wiring**: `src/clients.rs` now preserves `\r\n` line endings when wiring CRLF Codex `config.toml` and Gemini `.env` files while keeping byte-exact restoration on `disconnect`.
+- **Passthrough group binding & profile switching (`src/registry.rs`)**: `bind_agent` and `magpie-rust use <profile>` now detect passthrough providers and passthrough-containing groups via `Registry::target_uses_passthrough`, merging the redundant `claude group/sub-fallback --no-wire && magpie-rust connect claude` two-step setup into `magpie-rust claude group/sub-fallback` and preventing profile switches from leaking `ANTHROPIC_MODEL` / placeholder tokens into passthrough wiring.
+- **`magpie-rust up` startup error diagnostics (`src/background.rs`)**: startup failures (such as a port conflict) now surface the concrete error line from the gateway log directly on stderr alongside the log path.
+- **Desktop Doctor false port conflict & `registry_error` visibility (`app/ui/src/main.js`)**: Desktop Diagnostics now honors `gateway_running: true` (showing the running gateway instead of `Port in use`) and displays `registry_error` when `magpie.json` is corrupt.
+- **Desktop Gemini CLI wiring parity (`app/src-tauri/src/gateway.rs`, `app/ui/src/main.js`, `app/ui/src/snippets.js`)**: enabled `gemini` connect/disconnect in the Desktop sidecar bridge, UI controls, and manual setup snippets to match CLI and Dashboard status.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 21 → 22, `versionName=0.9.5`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.5`.
+
 ## [0.9.4] - 2026-12-24
 
 ### Fixed

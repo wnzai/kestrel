@@ -404,6 +404,30 @@ impl Registry {
             .map(|p| p.public_json(self.active_profile.as_deref() == Some(p.name.as_str())))
             .collect()
     }
+
+    /// Returns true if binding an agent to `target` must preserve client credentials
+    /// and model selection (passthrough provider or a group containing one).
+    pub fn target_uses_passthrough(&self, target: &str) -> bool {
+        if target == "passthrough" {
+            return true;
+        }
+        if let Some(group_name) = target.strip_prefix("group/") {
+            return self.groups.get(group_name).is_some_and(|g| {
+                g.targets.iter().any(|t| {
+                    self.providers
+                        .get(&t.provider)
+                        .is_some_and(|p| p.auth == AuthMode::Passthrough)
+                })
+            });
+        }
+        if let Ok(parsed) = GroupTarget::parse(target) {
+            return self
+                .providers
+                .get(&parsed.provider)
+                .is_some_and(|p| p.auth == AuthMode::Passthrough);
+        }
+        false
+    }
 }
 
 /// Resolved provider + model candidate for gateway execution.
@@ -1352,8 +1376,13 @@ pub fn bind_agent(
         return Ok(());
     }
     reg.validate_target_spec(target)?;
+    let uses_passthrough = reg.target_uses_passthrough(target);
     if !no_wire {
-        crate::clients::wire_target(home, agent, target)?;
+        if uses_passthrough {
+            crate::clients::wire_passthrough(home, agent)?;
+        } else {
+            crate::clients::wire_target(home, agent, target)?;
+        }
     }
     reg.agent_routes.insert(agent.to_owned(), target.to_owned());
     save(&reg)?;
@@ -1361,10 +1390,12 @@ pub fn bind_agent(
         "Bound agent '{}' -> '{}'{}",
         agent,
         target,
-        if no_wire {
-            " (gateway route only)"
-        } else {
-            " (gateway route + lossless .magpie-rust.bak wiring updated)"
+        match (no_wire, uses_passthrough) {
+            (true, false) => " (gateway route only)",
+            (true, true) => " (passthrough gateway route only)",
+            (false, true) =>
+                " (passthrough wiring — client auth & model preserved, backup saved to .magpie-rust.bak)",
+            (false, false) => " (gateway route + lossless .magpie-rust.bak wiring updated)",
         }
     );
     Ok(())
@@ -1459,7 +1490,11 @@ pub fn run_profile(cmd: ProfileCmd, home: Option<PathBuf>) -> Result<(), String>
             }
             if !no_wire {
                 for (agent, target) in &profile.agent_routes {
-                    crate::clients::wire_target(home.clone(), agent, target)?;
+                    if reg.target_uses_passthrough(target) {
+                        crate::clients::wire_passthrough(home.clone(), agent)?;
+                    } else {
+                        crate::clients::wire_target(home.clone(), agent, target)?;
+                    }
                 }
             }
             reg.agent_routes = profile.agent_routes.clone();

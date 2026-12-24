@@ -96,7 +96,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
 
   function controls() {
     return `<section class="card controls-panel">
-      <div class="links">${AGENTS.slice(0, 3).map(([id,name]) => {
+      <div class="links">${AGENTS.map(([id,name]) => {
         const on = app.clients[id];
         return `<div><strong>${name}</strong><span class="${on ? "ok" : "muted"}">${t(on ? "connected" : "disconnected")}</span>
           <button data-wire="${on ? "disconnect" : "connect"}" data-client="${id}" ${app.busy ? "disabled" : ""}>${t(on ? "disconnect" : "connect")}</button></div>`;
@@ -108,7 +108,13 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
 
   function diagnosis() {
     const d = app.diagnostics;
-    return d ? `<p>${escape(d.listen ?? app.setup.listen)} · ${t(d.port_available ? "free" : "busy")}</p>${servers(d.upstreams)}` : "";
+    if (!d) return "";
+    const listen = d.listen ?? app.setup.listen;
+    const portLine = d.gateway_running
+      ? t("running", { address: listen })
+      : `${listen} · ${t(d.port_available ? "free" : "busy")}`;
+    const regErr = d.registry_error ? `<p class="bad">${escape(d.registry_error)}</p>` : "";
+    return `<p>${escape(portLine)}</p>${regErr}${servers(d.upstreams)}`;
   }
 
   function servers(list = []) {

@@ -64,11 +64,12 @@ describe("format", () => {
 
 describe("client snippets", () => {
   it("match the README setup for each client", () => {
-    const [claude, codex, opencode] = snippets({ listen: "127.0.0.1:9000", model: "m", configDir: "~/.config/magpie-rust" });
+    const [claude, codex, opencode, gemini] = snippets({ listen: "127.0.0.1:9000", model: "m", configDir: "~/.config/magpie-rust" });
     expect(claude.code).toContain("ANTHROPIC_BASE_URL=http://127.0.0.1:9000");
     expect(codex.code).toContain("magpie-rust.config.toml");
     expect(codex.code).toContain("codex --profile magpie-rust");
     expect(opencode.code).toContain("OPENCODE_CONFIG=~/.config/magpie-rust/opencode.json");
+    expect(gemini.code).toContain("GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:9000");
   });
 });
 
@@ -159,16 +160,37 @@ describe("app", () => {
   });
 });
 
-it("shows route history, changes client wiring and runs diagnostics", async () => {
+it("shows route history, changes client wiring (including Gemini) and runs diagnostics without false port conflict", async () => {
   const { root } = await mount(runningMock);
   expect(root.querySelector('[data-testid="routes"]').textContent).toContain("http_503");
   expect(root.textContent).toContain("api.deepseek.com");
   root.querySelector('[data-client="codex"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(root.querySelector('[data-client="codex"]').dataset.wire).toBe("connect");
+  root.querySelector('[data-client="gemini"]').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(root.querySelector('[data-client="gemini"]').dataset.wire).toBe("disconnect");
+  root.querySelector('[data-wire="doctor"]').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(root.textContent).toContain("Running on 127.0.0.1:8787");
+  expect(root.textContent).not.toContain("Port in use");
+});
+
+it("reports external port conflicts and registry errors in diagnostics", async () => {
+  const { root } = await mount({
+    ...runningMock,
+    running: false,
+    doctor: {
+      port_available: false,
+      gateway_running: false,
+      registry_error: "invalid magpie.json: expected value",
+      upstreams: [],
+    },
+  });
   root.querySelector('[data-wire="doctor"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(root.textContent).toContain("Port in use");
+  expect(root.textContent).toContain("invalid magpie.json");
 });
 
 it("keeps unsaved settings while checking the proposed route", async () => {
