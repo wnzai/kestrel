@@ -27,6 +27,62 @@ pub fn running_lock() -> io::Result<Option<fs::File>> {
     Ok(Some(file))
 }
 
+fn is_running_lock_held(pid_path: &std::path::Path) -> bool {
+    let running_path = pid_path.with_extension("running");
+    let Ok(file) = fs::File::options().write(true).open(&running_path) else {
+        return false;
+    };
+    fs2::FileExt::try_lock_exclusive(&file).is_err()
+}
+
+/// Returns the PID of the gateway managed by this home if it is currently
+/// serving `addr` (verified via PID file + `/api/status` PID match, or
+/// `/healthz` + active `.running` lease lock when local status requires a key).
+pub async fn managed_gateway_pid(addr: SocketAddr, share_enabled: bool) -> Option<u32> {
+    let pid_path = setup::config_path()?.with_extension("pid");
+    let managed_pid: u32 = fs::read_to_string(&pid_path).ok()?.trim().parse().ok()?;
+    let probe_addr = if addr.ip().is_unspecified() {
+        SocketAddr::from(([127, 0, 0, 1], addr.port()))
+    } else {
+        addr
+    };
+    if !probe_addr.ip().is_loopback() && !share_enabled {
+        return None;
+    }
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_millis(500))
+        .build()
+        .ok()?;
+    let status_resp = http
+        .get(format!("http://{probe_addr}/api/status"))
+        .send()
+        .await
+        .ok()?;
+    if status_resp.status().is_success() {
+        let data: Value = serde_json::from_slice(&status_resp.bytes().await.ok()?).ok()?;
+        data["upstreams"].as_array()?;
+        return (data["pid"].as_u64() == Some(u64::from(managed_pid))).then_some(managed_pid);
+    }
+    if status_resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        let health_resp = http
+            .get(format!("http://{probe_addr}/healthz"))
+            .send()
+            .await
+            .ok()?;
+        let health_ok = health_resp.status().is_success()
+            && health_resp
+                .text()
+                .await
+                .is_ok_and(|body| body.trim() == "ok");
+        if health_ok && is_running_lock_held(&pid_path) {
+            return Some(managed_pid);
+        }
+    }
+    None
+}
+
 pub async fn shutdown() {
     let Some(path) = env::var_os(LEASE) else {
         return std::future::pending().await;
@@ -154,7 +210,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
             );
             data["running"] = json!(running);
             data["listen"] = json!(addr);
-            data["clients"] = clients::report(home, None, true)?["clients"].take();
+            data["clients"] = clients::report(home, None, true, false)?["clients"].take();
             if json {
                 println!("{data}")
             } else {

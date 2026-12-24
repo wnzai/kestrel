@@ -374,9 +374,10 @@ pub fn run(
     action: Option<(Client, bool)>,
     clients_only: bool,
     json_output: bool,
+    preview: bool,
 ) -> Result<(), String> {
     let mode = action.as_ref().map(|(_, connect)| *connect);
-    let data = report(home, action, clients_only)?;
+    let data = report(home, action, clients_only, preview)?;
     if json_output {
         println!("{data}");
     } else {
@@ -425,7 +426,9 @@ fn format_human(data: &Value, mode: Option<bool>, clients_only: bool) -> String 
             if !clients_only {
                 out.push_str("\nGateway:\n");
                 let port_ok = data["port_available"].as_bool().unwrap_or(false);
-                if port_ok {
+                if let Some(pid) = data["gateway_pid"].as_u64() {
+                    out.push_str(&format!("  ✓ Gateway running on {listen} (PID {pid})\n"));
+                } else if port_ok {
                     out.push_str(&format!("  ✓ Port {listen} is available\n"));
                 } else {
                     out.push_str(&format!("  ✗ Port {listen} is already in use\n"));
@@ -446,15 +449,19 @@ fn format_human(data: &Value, mode: Option<bool>, clients_only: bool) -> String 
                     out.push_str("\nUpstreams:\n");
                     for u in upstreams {
                         let url = u["url"].as_str().unwrap_or("(unknown)");
+                        let label = u["provider"]
+                            .as_str()
+                            .map(|p| format!("{p}  {url}"))
+                            .unwrap_or_else(|| url.to_owned());
                         if u["reachable"] == true {
                             let ms = u["connect_ms"]
                                 .as_f64()
                                 .map(|v| format!(" ({v:.1} ms)"))
                                 .unwrap_or_default();
-                            out.push_str(&format!("  ✓ {url}{ms}\n"));
+                            out.push_str(&format!("  ✓ {label}{ms}\n"));
                         } else {
                             let err = u["error"].as_str().unwrap_or("unreachable");
-                            out.push_str(&format!("  ✗ {url} ({err})\n"));
+                            out.push_str(&format!("  ✗ {label} ({err})\n"));
                         }
                     }
                 }
@@ -586,6 +593,7 @@ pub fn report(
     home: Option<PathBuf>,
     action: Option<(Client, bool)>,
     clients_only: bool,
+    preview: bool,
 ) -> Result<Value, String> {
     let (addr, files) = client_files(home)?;
     let mut report = json!({"clients":{},"listen":addr,"fixes":[]});
@@ -641,14 +649,33 @@ pub fn report(
             .map_err(|e| format!("{}: {e}", file.name))?;
     }
     if action.is_none() && !clients_only {
-        report["port_available"] = json!(std::net::TcpListener::bind(addr).is_ok());
-        if report["port_available"] == false {
+        let registry_result = crate::registry::load();
+        let (share_enabled, registry_error) = match &registry_result {
+            Ok(reg) => (reg.share.enabled, None),
+            Err(err) => (false, Some(err.clone())),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut port_available = std::net::TcpListener::bind(addr).is_ok();
+        let managed_pid = if !port_available || share_enabled {
+            runtime.block_on(crate::background::managed_gateway_pid(addr, share_enabled))
+        } else {
+            None
+        };
+        if managed_pid.is_some() {
+            port_available = false;
+        }
+        report["port_available"] = json!(port_available);
+        report["gateway_running"] = json!(managed_pid.is_some());
+        report["gateway_pid"] = json!(managed_pid);
+        if !port_available && managed_pid.is_none() {
             report["fixes"]
                 .as_array_mut()
                 .unwrap()
                 .push(json!("magpie-rust down  # or use --listen 127.0.0.1:8788"));
         }
-        let registry_error = crate::registry::load().err();
         if let Some(err) = &registry_error {
             report["registry_error"] = json!(err);
             let fix = crate::registry::registry_path().map_or_else(
@@ -657,20 +684,41 @@ pub fn report(
             );
             report["fixes"].as_array_mut().unwrap().push(json!(fix));
         }
+        let mut targets: Vec<(Option<String>, reqwest::Url)> = Vec::new();
+        if !preview && let Ok(reg) = &registry_result {
+            let mut enabled: Vec<&crate::registry::Provider> =
+                reg.providers.values().filter(|p| p.enabled).collect();
+            enabled.sort_by(|a, b| {
+                a.priority
+                    .cmp(&b.priority)
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            for p in enabled {
+                if let Some(url) = p.parsed_url() {
+                    targets.push((Some(p.name.clone()), url));
+                }
+            }
+        }
         if let Ok(Cli {
             command: Command::Serve(config),
             ..
         }) = Cli::try_parse_from(["magpie-rust", "serve"])
         {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| e.to_string())?;
+            for url in config.targets(None) {
+                if !targets.iter().any(|(_, existing)| existing == url) {
+                    targets.push((None, url.clone()));
+                }
+            }
+        }
+        if !targets.is_empty() {
             let checks = runtime.block_on(async {
-                futures_util::future::join_all(config.targets(None).into_iter().map(
-                    |url| async move {
-                        let mut value = status::probe(url).await;
+                futures_util::future::join_all(targets.into_iter().map(
+                    |(provider, url)| async move {
+                        let mut value = status::probe(&url).await;
                         value["url"] = json!(url.as_str());
+                        if let Some(name) = provider {
+                            value["provider"] = json!(name);
+                        }
                         value
                     },
                 ))
