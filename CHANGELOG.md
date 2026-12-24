@@ -5,6 +5,17 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-24
+
+### Fixed
+
+- **`magpie-rust doctor` false port conflict on managed gateway**: when the listening port is occupied by the gateway managed by the current home (verified via PID file + `/api/status` PID match, or `/healthz` + active `.running` lease lock when local status requires a key), `doctor` now reports `✓ Gateway running on <listen> (PID <n>)` and no longer suggests `magpie-rust down`. External processes and gateways belonging to another `HOME` continue to report `✗ Port <listen> is already in use`.
+- **`magpie-rust doctor` upstream coverage**: `Upstreams` now probes and lists all enabled providers from `magpie.json` (plus any distinct env/route upstreams) instead of only the highest-priority provider.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 18 → 19, `versionName=0.9.2`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.9.2`.
+
 ## [0.9.1] - 2026-12-24
 
 ### Added
