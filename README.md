@@ -28,6 +28,9 @@
 
 **[🌐 Website](https://wnzai.github.io/magpie-rust/?lang=en)** · **[🕹️ Interactive Demo](https://wnzai.github.io/magpie-rust/?lang=en#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-android-v0.9.5-vc22-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
+**[Try without installing](https://wnzai.github.io/magpie-rust/#live-demo) · [First run & OS warnings](docs/first-run.md)**<br>
+macOS builds are not notarized. Windows builds are unsigned. Managed devices may block them.
+
 ```sh
 brew install wnzai/tap/magpie-rust
 # or: curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.5/scripts/install.sh | sh -s -- v0.9.5
@@ -117,11 +120,11 @@ macOS arm64 / Linux x86_64. The script verifies the `.sha256` and installs `magp
 | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/SHA256SUMS.txt) |
 
 > [!TIP]
-> **macOS Desktop install (verified SHA-256, no browser quarantine):** `curl` downloads carry no browser quarantine attribute, so `--desktop` verifies `SHA256SUMS.txt` and installs straight into `/Applications` (or `~/Applications`) while preserving `~/.config/magpie-rust`:
+> **macOS Desktop** · The installer verifies SHA-256 and keeps your configuration.
 > ```sh
 > curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.5/scripts/install.sh | sh -s -- --desktop v0.9.5
 > ```
-> Downloaded the `.dmg` in a browser instead? The app is ad-hoc signed (`codesign --verify --deep --strict` passes, not Apple-notarized): on **macOS 15+**, open once and approve in **System Settings → Privacy & Security → Open Anyway** (on macOS 11–14: right-click → Open). Windows `.msi`/`.exe` installers are unsigned (verify `SHA256SUMS.txt`, then SmartScreen **More info → Run anyway**).
+> [First run & OS warnings](docs/first-run.md) · macOS (ad hoc) / Windows (unsigned)
 
 > [!TIP]
 > **Updates & upgrades (all platforms):** run `magpie-rust update` (CLI), open **Settings → Updates** (Desktop), or tap **Check for updates** (Android Companion). Stable releases only, 24 h rate-limited, 3 s timeout, offline non-blocking, zero user data sent, no silent installation, and existing config is always preserved. Disable auto-checks anytime via `magpie-rust update --auto off`, `MAGPIE_RUST_NO_UPDATE_CHECK=1`, or the GUI toggle. Upgrading from `v0.9.2` or earlier? See [deployment.md](docs/deployment.md#upgrading-from-v092-or-earlier-first-time-upgrade).
@@ -566,6 +569,10 @@ More open-source Rust & AI agent tools by [@wnzai](https://github.com/wnzai):
 - **[Curtain](https://github.com/wnzai/curtain)** — See and mask what computer-use agents see on your Mac screen (local audit and redaction layer for Skydive / Claude Computer Use).
 - **[Parachute](https://github.com/wnzai/parachute)** — Automatically redact private text and screenshots locally before sending to AI, and scan web pages for hidden prompt injections.
 - **[PortaPlug](https://github.com/wnzai/portaplug)** — Convert and run OpenAI/Codex plugins seamlessly in Claude Code, Cursor, and OpenCode.
+
+Community · [LINUX DO](https://linux.do/)
+
+[More tools ↗](https://github.com/wnzai) · [PixelPatch](https://github.com/wnzai/pixelpatch) · [Kerf3D](https://github.com/wnzai/kerf3d)
 
 ## ⭐ Star History
 

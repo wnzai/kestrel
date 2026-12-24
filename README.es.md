@@ -28,6 +28,8 @@
 
 **[🌐 Sitio web](https://wnzai.github.io/magpie-rust/?lang=es)** · **[🕹️ Demo interactiva](https://wnzai.github.io/magpie-rust/?lang=es#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.9.5/magpie-rust-android-v0.9.5-vc22-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
+**[Probar sin instalar](https://wnzai.github.io/magpie-rust/#live-demo) · [Primer inicio y avisos](docs/first-run.md)**
+
 ```sh
 brew install wnzai/tap/magpie-rust
 # o: curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.5/scripts/install.sh | sh -s -- v0.9.5
@@ -485,6 +487,10 @@ Más proyectos de [@wnzai](https://github.com/wnzai):
 - **[Curtain](https://github.com/wnzai/curtain)** — Observa y enmascara lo que ven los agentes de control en tu pantalla Mac.
 - **[Parachute](https://github.com/wnzai/parachute)** — Censura automáticamente textos y capturas privadas en local antes de enviarlos a la IA y detecta inyecciones ocultas.
 - **[PortaPlug](https://github.com/wnzai/portaplug)** — Convierte y ejecuta plugins de OpenAI/Codex en Claude Code, Cursor y OpenCode.
+
+Comunidad · [LINUX DO](https://linux.do/)
+
+[Más herramientas ↗](https://github.com/wnzai) · [PixelPatch](https://github.com/wnzai/pixelpatch) · [Kerf3D](https://github.com/wnzai/kerf3d)
 
 ## ⭐ Star History
 
