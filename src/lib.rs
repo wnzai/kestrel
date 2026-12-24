@@ -481,18 +481,18 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
                 "Tip: use `{bin_name} <claude|codex|opencode|gemini> <target>` or `{bin_name} setup` instead of `connect`."
             );
             let json = c.json;
-            done(clients::run(cli.home, Some((c, true)), false, json))
+            done(clients::run(cli.home, Some((c, true)), false, json, false))
         }
         Command::Disconnect(c) => {
             let json = c.json;
-            done(clients::run(cli.home, Some((c, false)), false, json))
+            done(clients::run(cli.home, Some((c, false)), false, json, false))
         }
         Command::Doctor {
             clients_only,
             json,
+            preview,
             upstream,
             routes,
-            ..
         } => {
             if let Some(url) = upstream {
                 // SAFETY: the CLI has not started the runtime yet.
@@ -504,7 +504,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
                     }
                 }
             }
-            done(clients::run(cli.home, None, clients_only, json))
+            done(clients::run(cli.home, None, clients_only, json, preview))
         }
         Command::Configure { upstream, routes } => {
             eprintln!(

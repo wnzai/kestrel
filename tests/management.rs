@@ -451,3 +451,253 @@ fn corrupt_magpie_json_reports_parse_error_across_all_commands_without_overwriti
     );
     assert_eq!(fs::read(&reg_path).unwrap(), corrupt_bytes);
 }
+
+#[test]
+fn doctor_recognizes_managed_gateway_and_lists_all_enabled_providers() {
+    struct DownGuard(std::path::PathBuf, String);
+    impl Drop for DownGuard {
+        fn drop(&mut self) {
+            let _ = Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+                .env("MAGPIE_RUST_LISTEN", &self.1)
+                .arg("--home")
+                .arg(&self.0)
+                .arg("down")
+                .output();
+        }
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let listen = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let good_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let good_url = format!("http://{}", good_listener.local_addr().unwrap());
+    let bad_port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let bad_url = format!("http://127.0.0.1:{bad_port}");
+
+    let run_env = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("MAGPIE_RUST_HOME", home.path())
+            .env("MAGPIE_RUST_LISTEN", &listen)
+            .env("MOCK", "x")
+            .args(args);
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    run_env(&[
+        "provider",
+        "add",
+        "bad",
+        "--protocol",
+        "anthropic",
+        "--base-url",
+        &bad_url,
+        "--api-key-env",
+        "MOCK",
+        "--models",
+        "m",
+        "--priority",
+        "1",
+    ]);
+    run_env(&[
+        "provider",
+        "add",
+        "good",
+        "--protocol",
+        "anthropic",
+        "--base-url",
+        &good_url,
+        "--api-key-env",
+        "MOCK",
+        "--models",
+        "m",
+        "--priority",
+        "2",
+    ]);
+    run_env(&[
+        "group",
+        "add",
+        "g",
+        "models=bad/m,good/m",
+        "routing=failover",
+    ]);
+    run_env(&["claude", "group/g"]);
+
+    // Before `up`: port is available and both enabled providers are checked.
+    let before = run_env(&["doctor"]);
+    assert!(
+        before.contains(&format!("✓ Port {listen} is available")),
+        "{before}"
+    );
+    assert!(before.contains(&format!("✗ bad  {bad_url}/")), "{before}");
+    assert!(before.contains(&format!("✓ good  {good_url}/")), "{before}");
+
+    // Start managed gateway and ensure teardown on drop.
+    run_env(&["up"]);
+    let _guard = DownGuard(home.path().to_path_buf(), listen.clone());
+    let pid: u64 = fs::read_to_string(home.path().join(".config/magpie-rust/magpie-rust.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    // Doctor must recognize our managed gateway, NOT flag port conflict, NOT suggest down,
+    // and list both enabled providers with their individual reachability.
+    let doc_human = run_env(&["doctor"]);
+    assert!(
+        doc_human.contains(&format!("✓ Gateway running on {listen} (PID {pid})")),
+        "expected managed gateway running line:\n{doc_human}"
+    );
+    assert!(
+        !doc_human.contains("is already in use"),
+        "doctor falsely flagged own gateway as port conflict:\n{doc_human}"
+    );
+    assert!(
+        !doc_human.contains("magpie-rust down"),
+        "doctor should not suggest down for healthy managed gateway:\n{doc_human}"
+    );
+    assert!(
+        doc_human.contains(&format!("✗ bad  {bad_url}/")),
+        "doctor missing bad provider:\n{doc_human}"
+    );
+    assert!(
+        doc_human.contains(&format!("✓ good  {good_url}/")),
+        "doctor missing good provider:\n{doc_human}"
+    );
+
+    let doc_json: serde_json::Value =
+        serde_json::from_str(&run_env(&["doctor", "--json"])).unwrap();
+    assert_eq!(doc_json["gateway_running"], true);
+    assert_eq!(doc_json["gateway_pid"], pid);
+    assert_eq!(doc_json["port_available"], false);
+    assert!(
+        doc_json["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| !f.as_str().unwrap_or_default().contains("magpie-rust down")),
+        "fixes should not suggest down: {}",
+        doc_json["fixes"]
+    );
+    let upstreams = doc_json["upstreams"].as_array().unwrap();
+    assert_eq!(upstreams.len(), 2, "{upstreams:?}");
+    assert_eq!(upstreams[0]["provider"], "bad");
+    assert_eq!(upstreams[0]["reachable"], false);
+    assert_eq!(upstreams[1]["provider"], "good");
+    assert_eq!(upstreams[1]["reachable"], true);
+
+    run_env(&["down"]);
+    drop(good_listener);
+}
+
+#[test]
+fn doctor_reports_external_port_conflict_and_other_home_gateway() {
+    struct DownGuard(std::path::PathBuf, String);
+    impl Drop for DownGuard {
+        fn drop(&mut self) {
+            let _ = Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+                .env("MAGPIE_RUST_LISTEN", &self.1)
+                .arg("--home")
+                .arg(&self.0)
+                .arg("down")
+                .output();
+        }
+    }
+
+    let run_in = |home: &std::path::Path, listen: &str, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("MAGPIE_RUST_HOME", home)
+            .env("MAGPIE_RUST_LISTEN", listen)
+            .args(args);
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // 1. External non-magpie listener occupying the port -> must report ✗ already in use.
+    let home_a = tempfile::tempdir().unwrap();
+    let blocker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let blocked_addr = blocker.local_addr().unwrap().to_string();
+    let out_ext = run_in(home_a.path(), &blocked_addr, &["doctor"]);
+    assert!(
+        out_ext.contains(&format!("✗ Port {blocked_addr} is already in use")),
+        "{out_ext}"
+    );
+    assert!(!out_ext.contains("✓ Gateway running"), "{out_ext}");
+    assert!(out_ext.contains("magpie-rust down"), "{out_ext}");
+    let json_ext: serde_json::Value =
+        serde_json::from_str(&run_in(home_a.path(), &blocked_addr, &["doctor", "--json"])).unwrap();
+    assert_eq!(json_ext["port_available"], false);
+    assert_eq!(json_ext["gateway_running"], false);
+    assert!(json_ext["gateway_pid"].is_null());
+    drop(blocker);
+
+    // 2. A gateway managed by a DIFFERENT home occupying the port -> must still report ✗.
+    let home_other = tempfile::tempdir().unwrap();
+    let home_self = tempfile::tempdir().unwrap();
+    let shared_addr = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    run_in(
+        home_other.path(),
+        &shared_addr,
+        &[
+            "init",
+            "--upstream",
+            "http://127.0.0.1:1",
+            "--listen",
+            &shared_addr,
+        ],
+    );
+    run_in(home_other.path(), &shared_addr, &["up"]);
+    let _guard = DownGuard(home_other.path().to_path_buf(), shared_addr.clone());
+
+    let out_other = run_in(home_self.path(), &shared_addr, &["doctor"]);
+    assert!(
+        out_other.contains(&format!("✗ Port {shared_addr} is already in use")),
+        "other home's gateway should not be treated as this home's managed gateway:\n{out_other}"
+    );
+    assert!(!out_other.contains("✓ Gateway running"), "{out_other}");
+    let json_other: serde_json::Value = serde_json::from_str(&run_in(
+        home_self.path(),
+        &shared_addr,
+        &["doctor", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(json_other["gateway_running"], false);
+    assert!(json_other["gateway_pid"].is_null());
+
+    run_in(home_other.path(), &shared_addr, &["down"]);
+}
