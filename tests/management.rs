@@ -1376,3 +1376,311 @@ fn connect_profile_use_and_disconnect_preserve_permissions_for_all_clients() {
     run_cmd(&["disconnect", "claude"]);
     assert!(!claude_cfg.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn connect_and_disconnect_preserve_dotfiles_symlinks_and_reject_dangling_symlinks() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let dotfiles = root.join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    fs::create_dir_all(root.join(".claude")).unwrap();
+
+    let codex_target = dotfiles.join("codex-config.toml");
+    let claude_target = dotfiles.join("claude-settings.json");
+    let codex_link = root.join(".codex/config.toml");
+    let claude_link = root.join(".claude/settings.json");
+
+    let orig_codex = b"# dotfiles codex\nmodel = \"gpt-5.2\"\n";
+    let orig_claude = b"{\n  \"env\": {\n    \"KEEP\": \"1\"\n  }\n}\n";
+    fs::write(&codex_target, orig_codex).unwrap();
+    fs::write(&claude_target, orig_claude).unwrap();
+    fs::set_permissions(&codex_target, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(&claude_target, fs::Permissions::from_mode(0o640)).unwrap();
+
+    // Test both an absolute symlink and a relative symlink.
+    let claude_rel = std::path::PathBuf::from("../dotfiles/claude-settings.json");
+    symlink(&codex_target, &codex_link).unwrap();
+    symlink(&claude_rel, &claude_link).unwrap();
+
+    let run_raw = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_")
+                || k.starts_with("CODEX_")
+                || k.starts_with("CLAUDE_")
+                || k.starts_with("OPENCODE_")
+                || k.starts_with("GEMINI_")
+                || k == "XDG_CONFIG_HOME"
+                || k == "APPDATA"
+            {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MAGPIE_RUST_HOME", root)
+            .env("MAGPIE_RUST_LISTEN", "127.0.0.1:18793")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    // 1. Connect both symlinked configs and verify symlinks remain symlinks while targets update.
+    for client in ["codex", "claude"] {
+        let out = run_raw(&["connect", client]);
+        assert!(
+            out.status.success(),
+            "connect {client} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    assert!(
+        fs::symlink_metadata(&codex_link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        fs::symlink_metadata(&claude_link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_link(&codex_link).unwrap(), codex_target);
+    assert_eq!(fs::read_link(&claude_link).unwrap(), claude_rel);
+    assert!(
+        fs::read_to_string(&codex_target)
+            .unwrap()
+            .contains("http://127.0.0.1:18793/v1")
+    );
+    assert!(
+        fs::read_to_string(&claude_target)
+            .unwrap()
+            .contains("http://127.0.0.1:18793")
+    );
+    assert_eq!(
+        fs::metadata(&codex_target).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    assert_eq!(
+        fs::metadata(&claude_target).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+
+    // Doctor reports both connected.
+    let doc = run_raw(&["doctor", "--clients-only", "--json"]);
+    assert!(
+        doc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&doc.stderr)
+    );
+    let doc_json: serde_json::Value = serde_json::from_slice(&doc.stdout).unwrap();
+    assert_eq!(doc_json["clients"]["codex"], true);
+    assert_eq!(doc_json["clients"]["claude"], true);
+
+    // 2. Disconnect all restores exact target bytes & permissions while preserving symlinks.
+    let disc = run_raw(&["disconnect", "all"]);
+    assert!(
+        disc.status.success(),
+        "disconnect all failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&disc.stdout),
+        String::from_utf8_lossy(&disc.stderr)
+    );
+    assert!(
+        fs::symlink_metadata(&codex_link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        fs::symlink_metadata(&claude_link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_link(&codex_link).unwrap(), codex_target);
+    assert_eq!(fs::read_link(&claude_link).unwrap(), claude_rel);
+    assert_eq!(fs::read(&codex_target).unwrap(), orig_codex);
+    assert_eq!(fs::read(&claude_target).unwrap(), orig_claude);
+    assert_eq!(
+        fs::metadata(&codex_target).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    assert_eq!(
+        fs::metadata(&claude_target).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+
+    // 3. Read-only symlink target is rejected cleanly without mutating target or creating sidecars.
+    fs::set_permissions(&codex_target, fs::Permissions::from_mode(0o444)).unwrap();
+    let ro = run_raw(&["connect", "codex"]);
+    assert!(!ro.status.success());
+    let ro_err = String::from_utf8_lossy(&ro.stderr);
+    assert!(ro_err.contains("read-only"), "stderr={ro_err}");
+    assert_eq!(fs::read(&codex_target).unwrap(), orig_codex);
+    assert!(!root.join(".codex/config.toml.magpie-rust.bak").exists());
+    fs::set_permissions(&codex_target, fs::Permissions::from_mode(0o644)).unwrap();
+
+    // 4. Dangling symlink fails cleanly with a readable error and leaves symlink untouched.
+    fs::remove_file(&codex_link).unwrap();
+    let missing_target = dotfiles.join("missing.toml");
+    symlink(&missing_target, &codex_link).unwrap();
+    let dangling = run_raw(&["connect", "codex"]);
+    assert!(!dangling.status.success());
+    let dang_err = String::from_utf8_lossy(&dangling.stderr);
+    assert!(
+        dang_err.contains("dangling symlink") && dang_err.contains("does not exist"),
+        "expected friendly dangling symlink error, got: {dang_err}"
+    );
+    assert!(
+        fs::symlink_metadata(&codex_link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!missing_target.exists());
+
+    // 5. Symlink pointing to a directory fails cleanly without panic.
+    fs::remove_file(&codex_link).unwrap();
+    symlink(&dotfiles, &codex_link).unwrap();
+    let dir_link = run_raw(&["connect", "codex"]);
+    assert!(!dir_link.status.success());
+    let dir_err = String::from_utf8_lossy(&dir_link.stderr);
+    assert!(
+        dir_err.contains("points to a non-file"),
+        "expected non-file symlink error, got: {dir_err}"
+    );
+}
+
+#[test]
+fn concurrent_connect_same_and_different_clients_is_serialized_and_restores_cleanly() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let codex_cfg = root.join(".codex/config.toml");
+    let claude_cfg = root.join(".claude/settings.json");
+    fs::create_dir_all(codex_cfg.parent().unwrap()).unwrap();
+    fs::create_dir_all(claude_cfg.parent().unwrap()).unwrap();
+
+    let orig_codex = b"# concurrent codex\nmodel = \"gpt-5.2\"\n";
+    let orig_claude = b"{\n  \"env\": {\n    \"CONCURRENT\": \"1\"\n  }\n}\n";
+
+    let spawn_connect = |client: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_")
+                || k.starts_with("CODEX_")
+                || k.starts_with("CLAUDE_")
+                || k.starts_with("OPENCODE_")
+                || k.starts_with("GEMINI_")
+                || k == "XDG_CONFIG_HOME"
+                || k == "APPDATA"
+            {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MAGPIE_RUST_HOME", root)
+            .env("MAGPIE_RUST_LISTEN", "127.0.0.1:18794")
+            .args(["connect", client])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+
+    let run_disconnect_all = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_")
+                || k.starts_with("CODEX_")
+                || k.starts_with("CLAUDE_")
+                || k.starts_with("OPENCODE_")
+                || k.starts_with("GEMINI_")
+                || k == "XDG_CONFIG_HOME"
+                || k == "APPDATA"
+            {
+                cmd.env_remove(k);
+            }
+        }
+        let out = cmd
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MAGPIE_RUST_HOME", root)
+            .env("MAGPIE_RUST_LISTEN", "127.0.0.1:18794")
+            .args(["disconnect", "all"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "disconnect all failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    // 1. Concurrent connect codex + connect claude
+    fs::write(&codex_cfg, orig_codex).unwrap();
+    fs::write(&claude_cfg, orig_claude).unwrap();
+    let p_codex = spawn_connect("codex");
+    let p_claude = spawn_connect("claude");
+    let o_codex = p_codex.wait_with_output().unwrap();
+    let o_claude = p_claude.wait_with_output().unwrap();
+    assert!(
+        o_codex.status.success(),
+        "codex failed: {}",
+        String::from_utf8_lossy(&o_codex.stderr)
+    );
+    assert!(
+        o_claude.status.success(),
+        "claude failed: {}",
+        String::from_utf8_lossy(&o_claude.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&fs::read(&claude_cfg).unwrap()).unwrap();
+    assert_eq!(
+        parsed["env"]["ANTHROPIC_BASE_URL"],
+        "http://127.0.0.1:18794"
+    );
+    run_disconnect_all();
+    assert_eq!(fs::read(&codex_cfg).unwrap(), orig_codex);
+    assert_eq!(fs::read(&claude_cfg).unwrap(), orig_claude);
+
+    // 2. Concurrent connect on the SAME client twice (5 rounds each for codex and claude)
+    for round in 0..5 {
+        fs::write(&codex_cfg, orig_codex).unwrap();
+        fs::write(&claude_cfg, orig_claude).unwrap();
+
+        let a = spawn_connect("codex");
+        let b = spawn_connect("codex");
+        let oa = a.wait_with_output().unwrap();
+        let ob = b.wait_with_output().unwrap();
+        assert!(
+            oa.status.success() && ob.status.success(),
+            "round {round} codex x2 failed: a={} b={}",
+            String::from_utf8_lossy(&oa.stderr),
+            String::from_utf8_lossy(&ob.stderr)
+        );
+
+        let c = spawn_connect("claude");
+        let d = spawn_connect("claude");
+        let oc = c.wait_with_output().unwrap();
+        let od = d.wait_with_output().unwrap();
+        assert!(
+            oc.status.success() && od.status.success(),
+            "round {round} claude x2 failed: c={} d={}",
+            String::from_utf8_lossy(&oc.stderr),
+            String::from_utf8_lossy(&od.stderr)
+        );
+
+        run_disconnect_all();
+        assert_eq!(fs::read(&codex_cfg).unwrap(), orig_codex);
+        assert_eq!(fs::read(&claude_cfg).unwrap(), orig_claude);
+    }
+}

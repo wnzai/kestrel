@@ -44,6 +44,121 @@ fn sidecar_mode(orig_mode: Option<u32>) -> Option<u32> {
     orig_mode.map(|m| m & 0o600)
 }
 
+struct ResolvedClientPath {
+    write_path: PathBuf,
+    is_symlink: bool,
+    exists: bool,
+}
+
+fn resolve_client_path(path: &Path) -> io::Result<ResolvedClientPath> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => Ok(ResolvedClientPath {
+            write_path: path.to_path_buf(),
+            is_symlink: false,
+            exists: true,
+        }),
+        Ok(meta) if meta.file_type().is_symlink() => match fs::metadata(path) {
+            Ok(target_meta) if target_meta.is_file() => {
+                let canonical = fs::canonicalize(path)?;
+                Ok(ResolvedClientPath {
+                    write_path: canonical,
+                    is_symlink: true,
+                    exists: true,
+                })
+            }
+            Ok(_) => Err(io::Error::other(format!(
+                "symlink {} points to a non-file",
+                path.display()
+            ))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let target_desc = fs::read_link(path)
+                    .map(|t| format!(" -> {}", t.display()))
+                    .unwrap_or_default();
+                Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!(
+                        "dangling symlink {}{} (target does not exist)",
+                        path.display(),
+                        target_desc
+                    ),
+                ))
+            }
+            Err(e) => Err(io::Error::new(
+                e.kind(),
+                format!("cannot resolve symlink {}: {e}", path.display()),
+            )),
+        },
+        Ok(_) => Err(io::Error::other("refusing a non-file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ResolvedClientPath {
+            write_path: path.to_path_buf(),
+            is_symlink: false,
+            exists: false,
+        }),
+        Err(e) => Err(e),
+    }
+}
+
+fn normalize_for_lock(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut cur = path.to_path_buf();
+    loop {
+        if let Ok(canon) = fs::canonicalize(&cur) {
+            let mut out = canon;
+            for part in tail.into_iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        let Some(name) = cur.file_name().map(|n| n.to_os_string()) else {
+            return path.to_path_buf();
+        };
+        tail.push(name);
+        if !cur.pop() {
+            return path.to_path_buf();
+        }
+    }
+}
+
+struct ClientLockGuard {
+    _file: fs::File,
+}
+
+fn lock_dir_for(home: Option<&Path>, client_path: &Path) -> PathBuf {
+    if let Some(h) = home {
+        return h.join(".config").join("magpie-rust").join("locks");
+    }
+    if let Some(cfg) = crate::setup::config_path() {
+        return cfg.parent().unwrap_or(Path::new(".")).join("locks");
+    }
+    client_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(".magpie-rust-locks")
+}
+
+fn lock_client_path(home: Option<&Path>, client_path: &Path) -> io::Result<ClientLockGuard> {
+    let lock_dir = lock_dir_for(home, client_path);
+    fs::create_dir_all(&lock_dir)?;
+    let key = normalize_for_lock(client_path);
+    let lock_path = lock_dir.join(format!(
+        "{}.lock",
+        digest(key.as_os_str().as_encoded_bytes())
+    ));
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    fs2::FileExt::lock_exclusive(&file)?;
+    Ok(ClientLockGuard { _file: file })
+}
+
 fn write_with_mode(path: &Path, data: &[u8], new: bool, mode: Option<u32>) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
@@ -265,6 +380,8 @@ fn patch(
 struct File {
     name: &'static str,
     path: PathBuf,
+    write_path: PathBuf,
+    is_symlink: bool,
     backup: PathBuf,
     marker: PathBuf,
     before: Option<Vec<u8>>,
@@ -286,11 +403,22 @@ impl File {
         let meta = read(&marker)?
             .map(|bytes| serde_json::from_slice(&bytes))
             .transpose()?;
-        let before = read(&path)?;
-        let before_mode = read_mode(&path)?;
+        let resolved = resolve_client_path(&path)?;
+        let before = if resolved.exists {
+            Some(fs::read(&resolved.write_path)?)
+        } else {
+            None
+        };
+        let before_mode = if resolved.exists {
+            read_mode(&resolved.write_path)?
+        } else {
+            None
+        };
         Ok(Self {
             name,
             path,
+            write_path: resolved.write_path,
+            is_symlink: resolved.is_symlink,
             backup,
             marker,
             before,
@@ -298,6 +426,21 @@ impl File {
             saved,
             meta,
         })
+    }
+    fn verify_unchanged(&self) -> io::Result<()> {
+        let current = resolve_client_path(&self.path)?;
+        if current.write_path != self.write_path || current.is_symlink != self.is_symlink {
+            return Err(io::Error::other("configuration changed"));
+        }
+        let current_bytes = if current.exists {
+            Some(fs::read(&current.write_path)?)
+        } else {
+            None
+        };
+        if current_bytes != self.before {
+            return Err(io::Error::other("configuration changed"));
+        }
+        Ok(())
     }
     fn target_mode(&self) -> Option<u32> {
         self.meta
@@ -326,29 +469,29 @@ impl File {
         if self.before.is_none() {
             return Ok(());
         }
-        let meta = fs::symlink_metadata(&self.path)?;
+        let meta = fs::symlink_metadata(&self.write_path)?;
         if !meta.is_file() {
-            return Err(io::Error::other("refusing a symlink or non-file"));
+            return Err(io::Error::other("refusing a non-file"));
         }
         if meta.permissions().readonly() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
                     "{} is read-only; make it writable before modifying client config",
-                    self.path.display()
+                    self.write_path.display()
                 ),
             ));
         }
         fs::OpenOptions::new()
             .write(true)
-            .open(&self.path)
+            .open(&self.write_path)
             .map_err(|err| {
                 if err.kind() == io::ErrorKind::PermissionDenied {
                     io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         format!(
                             "{} is not writable; check file permissions before modifying client config",
-                            self.path.display()
+                            self.write_path.display()
                         ),
                     )
                 } else {
@@ -382,9 +525,7 @@ impl File {
             .transpose()
     }
     fn apply_target(&self, addr: SocketAddr, target: Option<&str>) -> io::Result<()> {
-        if read(&self.path)? != self.before {
-            return Err(io::Error::other("configuration changed"));
-        }
+        self.verify_unchanged()?;
         self.ensure_writable()?;
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
@@ -407,7 +548,7 @@ impl File {
             if let Some(m) = orig_mode {
                 meta["mode"] = json!(m);
             }
-            write_with_mode(&self.path, &patched, false, orig_mode)?;
+            write_with_mode(&self.write_path, &patched, false, orig_mode)?;
             write_with_mode(
                 &self.marker,
                 &serde_json::to_vec(&meta)?,
@@ -437,7 +578,9 @@ impl File {
             let _ = fs::remove_file(&self.backup);
             return Err(err);
         }
-        if let Err(err) = write_with_mode(&self.path, &patched, self.before.is_none(), orig_mode) {
+        if let Err(err) =
+            write_with_mode(&self.write_path, &patched, self.before.is_none(), orig_mode)
+        {
             let _ = fs::remove_file(&self.marker);
             let _ = fs::remove_file(&self.backup);
             return Err(err);
@@ -445,9 +588,7 @@ impl File {
         Ok(())
     }
     fn apply(&self, connect: bool, data: &[u8], addr: SocketAddr) -> io::Result<()> {
-        if read(&self.path)? != self.before {
-            return Err(io::Error::other("configuration changed"));
-        }
+        self.verify_unchanged()?;
         if connect || self.meta.as_ref().is_some_and(|m| m["existed"] == true) {
             self.ensure_writable()?;
         }
@@ -466,7 +607,9 @@ impl File {
                 let _ = fs::remove_file(&self.backup);
                 return Err(err);
             }
-            if let Err(err) = write_with_mode(&self.path, data, self.before.is_none(), orig_mode) {
+            if let Err(err) =
+                write_with_mode(&self.write_path, data, self.before.is_none(), orig_mode)
+            {
                 let _ = fs::remove_file(&self.marker);
                 let _ = fs::remove_file(&self.backup);
                 return Err(err);
@@ -474,12 +617,15 @@ impl File {
         } else {
             if self.meta.as_ref().unwrap()["existed"] == true {
                 write_with_mode(
-                    &self.path,
+                    &self.write_path,
                     self.saved.as_ref().unwrap(),
                     false,
                     self.target_mode(),
                 )?;
             } else {
+                if self.is_symlink {
+                    return Err(io::Error::other("refusing to remove a symlink"));
+                }
                 fs::remove_file(&self.path)?;
             }
             fs::remove_file(&self.marker)?;
@@ -668,6 +814,7 @@ fn matches_client(entry_name: &str, client: &str) -> bool {
 /// Losslessly wires (or re-wires) one agent's config to point at the gateway
 /// and select `target` (`<provider>/<model>` or `group/<name>`).
 pub fn wire_target(home: Option<PathBuf>, agent: &str, target: &str) -> Result<(), String> {
+    let lock_home = home.clone();
     let (addr, files) = client_files(home)?;
     if !addr.ip().is_loopback() || addr.port() == 0 {
         return Err("wiring requires a fixed loopback address".into());
@@ -678,6 +825,12 @@ pub fn wire_target(home: Option<PathBuf>, agent: &str, target: &str) -> Result<(
         .collect();
     if matched.is_empty() {
         return Err(format!("unknown agent '{agent}'"));
+    }
+    let mut _locks = Vec::with_capacity(matched.len());
+    for (name, path) in &matched {
+        _locks.push(
+            lock_client_path(lock_home.as_deref(), path).map_err(|e| format!("{name}: {e}"))?,
+        );
     }
     for (name, path) in matched {
         let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
@@ -690,6 +843,7 @@ pub fn wire_target(home: Option<PathBuf>, agent: &str, target: &str) -> Result<(
 /// Losslessly wires one agent's base URL to the gateway without overriding its
 /// model selection (for same-agent subscription passthrough mode).
 pub fn wire_passthrough(home: Option<PathBuf>, agent: &str) -> Result<(), String> {
+    let lock_home = home.clone();
     let (addr, files) = client_files(home)?;
     if !addr.ip().is_loopback() || addr.port() == 0 {
         return Err("wiring requires a fixed loopback address".into());
@@ -700,6 +854,12 @@ pub fn wire_passthrough(home: Option<PathBuf>, agent: &str) -> Result<(), String
         .collect();
     if matched.is_empty() {
         return Err(format!("unknown agent '{agent}'"));
+    }
+    let mut _locks = Vec::with_capacity(matched.len());
+    for (name, path) in &matched {
+        _locks.push(
+            lock_client_path(lock_home.as_deref(), path).map_err(|e| format!("{name}: {e}"))?,
+        );
     }
     for (name, path) in matched {
         let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
@@ -715,8 +875,20 @@ pub fn report(
     clients_only: bool,
     preview: bool,
 ) -> Result<Value, String> {
+    let lock_home = home.clone();
     let (addr, files) = client_files(home)?;
     let mut report = json!({"clients":{},"listen":addr,"fixes":[]});
+    let mut _locks = Vec::new();
+    if let Some((client, _)) = &action {
+        for (name, path) in &files {
+            if matches_client(name, &client.client) {
+                _locks.push(
+                    lock_client_path(lock_home.as_deref(), path)
+                        .map_err(|e| format!("{name}: {e}"))?,
+                );
+            }
+        }
+    }
     let mut plans = Vec::new();
     for (name, path) in files {
         if let Some((client, _)) = &action
