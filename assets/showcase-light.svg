@@ -64,19 +64,19 @@
   <text x="446" y="363" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#0A0A0A">deepseek/deepseek-v4</text>
   <text x="792" y="363" text-anchor="end" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#0A0A0A"></text>
   <text x="414" y="410" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#6B7280">Profile</text>
-  <rect x="470" y="396" width="124" height="22" rx="11" fill="#F5F5F7"/>
+  <rect x="470" y="396" width="124" height="22" rx="11" fill="#F8FAFC"/>
   <rect x="472" y="398" width="60" height="18" rx="9" fill="#FFFFFF"/>
   <text x="502" y="411" text-anchor="middle" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" fill="#0A0A0A">work</text>
   <text x="563" y="411" text-anchor="middle" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6B7280">budget</text>
   <text x="806" y="410" text-anchor="end" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6B7280">magpie-rust quota</text>
   <text x="414" y="440" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6B7280">anthropic</text>
-  <rect x="500" y="433" width="250" height="6" rx="3" fill="#F5F5F7"/><rect x="500" y="433" width="230" height="6" rx="3" fill="#2563EB"/>
+  <rect x="500" y="433" width="250" height="6" rx="3" fill="#F8FAFC"/><rect x="500" y="433" width="230" height="6" rx="3" fill="#2563EB"/>
   <text x="806" y="440" text-anchor="end" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#0A0A0A">723k</text>
   <text x="414" y="462" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6B7280">openai</text>
-  <rect x="500" y="455" width="250" height="6" rx="3" fill="#F5F5F7"/><rect x="500" y="455" width="88" height="6" rx="3" fill="#2563EB"/>
+  <rect x="500" y="455" width="250" height="6" rx="3" fill="#F8FAFC"/><rect x="500" y="455" width="88" height="6" rx="3" fill="#2563EB"/>
   <text x="806" y="462" text-anchor="end" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#0A0A0A">274k</text>
   <text x="414" y="484" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6B7280">deepseek</text>
-  <rect x="500" y="477" width="250" height="6" rx="3" fill="#F5F5F7"/><rect x="500" y="477" width="54" height="6" rx="3" fill="#2563EB"/>
+  <rect x="500" y="477" width="250" height="6" rx="3" fill="#F8FAFC"/><rect x="500" y="477" width="54" height="6" rx="3" fill="#2563EB"/>
   <text x="806" y="484" text-anchor="end" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#0A0A0A">167k</text>
   <text x="414" y="518" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#6B7280">Task budget · refactor-42</text>
   <text x="806" y="518" text-anchor="end" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6B7280">8 / 8</text>
@@ -109,7 +109,7 @@
   <rect x="904" y="522" width="236" height="48" rx="24" fill="#0A0A0A"/>
   <circle cx="934" cy="546" r="13" fill="#EF4444"/><text x="934" y="550" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif" font-size="9" font-weight="800" fill="#FFFFFF">II</text>
   <text x="956" y="551" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Segoe UI', sans-serif" font-size="14" font-weight="600" fill="#FFFFFF">Phone kill-switch · 503</text>
-  <text x="60" y="604" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6B7280">4.7 MiB binary · 3.8 MiB idle RAM · +61 µs p50 · no telemetry · 127.0.0.1 only</text>
+  <text x="60" y="604" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6B7280">5.5 MiB binary · 4.6 MiB idle RAM · +61 µs p50 · no telemetry · 127.0.0.1 only</text>
   <g class="pkt">
     <circle r="5" fill="#2563EB" filter="url(#glow)">
       <animateMotion dur="4.2s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.3;1"><mpath href="#flowIn"/></animateMotion>

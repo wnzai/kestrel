@@ -211,7 +211,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         <div class="tile" data-testid="gate"><span class="label">${t("gate")}</span><strong class="${st.gate === "paused" ? "bad" : st.gate === "active" ? "good" : ""}">${gateText}</strong>
           <span class="muted mono">${t("uptime")} ${uptime(st.uptime_s)}</span></div>
         <div class="tile"><span class="label">${t("profilesTitle")}</span><strong class="mono">${escape(st.active_profile ?? "–")}</strong>
-          <span class="muted mono">magpie-rust ${escape(st.version)} · ${escape(st.config.listen)}</span></div>
+          <span class="muted mono">magpie-rust${st.version ? ` ${escape(st.version)}` : ""} · ${escape(st.config.listen)}</span></div>
       </div>`;
     const tasks = st.tasks.length
       ? st.tasks.map((task) => {

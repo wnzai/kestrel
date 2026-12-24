@@ -1,16 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 619" width="1080" height="619" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 638" width="1080" height="638" role="img" aria-labelledby="t d">
 <title id="t">Magpie-Rust terminal demo</title>
 <desc id="d">A recorded session: magpie-rust init writes the config, magpie-rust serve starts on 127.0.0.1:8787, a request is forwarded with HTTP 200, an over-budget request is stopped with HTTP 400 and a message naming --max-request-bytes, and /healthz returns ok.</desc>
 <style>
-text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;fill:#D5DCE3}
-.p{fill:#EE8A4E;font-weight:700}.c{fill:#F5E6CF;font-weight:600}.err{fill:#FF7B72}
+text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;fill:#CBD5E1}
+.p{fill:#60A5FA;font-weight:700}.c{fill:#F8FAFC;font-weight:600}.err{fill:#F87171}
 @keyframes s0{0%,0.00%{opacity:0}1.79%,100%{opacity:1}}.s0{animation:s0 14.0s linear infinite}@keyframes s1{0%,15.71%{opacity:0}17.50%,100%{opacity:1}}.s1{animation:s1 14.0s linear infinite}@keyframes s2{0%,31.43%{opacity:0}33.21%,100%{opacity:1}}.s2{animation:s2 14.0s linear infinite}@keyframes s3{0%,47.14%{opacity:0}48.93%,100%{opacity:1}}.s3{animation:s3 14.0s linear infinite}@keyframes s4{0%,62.86%{opacity:0}64.64%,100%{opacity:1}}.s4{animation:s4 14.0s linear infinite}
 @media (prefers-reduced-motion:reduce){text{animation:none!important;opacity:1}}
 </style>
-<rect width="1080" height="619" rx="12" fill="#0F1620"/>
-<rect width="1080" height="34" rx="12" fill="#17212C"/><rect y="22" width="1080" height="12" fill="#17212C"/>
+<rect width="1080" height="638" rx="12" fill="#0B0B0E"/>
+<rect width="1080" height="34" rx="12" fill="#141419"/><rect y="22" width="1080" height="12" fill="#141419"/>
 <circle cx="22" cy="17" r="6" fill="#FF5F57"/><circle cx="42" cy="17" r="6" fill="#FEBC2E"/><circle cx="62" cy="17" r="6" fill="#28C840"/>
-<text x="540" y="22" text-anchor="middle" style="fill:#A9B4BF;font-size:12.5px">magpie-rust — recorded with scripts/brand/demo.py</text>
+<text x="540" y="22" text-anchor="middle" style="fill:#8E95A5;font-size:12.5px">magpie-rust — recorded with scripts/brand/demo.py</text>
 <text class="s0" x="22" y="58"><tspan class="p">$ </tspan><tspan class="c">magpie-rust init --upstream http://127.0.0.1:8080</tspan></text>
 <text class="s0 out" x="22" y="77" xml:space="preserve">Wrote ~/.config/magpie-rust/magpie-rust.env</text>
 <text class="s0 out" x="22" y="96" xml:space="preserve">      ~/.config/magpie-rust/codex.config.toml</text>
@@ -24,15 +24,16 @@ text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 <text class="s0 out" x="22" y="248" xml:space="preserve">                   codex --profile magpie-rust</text>
 <text class="s0 out" x="22" y="267" xml:space="preserve">     OpenCode:     OPENCODE_CONFIG=~/.config/magpie-rust/opencode.json opencode</text>
 <text class="s0 out" x="22" y="286" xml:space="preserve">  3. curl http://127.0.0.1:8787/healthz</text>
-<text class="s1" x="22" y="324"><tspan class="p">$ </tspan><tspan class="c">magpie-rust serve --max-request-bytes 2048</tspan></text>
-<text class="s1 out" x="22" y="343" xml:space="preserve">Magpie-Rust is forwarding http://127.0.0.1:8787 to http://127.0.0.1:8080. Point clients at http://127.0.0.1:8787.</text>
-<text class="s2" x="22" y="381"><tspan class="p">$ </tspan><tspan class="c">curl localhost:8787/v1/messages -H x-api-key:… -d @hi.json</tspan></text>
-<text class="s2 out" x="22" y="400" xml:space="preserve">HTTP 200</text>
-<text class="s2 out" x="22" y="419" xml:space="preserve">content: pong</text>
-<text class="s3" x="22" y="457"><tspan class="p">$ </tspan><tspan class="c">curl localhost:8787/v1/messages -H x-api-key:… -d @long-chat.json</tspan></text>
-<text class="s3 err" x="22" y="476" xml:space="preserve">HTTP 400</text>
-<text class="s3 err" x="22" y="495" xml:space="preserve">error.message: Magpie-Rust: request body is 3064 bytes, over the per-request limit of 2048. Restart magpie-rust with a larger</text>
-<text class="s3 err" x="22" y="514" xml:space="preserve">  --max-request-bytes (or MAGPIE_RUST_MAX_REQUEST_BYTES).</text>
-<text class="s4" x="22" y="552"><tspan class="p">$ </tspan><tspan class="c">curl localhost:8787/healthz</tspan></text>
-<text class="s4 out" x="22" y="571" xml:space="preserve">ok</text>
+<text class="s0 out" x="22" y="305" xml:space="preserve">Tip: use `magpie-rust setup` (interactive) or `magpie-rust provider add` instead of `init`.</text>
+<text class="s1" x="22" y="343"><tspan class="p">$ </tspan><tspan class="c">magpie-rust serve --max-request-bytes 2048</tspan></text>
+<text class="s1 out" x="22" y="362" xml:space="preserve">Magpie-Rust is forwarding http://127.0.0.1:8787 to http://127.0.0.1:8080. Point clients at http://127.0.0.1:8787.</text>
+<text class="s2" x="22" y="400"><tspan class="p">$ </tspan><tspan class="c">curl localhost:8787/v1/messages -H x-api-key:… -d @hi.json</tspan></text>
+<text class="s2 out" x="22" y="419" xml:space="preserve">HTTP 200</text>
+<text class="s2 out" x="22" y="438" xml:space="preserve">content: pong</text>
+<text class="s3" x="22" y="476"><tspan class="p">$ </tspan><tspan class="c">curl localhost:8787/v1/messages -H x-api-key:… -d @long-chat.json</tspan></text>
+<text class="s3 err" x="22" y="495" xml:space="preserve">HTTP 400</text>
+<text class="s3 err" x="22" y="514" xml:space="preserve">error.message: Magpie-Rust: request body is 3064 bytes, over the per-request limit of 2048. Restart magpie-rust with a larger</text>
+<text class="s3 err" x="22" y="533" xml:space="preserve">  --max-request-bytes (or MAGPIE_RUST_MAX_REQUEST_BYTES).</text>
+<text class="s4" x="22" y="571"><tspan class="p">$ </tspan><tspan class="c">curl localhost:8787/healthz</tspan></text>
+<text class="s4 out" x="22" y="590" xml:space="preserve">ok</text>
 </svg>

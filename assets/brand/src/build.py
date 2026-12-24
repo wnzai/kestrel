@@ -151,7 +151,7 @@ if os.path.abspath(OUT) == os.path.join(REPO, 'assets', 'brand'):
     def social():
         d, tw, cap = build_text.text_path('Magpie-Rust', 96, 'InterDisplay-SemiBold')
         t1, w1, _ = build_text.text_path('The 5.5 MiB seatbelt for API-key coding agents.', 34, 'Inter-SemiBold')
-        t2, w2, _ = build_text.text_path('429 auto-failover · OpenAI ↔ Anthropic bridge · anti-loop budgets · phone kill-switch', 22, 'Inter-Medium')
+        t2, w2, _ = build_text.text_path('429 & pace routing · privacy redaction · LAN quotas · phone kill-switch', 22, 'Inter-Medium')
         t3, w3, _ = build_text.text_path('github.com/wnzai/magpie-rust', 20, 'Inter-Medium')
         mark_px = 176; gap = 36; total = mark_px + gap + tw; x0 = (1280 - total) / 2; my = 150
         base = my + mark_px / 2 + cap / 2
