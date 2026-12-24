@@ -5,6 +5,18 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-24
+
+### Fixed
+
+- **Android Companion status bar icon contrast & dynamic edge-to-edge insets (#35)**: enforced dark status bar icons on `#F4F6F3` across both system light and dark modes (raising dark-mode Android 15 status bar contrast from `1.01:1` to `5.62:1`) and applied dynamic `WindowInsets` (`statusBars`, `navigationBars`, `displayCutout`) so first-launch and paired content never collides with system bars.
+- **Android Companion dark-mode bottom navigation bar contrast (#36)**: added a native bottom-inset `#1C2021` scrim sized to `WindowInsets.Type.navigationBars().bottom` in System Dark Mode with `setNavigationBarContrastEnforced(false)` so native light 3-button (`9.67:1`) and gesture (`14.14:1`) indicators stay cleanly readable while keeping light-mode native dark icons (`8.65:1` / `5.62:1`) and the top status bar fix intact.
+- **`tests/management.rs` ephemeral port reuse race (#37)**: kept test listeners bound simultaneously while allocating distinct loopback ports and serialized reservation-to-bind sequences within `tests/management.rs`.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 20 → 21, `versionName=0.9.4`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.9.4`.
+
 ## [0.9.3] - 2026-12-24
 
 ### Added
