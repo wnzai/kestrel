@@ -1,6 +1,9 @@
 name: Pages
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
   push:
     branches: [main]
     paths:
@@ -8,6 +11,7 @@ on:
       - 'assets/**'
       - 'docs/screenshots/app-*.png'
       - 'docs/screenshots/demo-*.gif'
+      - 'scripts/check-pages-release.py'
       - '.github/workflows/pages.yml'
 
 permissions:
@@ -19,12 +23,27 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.release_gate.outputs.deploy }}
     steps:
+      # Always evaluate and assemble from `main` HEAD (never from an older release tag)
+      # so re-runs or older-tag workflows can never roll back newer website updates.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: main
           persist-credentials: false
+      - name: Verify referenced release assets are published
+        id: release_gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/check-pages-release.py \
+            --repo "${{ github.repository }}" \
+            --github-output "$GITHUB_OUTPUT"
       - name: Assemble site
+        if: steps.release_gate.outputs.deploy == 'true'
         run: |
           mkdir -p _site
           cp site/index.html site/languages.js site/site.webmanifest _site/
@@ -38,11 +57,13 @@ jobs:
           cp assets/brand/mark-192.png _site/icon-192.png
           cp assets/brand/mark-512.png _site/icon-512.png
       - uses: actions/upload-pages-artifact@v3
+        if: steps.release_gate.outputs.deploy == 'true'
         with:
           path: _site
 
   deploy:
     needs: build
+    if: needs.build.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write

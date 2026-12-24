@@ -54,3 +54,10 @@ actual=$("$signer" verify --print-certs "$work/check/$apk" | sed -n 's/.*Signer 
 expected=$(tr -d '[:space:]' < "$work/src/mobile/android/release-cert.sha256" | tr 'A-F' 'a-f')
 [[ "$actual" == "$expected" ]] || { echo "error: downloaded APK signer mismatch ($actual != $expected)" >&2; exit 1; }
 echo "Uploaded and verified $apk on $repo $tag (signer $actual)"
+
+# Trigger Pages re-evaluation on main so a deferred website deploy publishes now that all assets (including APK) are live.
+if gh workflow run pages.yml --repo "$repo" --ref main >/dev/null 2>&1; then
+  echo "Dispatched Pages workflow on main to publish site if release assets are now complete"
+else
+  echo "Note: could not dispatch pages.yml automatically (workflow_run on Release completion will still publish Pages)"
+fi

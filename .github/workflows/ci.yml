@@ -31,6 +31,8 @@ jobs:
           fi
       - name: Verify published benchmark metrics consistency
         run: python3 scripts/check-metrics.py
+      - name: Verify Pages release-readiness gate tests
+        run: python3 scripts/test_check_pages_release.py
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets
   windows:
