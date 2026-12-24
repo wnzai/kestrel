@@ -16,6 +16,7 @@ mod share;
 mod sse;
 mod status;
 mod task;
+mod update;
 mod usage;
 mod wizard;
 
@@ -81,6 +82,7 @@ Observe:
   status      Show gateway status, privacy redactions, and connected clients
   doctor      Diagnose port, config, upstream reachability, and client wiring
   quota       Show tokens, USD cost, 429/503 counts, failovers, and redactions
+  update      Check for stable updates and show upgrade instructions (never auto-installs)
 
 Options:
 {options}
@@ -202,6 +204,8 @@ enum Command {
         #[arg(long)]
         reset: bool,
     },
+    /// Check for stable updates and print platform-appropriate upgrade instructions (no silent install).
+    Update(update::UpdateArgs),
 }
 
 #[derive(Args)]
@@ -376,7 +380,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
     }
     let cmd = subcommand.as_deref().and_then(|s| s.to_str());
     let replace = cmd == Some("configure") || (cmd == Some("doctor") && preview);
-    let config = if matches!(cmd, Some("configure" | "disconnect" | "down")) {
+    let config = if matches!(cmd, Some("configure" | "disconnect" | "down" | "update")) {
         None
     } else {
         match setup::load() {
@@ -472,9 +476,30 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Err(e) => fatal(bin_name, &e),
     };
     match cli.command {
-        Command::Setup(args) => done(wizard::run(args, cli.home)),
-        Command::Up | Command::Down | Command::Status { .. } => {
-            done(background::run(cli.command, cli.home).map_err(|e| e.to_string()))
+        Command::Setup(args) => {
+            let interactive = !args.yes;
+            let code = done(wizard::run(args, cli.home));
+            if code == ExitCode::SUCCESS && interactive {
+                update::maybe_notify_cli_stderr();
+            }
+            code
+        }
+        Command::Up => {
+            let code = done(background::run(Command::Up, cli.home).map_err(|e| e.to_string()));
+            if code == ExitCode::SUCCESS {
+                update::maybe_notify_cli_stderr();
+            }
+            code
+        }
+        Command::Down => done(background::run(Command::Down, cli.home).map_err(|e| e.to_string())),
+        Command::Status { json } => {
+            let code = done(
+                background::run(Command::Status { json }, cli.home).map_err(|e| e.to_string()),
+            );
+            if code == ExitCode::SUCCESS && !json {
+                update::maybe_notify_cli_stderr();
+            }
+            code
         }
         Command::Connect(c) => {
             eprintln!(
@@ -504,7 +529,11 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
                     }
                 }
             }
-            done(clients::run(cli.home, None, clients_only, json, preview))
+            let code = done(clients::run(cli.home, None, clients_only, json, preview));
+            if code == ExitCode::SUCCESS && !json && !clients_only {
+                update::maybe_notify_cli_stderr();
+            }
+            code
         }
         Command::Configure { upstream, routes } => {
             eprintln!(
@@ -539,7 +568,14 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Command::Price { command } => done(pricing::run_price(command)),
         Command::Share { command } => done(share::run_share(command)),
         Command::Key { command } => done(share::run_key(command)),
-        Command::Quota { json, reset } => done(ledger::run_quota(json, reset)),
+        Command::Quota { json, reset } => {
+            let code = done(ledger::run_quota(json, reset));
+            if code == ExitCode::SUCCESS && !json && !reset {
+                update::maybe_notify_cli_stderr();
+            }
+            code
+        }
+        Command::Update(args) => done(update::run(args)),
         Command::Serve(config) => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()

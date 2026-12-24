@@ -36,6 +36,44 @@ export function createBridge(mock = globalThis.__MAGPIE_RUST_MOCK__) {
       return { running: false, address: null, error: null };
     },
     gateway_status: () => (state.running ? state.status : null),
+    check_update: ({ manual = false } = {}) => {
+      if (state.update) {
+        const u = structuredClone(state.update);
+        if (!manual && !u.auto_check) return { ...u, status: "disabled", cached: true };
+        return { ...u, cached: !manual };
+      }
+      return {
+        current_version: state.setup?.appVersion || state.status?.version || "0.9.3",
+        latest_version: state.setup?.appVersion || state.status?.version || "0.9.3",
+        update_available: false,
+        status: "up_to_date",
+        cached: !manual,
+        auto_check: true,
+        skipped_version: null,
+        dismissed_version: null,
+        release_url: "https://github.com/wnzai/magpie-rust/releases/latest",
+        install_method: "desktop-macos",
+        upgrade_command: "curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh -s -- --desktop",
+        checked_at_unix_s: 0,
+        retry_after_unix_s: null,
+      };
+    },
+    set_update_pref: ({ action, version = null, enabled = null } = {}) => {
+      state.update ??= handlers.check_update({ manual: false });
+      if (action === "skip") state.update.skipped_version = version;
+      if (action === "dismiss") state.update.dismissed_version = version;
+      if (action === "clear_skip") {
+        state.update.skipped_version = null;
+        state.update.dismissed_version = null;
+      }
+      if (action === "set_auto") state.update.auto_check = Boolean(enabled);
+      return structuredClone(state.update);
+    },
+    open_release_url: ({ url }) => {
+      state.openedUrls ??= [];
+      state.openedUrls.push(url);
+      return null;
+    },
   };
   return {
     mock: true,

@@ -176,3 +176,81 @@ fn saving_can_clear_route_overrides() {
     assert_eq!(config::load(&config).routes["fallback"], "");
     assert_eq!(config::load(&config).listen, listen);
 }
+
+#[test]
+fn desktop_recognizes_cli_setup_magpie_json_and_running_managed_gateway() {
+    let Some(binary) = binary() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cfg_dir = home.join(".config/magpie-rust");
+    let config = cfg_dir.join("magpie-rust.env");
+    let upstream = mock_upstream();
+    let listen = free_port();
+
+    // Run `magpie-rust setup --yes` (writes magpie.json + MAGPIE_RUST_LISTEN, starts `up`)
+    let setup_out = std::process::Command::new(&binary)
+        .arg("--home")
+        .arg(home)
+        .args([
+            "setup",
+            "--yes",
+            "--provider",
+            "localmock",
+            "--protocol",
+            "openai",
+            "--base-url",
+            &upstream,
+            "--model",
+            "gpt-5.5",
+            "--agent",
+            "none",
+            "--listen",
+            &listen,
+            "--skip-test",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        setup_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&setup_out.stderr)
+    );
+
+    // Desktop must see configured == true from magpie.json fallback.
+    let loaded = config::load(&config);
+    assert!(loaded.configured, "{loaded:?}");
+    assert_eq!(loaded.upstream, upstream);
+    assert_eq!(loaded.listen, listen);
+
+    // Desktop must recognize the already-running CLI-managed gateway and read /api/status.
+    let gw = Gateway::default();
+    let st = gw.state_with_config(&config);
+    assert!(st.running, "{st:?}");
+    assert_eq!(st.address.as_deref(), Some(listen.as_str()));
+    let status = gw.status_with_config(&config).unwrap().unwrap();
+    assert_eq!(status["config"]["listen"], listen);
+
+    // Stopping from Desktop cleanly stops the CLI-managed gateway via `magpie-rust down`.
+    let stopped = gw.stop_with_config(&binary, &config);
+    assert!(!stopped.running, "{stopped:?}");
+}
+
+#[test]
+fn desktop_update_prefs_and_url_guard() {
+    let Some(binary) = binary() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("magpie-rust.env");
+
+    let skipped = gateway::set_update_pref(&binary, &config, "skip", Some("0.9.3"), None).unwrap();
+    assert_eq!(skipped["skipped_version"], "0.9.3");
+
+    let off = gateway::set_update_pref(&binary, &config, "set_auto", None, Some(false)).unwrap();
+    assert_eq!(off["auto_check"], false);
+
+    let cleared = gateway::set_update_pref(&binary, &config, "clear_skip", None, None).unwrap();
+    assert!(cleared["skipped_version"].is_null());
+
+    // Refuse untrusted non-official release URLs.
+    assert!(gateway::open_release_url("https://evil.example/download").is_err());
+    assert!(gateway::open_release_url("file:///etc/passwd").is_err());
+}

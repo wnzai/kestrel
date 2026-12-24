@@ -61,10 +61,10 @@ if [ -z "$tag" ]; then
     esac
 fi
 case "$tag" in
-    *[!v0-9.]*) fail "expected a stable release tag such as v0.9.2" ;;
+    *[!v0-9.]*) fail "expected a stable release tag such as v0.9.3" ;;
 esac
 printf '%s\n' "$tag" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+' ||
-    fail "expected a stable release tag such as v0.9.2"
+    fail "expected a stable release tag such as v0.9.3"
 
 work_dir=$(mktemp -d)
 pending=
@@ -110,8 +110,7 @@ if [ "$desktop" -eq 1 ]; then
 
     rm -rf -- "$app_dir/Magpie-Rust Desktop.app"
     mv -- "$stage_app" "$app_dir/Magpie-Rust Desktop.app"
-    xattr -dr com.apple.quarantine "$app_dir/Magpie-Rust Desktop.app" >/dev/null 2>&1 || true
-    printf 'Installed %s/Magpie-Rust Desktop.app (%s) — no browser quarantine; double-click to open.\n' "$app_dir" "$tag"
+    printf 'Installed %s/Magpie-Rust Desktop.app (%s) — verified SHA-256; existing config in ~/.config/magpie-rust preserved.\n' "$app_dir" "$tag"
     exit 0
 fi
 

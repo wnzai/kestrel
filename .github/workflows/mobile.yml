@@ -29,6 +29,8 @@ jobs:
       - name: Install pinned Android SDK and build tools
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Run Android UpdatePolicy unit tests
+        run: bash mobile/android/test-update-policy.sh
       - run: bash mobile/android/build.sh
       - uses: actions/upload-artifact@v4
         with:

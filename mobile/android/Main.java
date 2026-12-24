@@ -1,9 +1,14 @@
 package io.kestrel.companion;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
+import android.view.View;
 import android.widget.*;
 import java.io.*;
 import java.net.*;
@@ -11,14 +16,29 @@ import java.nio.charset.StandardCharsets;
 import javax.net.ssl.*;
 import org.json.JSONObject;
 
-/** Offline-first native shell. Pairing credentials live only in this activity. */
+/**
+ * Offline-first native shell. Pairing credentials live only in this activity (RAM-only).
+ * Optional stable-release update checks query GitHub's public releases/latest endpoint
+ * with zero user/device data, strict 3 s timeout, 24 h cooldown, and never auto-install.
+ */
 public class Main extends Activity {
-    private LinearLayout panel;
+    private static final String UPDATE_PREFS = "magpie_update_prefs";
+    private static final String PREF_AUTO_CHECK = "auto_check";
+    private static final String PREF_LAST_CHECK = "last_check_ms";
+    private static final String PREF_BACKOFF_UNTIL = "backoff_until_ms";
+    private static final String PREF_LATEST_VER = "latest_version";
+    private static final String PREF_RELEASE_URL = "release_url";
+    private static final String PREF_SKIPPED_VER = "skipped_version";
+    private static final String PREF_DISMISSED_VER = "dismissed_version";
+
+    private LinearLayout panel, updateBanner;
     private EditText link;
-    private TextView state, host, stats;
+    private TextView state, host, stats, updateBannerText, updateStatus;
     private Button pair, refresh, pause, resume, trip, revoke;
-    private String origin, cookie;
-    private boolean busy, controls;
+    private Button checkUpdateBtn, downloadUpdateBtn, skipUpdateBtn, dismissUpdateBtn;
+    private CheckBox autoCheckBox;
+    private String origin, cookie, appVersion, latestVersion, releaseUrl;
+    private boolean busy, controls, checkingUpdate;
 
     private int dp(int value) {
         return Math.round(getResources().getDisplayMetrics().density * value);
@@ -43,15 +63,61 @@ public class Main extends Activity {
         return b;
     }
 
+    private SharedPreferences updatePrefs() {
+        return getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
+    }
+
+    private String resolveAppVersion() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (info != null && info.versionName != null && !info.versionName.trim().isEmpty()) {
+                return info.versionName.trim();
+            }
+        } catch (Exception ignored) {}
+        return "0.9.3";
+    }
+
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        appVersion = resolveAppVersion();
         ScrollView screen = new ScrollView(this);
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(22),dp(46),dp(22),dp(42));
         panel.setBackgroundColor(Color.rgb(244,246,243));
         screen.addView(panel);
-        label("Magpie-Rust Companion",26);
+        label("Magpie-Rust Companion v" + appVersion,24);
+
+        // Non-intrusive update banner (hidden unless a newer unskipped stable release exists).
+        updateBanner = new LinearLayout(this);
+        updateBanner.setOrientation(LinearLayout.VERTICAL);
+        updateBanner.setPadding(dp(12), dp(10), dp(12), dp(10));
+        updateBanner.setBackgroundColor(Color.rgb(230, 240, 255));
+        updateBanner.setVisibility(View.GONE);
+        updateBannerText = new TextView(this);
+        updateBannerText.setTextSize(14);
+        updateBannerText.setTextColor(Color.rgb(20, 46, 48));
+        updateBanner.addView(updateBannerText);
+        LinearLayout bannerActions = new LinearLayout(this);
+        bannerActions.setOrientation(LinearLayout.HORIZONTAL);
+        downloadUpdateBtn = new Button(this);
+        downloadUpdateBtn.setText("Download");
+        downloadUpdateBtn.setAllCaps(false);
+        downloadUpdateBtn.setOnClickListener(v -> openReleasePage());
+        skipUpdateBtn = new Button(this);
+        skipUpdateBtn.setText("Skip");
+        skipUpdateBtn.setAllCaps(false);
+        skipUpdateBtn.setOnClickListener(v -> skipCurrentUpdate());
+        dismissUpdateBtn = new Button(this);
+        dismissUpdateBtn.setText("Dismiss");
+        dismissUpdateBtn.setAllCaps(false);
+        dismissUpdateBtn.setOnClickListener(v -> dismissCurrentUpdate());
+        bannerActions.addView(downloadUpdateBtn);
+        bannerActions.addView(skipUpdateBtn);
+        bannerActions.addView(dismissUpdateBtn);
+        updateBanner.addView(bannerActions);
+        panel.addView(updateBanner);
+
         state = label("Offline · Not paired",20);
         state.setTextColor(Color.rgb(9,107,96));
         host = label("Last upstream  —",18);
@@ -72,8 +138,154 @@ public class Main extends Activity {
         trip = button("Open circuit","trip");
         revoke = button("Revoke pairing","revoke");
         label("Copy the QR link from your scanner. Use a trusted LAN certificate. Closing this screen clears the local session. Revoke before leaving to end server access.",14);
+
+        // Updates controls (manual check + opt-out toggle; never auto-installs or uploads user data).
+        checkUpdateBtn = new Button(this);
+        checkUpdateBtn.setText("Check for updates");
+        checkUpdateBtn.setAllCaps(false);
+        checkUpdateBtn.setOnClickListener(v -> checkForUpdates(true));
+        panel.addView(checkUpdateBtn);
+
+        autoCheckBox = new CheckBox(this);
+        autoCheckBox.setText("Auto-check stable updates (24 h, no user data)");
+        autoCheckBox.setChecked(updatePrefs().getBoolean(PREF_AUTO_CHECK, true));
+        autoCheckBox.setOnCheckedChangeListener((btn, checked) ->
+            updatePrefs().edit().putBoolean(PREF_AUTO_CHECK, checked).apply()
+        );
+        panel.addView(autoCheckBox);
+
+        updateStatus = label("Updates: v" + appVersion + " · GitHub stable releases only (no silent install)", 13);
         setContentView(screen);
         sync();
+        renderCachedUpdate();
+        maybeAutoCheckUpdate();
+    }
+
+    private void renderCachedUpdate() {
+        SharedPreferences prefs = updatePrefs();
+        latestVersion = prefs.getString(PREF_LATEST_VER, null);
+        releaseUrl = UpdatePolicy.sanitizeReleaseUrl(prefs.getString(PREF_RELEASE_URL, null), latestVersion);
+        String skipped = prefs.getString(PREF_SKIPPED_VER, null);
+        String dismissed = prefs.getString(PREF_DISMISSED_VER, null);
+        if (UpdatePolicy.shouldShowBanner(appVersion, latestVersion, skipped, dismissed)) {
+            updateBannerText.setText("Stable update available: v" + latestVersion + " (current v" + appVersion + ")");
+            updateBanner.setVisibility(View.VISIBLE);
+        } else {
+            updateBanner.setVisibility(View.GONE);
+        }
+    }
+
+    private void maybeAutoCheckUpdate() {
+        SharedPreferences prefs = updatePrefs();
+        long now = System.currentTimeMillis();
+        boolean auto = prefs.getBoolean(PREF_AUTO_CHECK, true);
+        long last = prefs.getLong(PREF_LAST_CHECK, 0L);
+        long backoff = prefs.getLong(PREF_BACKOFF_UNTIL, 0L);
+        if (UpdatePolicy.shouldAutoCheck(now, last, backoff, auto)) {
+            checkForUpdates(false);
+        }
+    }
+
+    private void openReleasePage() {
+        String url = UpdatePolicy.sanitizeReleaseUrl(releaseUrl, latestVersion);
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            updateStatus.setText("Open in browser: " + url);
+        }
+    }
+
+    private void skipCurrentUpdate() {
+        if (latestVersion != null) {
+            updatePrefs().edit().putString(PREF_SKIPPED_VER, latestVersion).apply();
+            updateStatus.setText("Skipped reminder for v" + latestVersion);
+        }
+        updateBanner.setVisibility(View.GONE);
+    }
+
+    private void dismissCurrentUpdate() {
+        if (latestVersion != null) {
+            updatePrefs().edit().putString(PREF_DISMISSED_VER, latestVersion).apply();
+        }
+        updateBanner.setVisibility(View.GONE);
+    }
+
+    private void checkForUpdates(boolean manual) {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        if (manual) {
+            checkUpdateBtn.setEnabled(false);
+            updateStatus.setText("Checking GitHub stable releases…");
+        }
+        Thread worker = new Thread(() -> {
+            long now = System.currentTimeMillis();
+            String message = null;
+            HttpsURLConnection conn = null;
+            try {
+                conn = (HttpsURLConnection) new URL(UpdatePolicy.RELEASE_API_URL).openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(2000);
+                conn.setReadTimeout(3000);
+                conn.setUseCaches(false);
+                // Privacy invariant: send no device, OS, version, or pairing information.
+                conn.setRequestProperty("User-Agent", "magpie-rust-update-check");
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                int code = conn.getResponseCode();
+                if (code == 403 || code == 429) {
+                    long until = UpdatePolicy.computeBackoffUntilMs(
+                        now, conn.getHeaderField("Retry-After"), conn.getHeaderField("X-RateLimit-Reset")
+                    );
+                    updatePrefs().edit().putLong(PREF_BACKOFF_UNTIL, until).apply();
+                    message = "Rate limited by GitHub; backing off automatically.";
+                } else if (code == 200) {
+                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                    try (InputStream in = conn.getInputStream()) {
+                        byte[] chunk = new byte[1024];
+                        int n;
+                        while ((n = in.read(chunk)) != -1) {
+                            if (buf.size() + n > 131072) throw new IOException("response too large");
+                            buf.write(chunk, 0, n);
+                        }
+                    }
+                    JSONObject doc = new JSONObject(buf.toString("UTF-8"));
+                    boolean draft = doc.optBoolean("draft", false);
+                    boolean prerelease = doc.optBoolean("prerelease", false);
+                    String tag = doc.optString("tag_name", "");
+                    String norm = (!draft && !prerelease) ? UpdatePolicy.normalizeStable(tag) : null;
+                    String url = UpdatePolicy.sanitizeReleaseUrl(doc.optString("html_url", null), norm);
+                    SharedPreferences.Editor ed = updatePrefs().edit()
+                        .putLong(PREF_LAST_CHECK, now)
+                        .putLong(PREF_BACKOFF_UNTIL, 0L);
+                    if (norm != null) {
+                        ed.putString(PREF_LATEST_VER, norm).putString(PREF_RELEASE_URL, url);
+                        if (manual) ed.remove(PREF_DISMISSED_VER);
+                    }
+                    ed.apply();
+                    if (norm != null && UpdatePolicy.isNewerStable(appVersion, norm)) {
+                        message = "Update available: v" + norm + " — tap Download to open GitHub Releases.";
+                    } else {
+                        message = "Up to date (v" + appVersion + ").";
+                    }
+                } else {
+                    message = "Offline or update check unavailable (HTTP " + code + ").";
+                }
+            } catch (Exception e) {
+                message = "Offline or update server unreachable (LAN kill-switch unaffected).";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            final String finalMsg = message;
+            runOnUiThread(() -> {
+                checkingUpdate = false;
+                checkUpdateBtn.setEnabled(true);
+                renderCachedUpdate();
+                if (manual && finalMsg != null) {
+                    updateStatus.setText(finalMsg);
+                }
+            });
+        });
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void sync() {

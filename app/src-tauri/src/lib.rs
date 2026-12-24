@@ -62,8 +62,9 @@ fn save_settings(
 }
 
 #[tauri::command]
-fn gateway_state(gateway: tauri::State<Gateway>) -> GatewayState {
-    gateway.state()
+async fn gateway_state(gateway: tauri::State<'_, Gateway>) -> Result<GatewayState, String> {
+    let path = config_path()?;
+    Ok(gateway.state_with_config(&path))
 }
 
 #[tauri::command]
@@ -72,13 +73,48 @@ async fn start_gateway(gateway: tauri::State<'_, Gateway>) -> Result<GatewayStat
 }
 
 #[tauri::command]
-fn stop_gateway(gateway: tauri::State<Gateway>) -> GatewayState {
-    gateway.stop()
+async fn stop_gateway(gateway: tauri::State<'_, Gateway>) -> Result<GatewayState, String> {
+    let path = config_path()?;
+    Ok(gateway.stop_with_config(&gateway::magpie_binary(), &path))
 }
 
 #[tauri::command]
 async fn gateway_status(gateway: tauri::State<'_, Gateway>) -> Result<Option<Value>, String> {
-    gateway.status()
+    let path = config_path()?;
+    gateway.status_with_config(&path)
+}
+
+#[tauri::command]
+async fn check_update(manual: bool) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        gateway::check_update(&gateway::magpie_binary(), &config_path()?, manual)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_update_pref(
+    action: String,
+    version: Option<String>,
+    enabled: Option<bool>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        gateway::set_update_pref(
+            &gateway::magpie_binary(),
+            &config_path()?,
+            &action,
+            version.as_deref(),
+            enabled,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_release_url(url: String) -> Result<(), String> {
+    gateway::open_release_url(&url)
 }
 
 pub fn run() {
@@ -89,6 +125,7 @@ pub fn run() {
             let menu = MenuBuilder::new(app)
                 .text("show", "Status / 状态")
                 .text("routes", "Switch upstream… / 切换上游")
+                .text("updates", "Check for updates… / 检查更新")
                 .separator()
                 .text("pause", "Pause gateway / 暂停")
                 .text("resume", "Start or resume / 启动或恢复")
@@ -119,18 +156,24 @@ pub fn run() {
                                         gateway.start(&gateway::magpie_binary(), &path);
                                     }
                                 } else {
-                                    gateway.stop();
+                                    if let Ok(path) = config_path() {
+                                        gateway.stop_with_config(&gateway::magpie_binary(), &path);
+                                    } else {
+                                        gateway.stop();
+                                    }
                                 }
                             });
                         }
                         "quit" => app.exit(0),
-                        "show" | "routes" => {
+                        "show" | "routes" | "updates" => {
                             if let Some(w) = app.get_webview_window("main") {
                                 let _ = w.show();
                                 let _ = w.unminimize();
                                 let _ = w.set_focus();
                                 let _ = w.eval(if id == "routes" {
                                     r#"document.querySelector('[data-tab="settings"]')?.click()"#
+                                } else if id == "updates" {
+                                    r#"document.querySelector('[data-tab="settings"]')?.click(); setTimeout(() => document.querySelector('[data-action="check-update"]')?.click(), 60);"#
                                 } else {
                                     r#"document.querySelector('[data-tab="dashboard"]')?.click()"#
                                 });
@@ -157,7 +200,10 @@ pub fn run() {
             gateway_state,
             start_gateway,
             stop_gateway,
-            gateway_status
+            gateway_status,
+            check_update,
+            set_update_pref,
+            open_release_url
         ])
         .build(tauri::generate_context!())
         .expect("error while building Magpie-Rust Desktop")
