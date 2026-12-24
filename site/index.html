@@ -24,7 +24,7 @@
 <script>try{const t=localStorage.getItem("magpie.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}</script>
 <style>
 :root {
-  --bg: #FFFFFF; --panel: #FFFFFF; --soft: #F8FAFC; --soft2: #F1F5F9; --line: #E5E7EB; --line2: #CBD5E1;
+  --bg: #FFFFFF; --panel: #FFFFFF; --panel-0: rgba(255, 255, 255, 0); --cmp-shadow: rgba(15, 23, 42, .12); --soft: #F8FAFC; --soft2: #F1F5F9; --line: #E5E7EB; --line2: #CBD5E1;
   --text: #0A0A0A; --text2: #334155; --muted: #64748B; --ink: #0A0A0A; --ink-text: #FFFFFF; --hub-bg: #0A0A0A; --hub-fg: #FFFFFF;
   --accent: #2563EB; --accent-glow: rgba(37, 99, 235, .14); --accent-bg: #EFF6FF; --accent-line: rgba(37, 99, 235, .34);
   --green: #10B981; --green-bg: #ECFDF5; --green-line: rgba(16, 185, 129, .38);
@@ -37,7 +37,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0B0B0E; --panel: #121217; --soft: #17171E; --soft2: #1E1E27; --line: rgba(255, 255, 255, .09); --line2: rgba(255, 255, 255, .18);
+    --bg: #0B0B0E; --panel: #121217; --panel-0: rgba(18, 18, 23, 0); --cmp-shadow: rgba(0, 0, 0, .52); --soft: #17171E; --soft2: #1E1E27; --line: rgba(255, 255, 255, .09); --line2: rgba(255, 255, 255, .18);
     --text: #F4F5F8; --text2: #CBD5E1; --muted: #8E95A5; --ink: #F8FAFC; --ink-text: #0B0B0E; --hub-bg: #1E293B; --hub-fg: #F8FAFC;
     --accent: #3B82F6; --accent-glow: rgba(59, 130, 246, .24); --accent-bg: rgba(59, 130, 246, .14); --accent-line: rgba(96, 165, 250, .42);
     --green: #34D399; --green-bg: rgba(52, 211, 153, .14); --green-line: rgba(52, 211, 153, .42);
@@ -47,7 +47,7 @@
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0B0B0E; --panel: #121217; --soft: #17171E; --soft2: #1E1E27; --line: rgba(255, 255, 255, .09); --line2: rgba(255, 255, 255, .18);
+  --bg: #0B0B0E; --panel: #121217; --panel-0: rgba(18, 18, 23, 0); --cmp-shadow: rgba(0, 0, 0, .52); --soft: #17171E; --soft2: #1E1E27; --line: rgba(255, 255, 255, .09); --line2: rgba(255, 255, 255, .18);
   --text: #F4F5F8; --text2: #CBD5E1; --muted: #8E95A5; --ink: #F8FAFC; --ink-text: #0B0B0E; --hub-bg: #1E293B; --hub-fg: #F8FAFC;
   --accent: #3B82F6; --accent-glow: rgba(59, 130, 246, .24); --accent-bg: rgba(59, 130, 246, .14); --accent-line: rgba(96, 165, 250, .42);
   --green: #34D399; --green-bg: rgba(52, 211, 153, .14); --green-line: rgba(52, 211, 153, .42);
@@ -381,15 +381,25 @@ h3 { font-size: 1.04rem; margin: 0 0 .4rem; letter-spacing: -.018em; font-weight
 .section-lead { color: var(--muted); margin: 0; font-size: .98rem; }
 
 /* COMPARISON TABLE + ASYMMETRIC BENTO (replaces 3-card template) */
-.cmp-wrap { border: 1px solid var(--line); border-radius: 20px; background: var(--panel); overflow: hidden; box-shadow: var(--shadow-s); margin-bottom: 1.4rem; }
-.cmp-table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+.cmp-wrap { position: relative; border: 1px solid var(--line); border-radius: 20px; background: var(--panel); overflow: hidden; box-shadow: var(--shadow-s); margin-bottom: 1.4rem; }
+.cmp-wrap::before, .cmp-wrap::after { content: ""; position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 4; opacity: 0; transition: opacity .2s ease; }
+.cmp-wrap::before { left: var(--cmp-sticky-w, 0px); width: 1.75rem; background: linear-gradient(to right, var(--panel) 12%, var(--panel-0)); }
+.cmp-wrap::after { right: 0; width: 2.25rem; background: linear-gradient(to left, var(--panel) 20%, var(--panel-0)); }
+.cmp-wrap.can-scroll-left::before { opacity: 1; }
+.cmp-wrap.can-scroll-right::after { opacity: 1; }
+.cmp-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.cmp-table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 44rem; font-size: .9rem; overflow-wrap: normal; word-break: normal; }
 .cmp-table th, .cmp-table td { text-align: left; padding: .78rem 1rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 .cmp-table tr:last-child td { border-bottom: 0; }
 .cmp-table thead th { background: var(--soft); font: 700 .8rem var(--sans); color: var(--muted); }
+.cmp-table th:first-child, .cmp-table td:first-child { position: sticky; left: 0; z-index: 2; background: var(--panel); width: 24%; }
+.cmp-table thead th:first-child { background: var(--soft); z-index: 3; }
+.cmp-wrap.can-scroll-left .cmp-table th:first-child, .cmp-wrap.can-scroll-left .cmp-table td:first-child { box-shadow: 1px 0 0 var(--line), 6px 0 12px -6px var(--cmp-shadow); }
 .cmp-table th.col-ours, .cmp-table td.col-ours { background: var(--accent-bg); border-left: 2px solid var(--accent); color: var(--text); font-weight: 600; }
 .cmp-table thead th.col-ours { color: var(--accent); }
-.cmp-table td:first-child { font-weight: 600; color: var(--text); width: 25%; }
+.cmp-table td:first-child { font-weight: 600; color: var(--text); }
 .cmp-table td.dim { color: var(--muted); }
+.cmp-table code { overflow-wrap: break-word; }
 .ok-mark { color: var(--green); font-weight: 700; margin-right: .25rem; }
 .no-mark { color: var(--muted); margin-right: .25rem; }
 
@@ -518,6 +528,9 @@ footer a:hover { color: var(--text); }
   .c-log li { grid-template-columns: 2.55rem minmax(0, 1fr); }
   .c-log .detail { grid-column: 1 / -1; }
   .phone { width: 100%; max-width: 15.5rem; }
+  .cmp-table { min-width: 42rem; font-size: .84rem; }
+  .cmp-table th, .cmp-table td { padding: .64rem .75rem; }
+  .cmp-table th:first-child, .cmp-table td:first-child { width: 8rem; min-width: 8rem; max-width: 8.75rem; }
 }
 </style>
 <body>
@@ -773,8 +786,9 @@ footer a:hover { color: var(--text); }
       <p class="section-lead" data-i18n="whyLead">Use yetone/magpie if you want to sign in with ChatGPT Pro / Claude Max subscriptions. Use Magpie-Rust if you run API keys, coding plans (GLM, Kimi, DeepSeek), or local models and want a 5.5 MiB seatbelt against 429 stalls and runaway bills.</p>
     </div>
 
-    <div class="cmp-wrap scroll">
-      <table class="cmp-table">
+    <div class="cmp-wrap" id="cmp-wrap">
+      <div class="cmp-scroll scroll" id="cmp-scroll" tabindex="0">
+        <table class="cmp-table">
         <thead>
           <tr>
             <th scope="col" data-i18n="cmpDim">Dimension</th>
@@ -887,7 +901,8 @@ footer a:hover { color: var(--text); }
             <td class="dim" data-i18n="cmpWhoDirect">Single key, low-volume manual runs</td>
           </tr>
         </tbody>
-      </table>
+        </table>
+      </div>
     </div>
 
     <div class="bento">
