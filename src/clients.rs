@@ -278,6 +278,41 @@ impl File {
                 && m["existed"].is_boolean()
         })
     }
+    fn ensure_writable(&self) -> io::Result<()> {
+        if self.before.is_none() {
+            return Ok(());
+        }
+        let meta = fs::symlink_metadata(&self.path)?;
+        if !meta.is_file() {
+            return Err(io::Error::other("refusing a symlink or non-file"));
+        }
+        if meta.permissions().readonly() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is read-only; make it writable before modifying client config",
+                    self.path.display()
+                ),
+            ));
+        }
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&self.path)
+            .map_err(|err| {
+                if err.kind() == io::ErrorKind::PermissionDenied {
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!(
+                            "{} is not writable; check file permissions before modifying client config",
+                            self.path.display()
+                        ),
+                    )
+                } else {
+                    err
+                }
+            })?;
+        Ok(())
+    }
     fn plan(&self, connect: bool, addr: SocketAddr) -> io::Result<Option<Vec<u8>>> {
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
@@ -290,7 +325,13 @@ impl File {
                     "run `magpie-rust disconnect all` before changing the gateway address",
                 ));
             }
+            if !connect && self.meta.as_ref().is_some_and(|m| m["existed"] == true) {
+                self.ensure_writable()?;
+            }
             return Ok((!connect).then(Vec::new));
+        }
+        if connect {
+            self.ensure_writable()?;
         }
         connect
             .then(|| patch(self.name, self.before.as_deref(), addr, None))
@@ -300,6 +341,7 @@ impl File {
         if read(&self.path)? != self.before {
             return Err(io::Error::other("configuration changed"));
         }
+        self.ensure_writable()?;
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
                 return Err(io::Error::other(
@@ -333,12 +375,12 @@ impl File {
         });
         write(&self.backup, original, true)?;
         if let Err(err) = write(&self.marker, &serde_json::to_vec(&meta)?, true) {
-            fs::remove_file(&self.backup)?;
+            let _ = fs::remove_file(&self.backup);
             return Err(err);
         }
         if let Err(err) = write(&self.path, &patched, self.before.is_none()) {
-            fs::remove_file(&self.marker)?;
-            fs::remove_file(&self.backup)?;
+            let _ = fs::remove_file(&self.marker);
+            let _ = fs::remove_file(&self.backup);
             return Err(err);
         }
         Ok(())
@@ -347,17 +389,20 @@ impl File {
         if read(&self.path)? != self.before {
             return Err(io::Error::other("configuration changed"));
         }
+        if connect || self.meta.as_ref().is_some_and(|m| m["existed"] == true) {
+            self.ensure_writable()?;
+        }
         if connect {
             let original = self.before.as_deref().unwrap_or_default();
             let meta = json!({"managed":"magpie-rust","listen":addr,"existed":self.before.is_some(),"original":digest(original),"installed":digest(data)});
             write(&self.backup, original, true)?;
             if let Err(err) = write(&self.marker, &serde_json::to_vec(&meta)?, true) {
-                fs::remove_file(&self.backup)?;
+                let _ = fs::remove_file(&self.backup);
                 return Err(err);
             }
             if let Err(err) = write(&self.path, data, self.before.is_none()) {
-                fs::remove_file(&self.marker)?;
-                fs::remove_file(&self.backup)?;
+                let _ = fs::remove_file(&self.marker);
+                let _ = fs::remove_file(&self.backup);
                 return Err(err);
             }
         } else {
