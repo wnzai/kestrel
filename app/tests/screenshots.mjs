@@ -78,16 +78,19 @@ async function shot({ name, mock, scheme, lang, tab, width = 1120, height = 780,
   console.log("wrote", file);
 }
 
+// Omit hard-coded version string in static screenshots so images never go stale across releases.
+const shotRunningMock = { ...runningMock, status: { ...runningMock.status, version: "" } };
+
 for (const scheme of ["light", "dark"]) {
-  await shot({ name: `app-dashboard-${scheme}`, mock: runningMock, scheme, lang: "en", width: 1280, height: 900, framed: true });
+  await shot({ name: `app-dashboard-${scheme}`, mock: shotRunningMock, scheme, lang: "en", width: 1280, height: 900, framed: true });
 }
 for (const scheme of ["light", "dark"]) {
-  await shot({ name: `app-dashboard-zh-${scheme}`, mock: runningMock, scheme, lang: "zh-CN" });
-  await shot({ name: `app-dashboard-ja-${scheme}`, mock: runningMock, scheme, lang: "ja" });
+  await shot({ name: `app-dashboard-zh-${scheme}`, mock: shotRunningMock, scheme, lang: "zh-CN", width: 1280, height: 900, framed: true });
+  await shot({ name: `app-dashboard-ja-${scheme}`, mock: shotRunningMock, scheme, lang: "ja", width: 1280, height: 900, framed: true });
 }
 await shot({ name: "app-wizard-light", mock: firstRunMock, scheme: "light", lang: "en", height: 620 });
-await shot({ name: "app-connect-dark", mock: runningMock, scheme: "dark", lang: "en", tab: "setup", height: 620 });
-await shot({ name: "app-settings-light", mock: runningMock, scheme: "light", lang: "zh-CN", tab: "settings", height: 520 });
+await shot({ name: "app-connect-dark", mock: shotRunningMock, scheme: "dark", lang: "en", tab: "setup", height: 620 });
+await shot({ name: "app-settings-light", mock: shotRunningMock, scheme: "light", lang: "zh-CN", tab: "settings", height: 520 });
 await browser.close();
 server.close();
 if (failures.length) {

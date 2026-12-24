@@ -128,15 +128,15 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}"
 <title id="t">Magpie-Rust terminal demo</title>
 <desc id="d">A recorded session: magpie-rust init writes the config, magpie-rust serve starts on 127.0.0.1:8787, a request is forwarded with HTTP 200, an over-budget request is stopped with HTTP 400 and a message naming --max-request-bytes, and /healthz returns ok.</desc>
 <style>
-text{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;fill:#D5DCE3}}
-.p{{fill:#EE8A4E;font-weight:700}}.c{{fill:#F5E6CF;font-weight:600}}.err{{fill:#FF7B72}}
+text{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;fill:#CBD5E1}}
+.p{{fill:#60A5FA;font-weight:700}}.c{{fill:#F8FAFC;font-weight:600}}.err{{fill:#F87171}}
 {"".join(css)}
 @media (prefers-reduced-motion:reduce){{text{{animation:none!important;opacity:1}}}}
 </style>
-<rect width="{WIDTH}" height="{height}" rx="12" fill="#0F1620"/>
-<rect width="{WIDTH}" height="34" rx="12" fill="#17212C"/><rect y="22" width="{WIDTH}" height="12" fill="#17212C"/>
+<rect width="{WIDTH}" height="{height}" rx="12" fill="#0B0B0E"/>
+<rect width="{WIDTH}" height="34" rx="12" fill="#141419"/><rect y="22" width="{WIDTH}" height="12" fill="#141419"/>
 <circle cx="22" cy="17" r="6" fill="#FF5F57"/><circle cx="42" cy="17" r="6" fill="#FEBC2E"/><circle cx="62" cy="17" r="6" fill="#28C840"/>
-<text x="{WIDTH // 2}" y="22" text-anchor="middle" style="fill:#A9B4BF;font-size:12.5px">magpie-rust — recorded with scripts/brand/demo.py</text>
+<text x="{WIDTH // 2}" y="22" text-anchor="middle" style="fill:#8E95A5;font-size:12.5px">magpie-rust — recorded with scripts/brand/demo.py</text>
 {chr(10).join(body)}
 </svg>
 '''

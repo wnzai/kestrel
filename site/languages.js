@@ -2145,6 +2145,7 @@ const v072Strings = {
   "en": {
     "heroOverlineV2": "5.5 MiB seatbelt for API keys · 20× smaller · MIT",
     "heroTitle": "No 2 AM 429s. No runaway bills.",
+    "pageTitle": "Magpie-Rust · 5.5 MiB seatbelt for API-key coding agents",
     "heroTagline": "The 5.5 MiB seatbelt for API-key coding agents.",
     "headline": "2 AM: Claude Code hits a 429 and freezes — or a looping agent burns through your API bill overnight. Built for API keys, key-based coding plans (GLM, Kimi, DeepSeek), and local models — plus same-agent subscription passthrough (no cross-agent OAuth sharing): 429 auto-failover, cross-protocol failover, zero 5xx double-billing, per-task anti-loop budgets, a phone kill-switch, and byte-exact .magpie-rust.bak restore.",
     "micro1": "API keys, coding plans & local models",
@@ -2183,6 +2184,7 @@ const v072Strings = {
   "zh-CN": {
     "heroOverlineV2": "给 API Key 用户的 5.5 MiB 安全带 · 体积小 20 倍 · MIT",
     "heroTitle": "凌晨 2 点不撞 429，死循环不烧账单。",
+    "pageTitle": "Magpie-Rust · 给 API Key 编程代理的 5.5 MiB 安全带",
     "heroTagline": "给 API Key、coding plan 与本地模型用户的 5.5 MiB 安全带。",
     "headline": "凌晨 2 点 Claude Code 撞上 429 卡死，或者 Agent 死循环一夜烧干账单。Magpie-Rust 专为 API Key、按 Key 计费的 coding plan（GLM、Kimi、DeepSeek 等）和本地模型打造，支持同 Agent 订阅透传（不做跨 Agent 共享 OAuth）：429 自动换号、跨协议故障转移、5xx 默认不重复计费、按任务防死循环预算、手机一键急停，以及 .magpie-rust.bak 配置逐字节还原。",
     "micro1": "专为 API Key / coding plan / 本地模型",
@@ -2221,6 +2223,7 @@ const v072Strings = {
   "zh-TW": {
     "heroOverlineV2": "給 API Key 用戶的 5.5 MiB 安全帶 · 體積小 20 倍 · MIT",
     "heroTitle": "凌晨 2 點不撞 429，迴圈不燒帳單。",
+    "pageTitle": "Magpie-Rust · 給 API Key 程式代理的 5.5 MiB 安全帶",
     "heroTagline": "給 API Key、coding plan 與本機模型用戶的 5.5 MiB 安全帶。",
     "headline": "凌晨 2 點 Claude Code 撞上 429 卡死，或 Agent 無限迴圈一夜燒光帳單。Magpie-Rust 專為 API Key、按 Key 計費的 coding plan（GLM、Kimi、DeepSeek 等）與本機模型打造，支援同 Agent 訂閱透傳（不做跨 Agent 共享 OAuth）：429 自動換號、跨協定故障轉移、5xx 預設不重複計費、按任務防迴圈預算、手機一鍵急停與 .magpie-rust.bak 逐位元組還原。",
     "micro1": "專為 API Key / coding plan / 本機模型",
@@ -2257,6 +2260,7 @@ const v072Strings = {
   "ja": {
     "heroOverlineV2": "API キー利用者向けの 5.5 MiB シートベルト · 20倍軽量 · MIT",
     "heroTitle": "深夜 2 時の 429 停止も、暴走課金も止める。",
+    "pageTitle": "Magpie-Rust · API キー開発エージェント用 5.5 MiB 安全ベルト",
     "heroTagline": "API キー・コーディングプラン・ローカルモデル用の 5.5 MiB 安全ベルト。",
     "headline": "深夜 2 時に Claude Code が 429 で止まる、あるいはエージェントの無限ループが一晩で請求を焼き尽くす。Magpie-Rust は API キー、キー型コーディングプラン（GLM・Kimi・DeepSeek など）、ローカルモデルに加え、同一エージェントのサブスク透過に対応（クロスエージェントの OAuth 共有は非対応）：429 自動切替、クロスプロトコル切替、5xx 二重課金防止、タスク別ループ防止予算、スマホ緊急停止、.magpie-rust.bak バイト単位復元。",
     "micro1": "API キー・コーディングプラン・ローカルモデル専用",
@@ -2293,6 +2297,7 @@ const v072Strings = {
   "ko": {
     "heroOverlineV2": "API 키 사용자를 위한 5.5 MiB 안전벨트 · 20배 경량 · MIT",
     "heroTitle": "새벽 2시 429 멈춤도, 루프 폭주 과금도 차단.",
+    "pageTitle": "Magpie-Rust · API 키 코딩 에이전트용 5.5 MiB 안전벨트",
     "heroTagline": "API 키·코딩 플랜·로컬 모델 사용자를 위한 5.5 MiB 안전벨트.",
     "headline": "새벽 2시에 Claude Code가 429로 멈추거나 에이전트 무한 루프가 밤새 API 요금을 태워 버리는 문제를 막습니다. API 키, 키 기반 코딩 플랜(GLM·Kimi·DeepSeek 등), 로컬 모델은 물론 동일 에이전트 구독 패스스루를 지원합니다(에이전트 간 OAuth 공유 미지원): 429 자동 전환, 교차 프로토콜 페일오버, 5xx 중복 과금 방지, 작업별 루프 방지 예산, 휴대폰 원탭 정지, .magpie-rust.bak 바이트 복원.",
     "micro1": "API 키 · 코딩 플랜 · 로컬 모델 전용",
@@ -2329,6 +2334,7 @@ const v072Strings = {
   "es": {
     "heroOverlineV2": "Cinturón de 5.5 MiB para claves API · 20× menor · MIT",
     "heroTitle": "Sin bloqueos 429 a las 2 AM ni facturas desbocadas.",
+    "pageTitle": "Magpie-Rust · Cinturón de 5.5 MiB para agentes con API",
     "heroTagline": "El cinturón de seguridad de 5.5 MiB para agentes con API keys.",
     "headline": "2 AM: Claude Code choca con un 429 y se congela, o un agente en bucle quema tu factura toda la noche. Hecho para claves API, planes de código por clave (GLM, Kimi, DeepSeek) y modelos locales, además de passthrough de suscripción en el mismo agente (sin compartir OAuth entre agentes): failover automático en 429 y entre protocolos, cero doble cobro en 5xx, presupuestos anti-bucle, corte móvil y restauración .magpie-rust.bak.",
     "micro1": "Claves API, planes coding y modelos locales",
@@ -2365,6 +2371,7 @@ const v072Strings = {
   "de": {
     "heroOverlineV2": "5.5-MiB-Sicherheitsgurt für API-Keys · 20× kleiner · MIT",
     "heroTitle": "Kein 429-Stopp um 2 Uhr. Keine Kosten-Schleifen.",
+    "pageTitle": "Magpie-Rust · 5.5-MiB-Schutzgurt für API-Coding-Agenten",
     "heroTagline": "Der 5.5-MiB-Sicherheitsgurt für API-Key-Coding-Agenten.",
     "headline": "2 Uhr nachts: Claude Code bleibt an einem 429 hängen — oder eine Agenten-Schleife verbrennt über Nacht deine Rechnung. Gebaut für API-Keys, Key-basierte Coding-Plans (GLM, Kimi, DeepSeek) und lokale Modelle — plus Same-Agent-Abo-Passthrough (kein agentenübergreifendes OAuth-Sharing): 429-Auto-Failover, Cross-Protocol-Failover, kein 5xx-Doppel-Billing, Task-Budgets, Handy-Not-Aus und bytegenaues .magpie-rust.bak-Restore.",
     "micro1": "API-Keys, Coding-Plans & lokale Modelle",
@@ -2401,6 +2408,7 @@ const v072Strings = {
   "fr": {
     "heroOverlineV2": "Ceinture de 5.5 MiB pour clés API · 20× plus léger · MIT",
     "heroTitle": "Fini les 429 à 2 h du matin et les factures en boucle.",
+    "pageTitle": "Magpie-Rust · Ceinture 5.5 MiB pour agents à clés API",
     "heroTagline": "La ceinture de sécurité de 5.5 MiB pour agents à clés API.",
     "headline": "2 h du matin : Claude Code bloque sur un 429 — ou un agent en boucle brûle votre facture toute la nuit. Conçu pour les clés API, forfaits coding par clé (GLM, Kimi, DeepSeek) et modèles locaux, plus le passthrough d’abonnement pour un même agent (sans partage OAuth inter-agents) : bascule auto 429 et inter-protocoles, zéro double facturation 5xx, budgets anti-boucle, coupe-circuit mobile et restauration .magpie-rust.bak.",
     "micro1": "Clés API, forfaits coding & modèles locaux",
@@ -2726,7 +2734,7 @@ function displayLanguage(lang) {
   currentLang = lang;
   const strings = translations[lang];
   document.documentElement.lang = picker.value = lang;
-  document.title = "Magpie-Rust v0.9.1 · " + strings.headline;
+  document.title = strings.pageTitle || ("Magpie-Rust · " + strings.heroTagline);
   document.querySelector('meta[name="description"]').content = strings.intro;
   picker.setAttribute("aria-label", strings.language);
   document.getElementById("theme")?.setAttribute("aria-label", strings.themeToggle);

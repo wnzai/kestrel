@@ -32,6 +32,8 @@ BANNER_FILES = [
     "assets/banner-light.svg",
     "assets/banner-dark.svg",
     "assets/social-preview.svg",
+    "assets/showcase-light.svg",
+    "assets/showcase-dark.svg",
 ]
 
 
@@ -140,11 +142,17 @@ def main() -> int:
             errors.append(
                 f"{rel}: missing current cli_binary_mib ({bench['cli_binary_mib']} MiB)"
             )
-        if rel in README_FILES or rel in ("assets/banner-light.svg", "assets/banner-dark.svg"):
+        if rel in README_FILES or rel in (
+            "assets/banner-light.svg",
+            "assets/banner-dark.svg",
+            "assets/showcase-light.svg",
+            "assets/showcase-dark.svg",
+        ):
             if bench["idle_ram_mib"] not in text:
                 errors.append(
                     f"{rel}: missing current idle_ram_mib ({bench['idle_ram_mib']} MiB)"
                 )
+        if rel in README_FILES or rel in ("assets/banner-light.svg", "assets/banner-dark.svg"):
             if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(bench['cli_size_ratio'])}\s*(?:×|倍|배)", text):
                 errors.append(
                     f"{rel}: missing current cli_size_ratio ({bench['cli_size_ratio']}×)"
