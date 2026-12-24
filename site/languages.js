@@ -2555,6 +2555,274 @@ const v091Strings = {
 for (const [lang, extra] of Object.entries(v091Strings)) {
   if (translations[lang]) Object.assign(translations[lang], extra);
 }
+const cmpTableStrings = {
+  "en": {
+    "cmpBinOurs": "**5.5 MiB** single Rust binary (20× smaller)",
+    "cmpBinMagpie": "111.1 MiB Go binary (v0.1.7254)",
+    "cmpDmgOurs": "**6.1 MiB** Tauri 2 DMG (7.4× smaller)",
+    "cmpRamOurs": "**4.6 MiB** idle · 5.6 MiB post-load",
+    "cmpRamMagpie": "Go runtime + GUI shell",
+    "cmpLatMagpie": "Local Go proxy hop",
+    "cmpCliMagpie": "Native",
+    "cmpCliDirect": "Hand-edit configs",
+    "cmp429Ours": "Auto-hop + OpenAI ↔ Anthropic fail-closed bridge",
+    "cmpBuiltin": "Built-in",
+    "cmp429Direct": "Agent stops on 429",
+    "cmp5xxOurs": "Default-safe (opt-in `Idempotency-Key` / `--failover-on-5xx`)",
+    "cmp5xxMagpie": "Standard retry",
+    "cmp5xxDirect": "Client-dependent",
+    "cmpLoopOurs": "Local `HTTP 400` + duplicate window block (`X-Magpie-Task-Id`)",
+    "cmpNotBuiltin": "Not built-in",
+    "cmpLoopDirect": "Silent bill burn",
+    "cmpPhoneOurs": "LAN HTTPS PWA + 20.5 KiB signed APK → `HTTP 503`",
+    "cmpPhoneDirect": "No remote cutoff",
+    "cmpRestoreOurs": "Lossless `.magpie-rust.bak` (auto-migrates legacy backups)",
+    "cmpRestoreMagpie": "Config rewrite",
+    "cmpRestoreDirect": "Manual backup",
+    "cmpPrivacyOurs": "`magpie-rust privacy on` (stable placeholders, JSON/SSE/bridge, RAM-only)",
+    "cmpPrivacyDirect": "Raw secrets sent",
+    "cmpCostOurs": "Built-in pricing table + `price set`, `quota` USD cost",
+    "cmpCostDirect": "Check dashboards",
+    "cmpManualSwitch": "Manual switching",
+    "cmpShareOurs": "`share on` + `key add` (SHA-256 keys, daily/monthly caps → `429`, `/api/status` gated)",
+    "cmpShareDirect": "Share raw keys",
+    "cmpPaceOurs": "`routing=pace` (`remaining_quota / time_to_reset` via `--quota-limit` & `--quota-reset`)"
+  },
+  "zh-CN": {
+    "cmpWho": "适用人群",
+    "cmpBinOurs": "**5.5 MiB** 纯 Rust 单二进制（体积小 20×）",
+    "cmpBinMagpie": "111.1 MiB Go 二进制（v0.1.7254）",
+    "cmpDmgOurs": "**6.1 MiB** Tauri 2 DMG（体积小 7.4×）",
+    "cmpRamOurs": "空闲 **4.6 MiB** · 压测后 5.6 MiB",
+    "cmpRamMagpie": "Go 运行时 + GUI 壳",
+    "cmpLatMagpie": "本地 Go 代理转发",
+    "cmpCliMagpie": "原生",
+    "cmpCliDirect": "手动改配置",
+    "cmp429Ours": "自动换号 + OpenAI ↔ Anthropic 失败即停桥接",
+    "cmpBuiltin": "内置",
+    "cmp429Direct": "撞 429 直接卡死",
+    "cmp5xxOurs": "默认不重发（按需开启 `Idempotency-Key` / `--failover-on-5xx`）",
+    "cmp5xxMagpie": "常规重试",
+    "cmp5xxDirect": "取决于客户端",
+    "cmpLoopOurs": "本地 `HTTP 400` 拦截 + 重复窗口去重（`X-Magpie-Task-Id`）",
+    "cmpNotBuiltin": "未内置",
+    "cmpLoopDirect": "静默烧账单",
+    "cmpPhoneOurs": "局域网 HTTPS PWA + 20.5 KiB 签名 APK → `HTTP 503`",
+    "cmpPhoneDirect": "无远程急停",
+    "cmpRestoreOurs": "无损 `.magpie-rust.bak`（自动迁移旧版备份）",
+    "cmpRestoreMagpie": "重写配置",
+    "cmpRestoreDirect": "手动备份",
+    "cmpPrivacyOurs": "`magpie-rust privacy on`（稳定占位符，覆盖 JSON/SSE/桥接，仅存内存）",
+    "cmpPrivacyDirect": "明文发往上游",
+    "cmpCostOurs": "内置价格表 + `price set`，`quota` 实时算 USD 费用",
+    "cmpCostDirect": "逐个查控制台",
+    "cmpManualSwitch": "手动切换",
+    "cmpShareOurs": "`share on` + `key add`（SHA-256 密钥，日/月限额 → `429`，`/api/status` 鉴权）",
+    "cmpShareDirect": "直接共享原始 Key",
+    "cmpPaceOurs": "`routing=pace`（按 `--quota-limit` 与 `--quota-reset` 计算 `remaining_quota / time_to_reset`）"
+  },
+  "zh-TW": {
+    "cmpWho": "適用族群",
+    "cmpBinOurs": "**5.5 MiB** 純 Rust 單一執行檔（體積小 20×）",
+    "cmpBinMagpie": "111.1 MiB Go 執行檔（v0.1.7254）",
+    "cmpDmgOurs": "**6.1 MiB** Tauri 2 DMG（體積小 7.4×）",
+    "cmpRamOurs": "空閒 **4.6 MiB** · 壓測後 5.6 MiB",
+    "cmpRamMagpie": "Go 執行期 + GUI 外殼",
+    "cmpLatMagpie": "本機 Go 代理轉發",
+    "cmpCliMagpie": "原生",
+    "cmpCliDirect": "手動改設定",
+    "cmp429Ours": "自動換號 + OpenAI ↔ Anthropic 失敗即停橋接",
+    "cmpBuiltin": "內建",
+    "cmp429Direct": "遇 429 直接卡住",
+    "cmp5xxOurs": "預設不重送（按需啟用 `Idempotency-Key` / `--failover-on-5xx`）",
+    "cmp5xxMagpie": "常規重試",
+    "cmp5xxDirect": "取決於用戶端",
+    "cmpLoopOurs": "本機 `HTTP 400` 攔截 + 重複視窗去重（`X-Magpie-Task-Id`）",
+    "cmpNotBuiltin": "未內建",
+    "cmpLoopDirect": "靜默燒帳單",
+    "cmpPhoneOurs": "區域網路 HTTPS PWA + 20.5 KiB 簽名 APK → `HTTP 503`",
+    "cmpPhoneDirect": "無遠端急停",
+    "cmpRestoreOurs": "無損 `.magpie-rust.bak`（自動遷移舊版備份）",
+    "cmpRestoreMagpie": "重寫設定",
+    "cmpRestoreDirect": "手動備份",
+    "cmpPrivacyOurs": "`magpie-rust privacy on`（穩定佔位符，涵蓋 JSON/SSE/橋接，僅存記憶體）",
+    "cmpPrivacyDirect": "明文送往上游",
+    "cmpCostOurs": "內建價目表 + `price set`，`quota` 顯示 USD 費用",
+    "cmpCostDirect": "逐一查主控台",
+    "cmpManualSwitch": "手動切換",
+    "cmpShareOurs": "`share on` + `key add`（SHA-256 金鑰，日/月限額 → `429`，`/api/status` 驗證）",
+    "cmpShareDirect": "直接共享原始 Key",
+    "cmpPaceOurs": "`routing=pace`（依 `--quota-limit` 與 `--quota-reset` 計算 `remaining_quota / time_to_reset`）"
+  },
+  "ja": {
+    "cmpWho": "向いている人",
+    "cmpBinOurs": "**5.5 MiB** 単一 Rust バイナリ（20× 軽量）",
+    "cmpBinMagpie": "111.1 MiB Go バイナリ（v0.1.7254）",
+    "cmpDmgOurs": "**6.1 MiB** Tauri 2 DMG（7.4× 軽量）",
+    "cmpRamOurs": "アイドル **4.6 MiB** · 負荷後 5.6 MiB",
+    "cmpRamMagpie": "Go ランタイム + GUI シェル",
+    "cmpLatMagpie": "ローカル Go プロキシ経由",
+    "cmpCliMagpie": "ネイティブ",
+    "cmpCliDirect": "設定を手動編集",
+    "cmp429Ours": "自動切替 + OpenAI ↔ Anthropic 安全停止ブリッジ",
+    "cmpBuiltin": "内蔵",
+    "cmp429Direct": "429 でエージェント停止",
+    "cmp5xxOurs": "既定で再送なし（`Idempotency-Key` / `--failover-on-5xx` で有効化）",
+    "cmp5xxMagpie": "通常リトライ",
+    "cmp5xxDirect": "クライアント依存",
+    "cmpLoopOurs": "ローカル `HTTP 400` + 重複ウィンドウ遮断（`X-Magpie-Task-Id`）",
+    "cmpNotBuiltin": "未搭載",
+    "cmpLoopDirect": "気づかぬまま課金増加",
+    "cmpPhoneOurs": "LAN HTTPS PWA + 20.5 KiB 署名済み APK → `HTTP 503`",
+    "cmpPhoneDirect": "遠隔停止なし",
+    "cmpRestoreOurs": "可逆 `.magpie-rust.bak`（旧バックアップを自動移行）",
+    "cmpRestoreMagpie": "設定を上書き",
+    "cmpRestoreDirect": "手動バックアップ",
+    "cmpPrivacyOurs": "`magpie-rust privacy on`（固定プレースホルダ・JSON/SSE/変換対応・RAM のみ）",
+    "cmpPrivacyDirect": "秘匿情報をそのまま送信",
+    "cmpCostOurs": "価格表内蔵 + `price set`、`quota` で USD 費用表示",
+    "cmpCostDirect": "各管理画面で確認",
+    "cmpManualSwitch": "手動切替",
+    "cmpShareOurs": "`share on` + `key add`（SHA-256 キー、日/月上限 → `429`、`/api/status` 認証）",
+    "cmpShareDirect": "元キーを直接共有",
+    "cmpPaceOurs": "`routing=pace`（`--quota-limit` と `--quota-reset` で `remaining_quota / time_to_reset` を算出）"
+  },
+  "ko": {
+    "cmpWho": "추천 대상",
+    "cmpBinOurs": "**5.5 MiB** 단일 Rust 바이너리 (20× 작음)",
+    "cmpBinMagpie": "111.1 MiB Go 바이너리 (v0.1.7254)",
+    "cmpDmgOurs": "**6.1 MiB** Tauri 2 DMG (7.4× 작음)",
+    "cmpRamOurs": "유휴 **4.6 MiB** · 부하 후 5.6 MiB",
+    "cmpRamMagpie": "Go 런타임 + GUI 셸",
+    "cmpLatMagpie": "로컬 Go 프록시 경유",
+    "cmpCliMagpie": "기본 지원",
+    "cmpCliDirect": "설정 파일 수동 편집",
+    "cmp429Ours": "자동 전환 + OpenAI ↔ Anthropic 안전 차단 브리지",
+    "cmpBuiltin": "내장",
+    "cmp429Direct": "429 발생 시 중단",
+    "cmp5xxOurs": "기본 안전(재전송 안 함, `Idempotency-Key` / `--failover-on-5xx` 선택)",
+    "cmp5xxMagpie": "일반 재시도",
+    "cmp5xxDirect": "클라이언트 의존",
+    "cmpLoopOurs": "로컬 `HTTP 400` + 중복 구간 차단 (`X-Magpie-Task-Id`)",
+    "cmpNotBuiltin": "미내장",
+    "cmpLoopDirect": "무음 요금 폭주",
+    "cmpPhoneOurs": "LAN HTTPS PWA + 20.5 KiB 서명 APK → `HTTP 503`",
+    "cmpPhoneDirect": "원격 차단 없음",
+    "cmpRestoreOurs": "무손실 `.magpie-rust.bak` (기존 백업 자동 이전)",
+    "cmpRestoreMagpie": "설정 덮어쓰기",
+    "cmpRestoreDirect": "수동 백업",
+    "cmpPrivacyOurs": "`magpie-rust privacy on` (일관된 치환자, JSON/SSE/브리지, RAM 전용)",
+    "cmpPrivacyDirect": "원본 비밀 그대로 전송",
+    "cmpCostOurs": "내장 요금표 + `price set`, `quota` USD 비용 표시",
+    "cmpCostDirect": "대시보드 직접 확인",
+    "cmpManualSwitch": "수동 전환",
+    "cmpShareOurs": "`share on` + `key add` (SHA-256 키, 일/월 한도 → `429`, `/api/status` 인증)",
+    "cmpShareDirect": "원본 키 직접 공유",
+    "cmpPaceOurs": "`routing=pace` (`--quota-limit` 및 `--quota-reset` 기반 `remaining_quota / time_to_reset`)"
+  },
+  "es": {
+    "cmpWho": "Para quién es",
+    "cmpBinOurs": "**5.5 MiB** binario único Rust (20× más ligero)",
+    "cmpBinMagpie": "111.1 MiB binario Go (v0.1.7254)",
+    "cmpDmgOurs": "**6.1 MiB** DMG Tauri 2 (7.4× más ligero)",
+    "cmpRamOurs": "**4.6 MiB** en reposo · 5.6 MiB tras carga",
+    "cmpRamMagpie": "Entorno Go + interfaz GUI",
+    "cmpLatMagpie": "Salto de proxy Go local",
+    "cmpCliMagpie": "Nativo",
+    "cmpCliDirect": "Editar archivos a mano",
+    "cmp429Ours": "Salto automático + puente estricto OpenAI ↔ Anthropic",
+    "cmpBuiltin": "Integrado",
+    "cmp429Direct": "El agente se detiene en 429",
+    "cmp5xxOurs": "Seguro por defecto (`Idempotency-Key` / `--failover-on-5xx` opcional)",
+    "cmp5xxMagpie": "Reintento estándar",
+    "cmp5xxDirect": "Depende del cliente",
+    "cmpLoopOurs": "`HTTP 400` local + bloqueo por duplicados (`X-Magpie-Task-Id`)",
+    "cmpNotBuiltin": "No integrado",
+    "cmpLoopDirect": "Gasto silencioso",
+    "cmpPhoneOurs": "PWA LAN HTTPS + APK firmado de 20.5 KiB → `HTTP 503`",
+    "cmpPhoneDirect": "Sin corte remoto",
+    "cmpRestoreOurs": "`.magpie-rust.bak` sin pérdida (migra copias antiguas)",
+    "cmpRestoreMagpie": "Reescritura de configuración",
+    "cmpRestoreDirect": "Respaldo manual",
+    "cmpPrivacyOurs": "`magpie-rust privacy on` (marcadores estables, JSON/SSE/puente, solo RAM)",
+    "cmpPrivacyDirect": "Envía secretos en claro",
+    "cmpCostOurs": "Tarifario integrado + `price set`, costo USD en `quota`",
+    "cmpCostDirect": "Revisar paneles",
+    "cmpManualSwitch": "Cambio manual",
+    "cmpShareOurs": "`share on` + `key add` (claves SHA-256, topes diarios/mensuales → `429`, `/api/status` protegido)",
+    "cmpShareDirect": "Compartir claves reales",
+    "cmpPaceOurs": "`routing=pace` (`remaining_quota / time_to_reset` mediante `--quota-limit` y `--quota-reset`)"
+  },
+  "de": {
+    "cmpWho": "Für wen gedacht",
+    "cmpBinOurs": "**5.5 MiB** einzelnes Rust-Binary (20× kleiner)",
+    "cmpBinMagpie": "111.1 MiB Go-Binary (v0.1.7254)",
+    "cmpDmgOurs": "**6.1 MiB** Tauri-2-DMG (7.4× kleiner)",
+    "cmpRamOurs": "**4.6 MiB** Leerlauf · 5.6 MiB nach Last",
+    "cmpRamMagpie": "Go-Laufzeit + GUI-Hülle",
+    "cmpLatMagpie": "Lokaler Go-Proxy",
+    "cmpCliMagpie": "Nativ",
+    "cmpCliDirect": "Manuell konfigurieren",
+    "cmp429Ours": "Auto-Wechsel + OpenAI ↔ Anthropic-Brücke (Fail-Closed)",
+    "cmpBuiltin": "Integriert",
+    "cmp429Direct": "Agent stoppt bei 429",
+    "cmp5xxOurs": "Standardmäßig sicher (optional `Idempotency-Key` / `--failover-on-5xx`)",
+    "cmp5xxMagpie": "Standard-Wiederholung",
+    "cmp5xxDirect": "Client-abhängig",
+    "cmpLoopOurs": "Lokales `HTTP 400` + Duplikatsperre (`X-Magpie-Task-Id`)",
+    "cmpNotBuiltin": "Nicht integriert",
+    "cmpLoopDirect": "Unbemerkte Kosten",
+    "cmpPhoneOurs": "LAN-HTTPS-PWA + 20.5 KiB signiertes APK → `HTTP 503`",
+    "cmpPhoneDirect": "Kein Fern-Not-Aus",
+    "cmpRestoreOurs": "Verlustfreies `.magpie-rust.bak` (migriert alte Backups)",
+    "cmpRestoreMagpie": "Konfiguration überschrieben",
+    "cmpRestoreDirect": "Manuelle Sicherung",
+    "cmpPrivacyOurs": "`magpie-rust privacy on` (stabile Platzhalter, JSON/SSE/Brücke, nur im RAM)",
+    "cmpPrivacyDirect": "Klartext-Geheimnisse gesendet",
+    "cmpCostOurs": "Integrierte Preistabelle + `price set`, USD-Kosten in `quota`",
+    "cmpCostDirect": "Dashboards prüfen",
+    "cmpManualSwitch": "Manueller Wechsel",
+    "cmpShareOurs": "`share on` + `key add` (SHA-256-Keys, Tages-/Monatslimits → `429`, `/api/status` geschützt)",
+    "cmpShareDirect": "Provider-Keys direkt teilen",
+    "cmpPaceOurs": "`routing=pace` (`remaining_quota / time_to_reset` über `--quota-limit` & `--quota-reset`)"
+  },
+  "fr": {
+    "cmpWho": "Pour qui",
+    "cmpBinOurs": "**5.5 MiB** binaire Rust unique (20× plus léger)",
+    "cmpBinMagpie": "111.1 MiB binaire Go (v0.1.7254)",
+    "cmpDmgOurs": "**6.1 MiB** DMG Tauri 2 (7.4× plus léger)",
+    "cmpRamOurs": "**4.6 MiB** au repos · 5.6 MiB après charge",
+    "cmpRamMagpie": "Moteur Go + enveloppe GUI",
+    "cmpLatMagpie": "Saut proxy Go local",
+    "cmpCliMagpie": "Natif",
+    "cmpCliDirect": "Édition manuelle des configs",
+    "cmp429Ours": "Bascule auto + pont strict OpenAI ↔ Anthropic",
+    "cmpBuiltin": "Intégré",
+    "cmp429Direct": "Agent bloqué sur 429",
+    "cmp5xxOurs": "Sûr par défaut (`Idempotency-Key` / `--failover-on-5xx` en option)",
+    "cmp5xxMagpie": "Nouvelle tentative standard",
+    "cmp5xxDirect": "Selon le client",
+    "cmpLoopOurs": "`HTTP 400` local + blocage des doublons (`X-Magpie-Task-Id`)",
+    "cmpNotBuiltin": "Non intégré",
+    "cmpLoopDirect": "Facture qui dérape",
+    "cmpPhoneOurs": "PWA LAN HTTPS + APK signé 20.5 KiB → `HTTP 503`",
+    "cmpPhoneDirect": "Aucun arrêt à distance",
+    "cmpRestoreOurs": "`.magpie-rust.bak` sans perte (migre les anciennes sauvegardes)",
+    "cmpRestoreMagpie": "Réécriture de la config",
+    "cmpRestoreDirect": "Sauvegarde manuelle",
+    "cmpPrivacyOurs": "`magpie-rust privacy on` (jetons stables, JSON/SSE/pont, RAM uniquement)",
+    "cmpPrivacyDirect": "Secrets envoyés en clair",
+    "cmpCostOurs": "Grille tarifaire intégrée + `price set`, coût USD dans `quota`",
+    "cmpCostDirect": "Consulter les tableaux",
+    "cmpManualSwitch": "Changement manuel",
+    "cmpShareOurs": "`share on` + `key add` (clés SHA-256, plafonds jour/mois → `429`, `/api/status` protégé)",
+    "cmpShareDirect": "Partage des clés brutes",
+    "cmpPaceOurs": "`routing=pace` (`remaining_quota / time_to_reset` via `--quota-limit` et `--quota-reset`)"
+  }
+};
+for (const [lang, extra] of Object.entries(cmpTableStrings)) {
+  if (translations[lang]) Object.assign(translations[lang], extra);
+}
 const RELEASE_TAG_URL = "https://github.com/wnzai/magpie-rust/releases/tag/v0.9.2";
 const CONSOLE_BUDGET = 8;
 const AGENTS = [
@@ -2730,6 +2998,25 @@ function renderDemo() {
   }
 }
 
+function renderRichText(node, text) {
+  node.textContent = "";
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let last = 0;
+  for (const m of text.matchAll(tokenRe)) {
+    if (m.index > last) {
+      node.appendChild(document.createTextNode(text.slice(last, m.index)));
+    }
+    const raw = m[0];
+    const el = document.createElement(raw.startsWith("**") ? "strong" : "code");
+    el.textContent = raw.startsWith("**") ? raw.slice(2, -2) : raw.slice(1, -1);
+    node.appendChild(el);
+    last = m.index + raw.length;
+  }
+  if (last < text.length) {
+    node.appendChild(document.createTextNode(text.slice(last)));
+  }
+}
+
 function displayLanguage(lang) {
   currentLang = lang;
   const strings = translations[lang];
@@ -2741,6 +3028,11 @@ function displayLanguage(lang) {
   for (const node of document.querySelectorAll("[data-i18n]")) {
     if (Object.hasOwn(strings, node.dataset.i18n)) {
       node.textContent = strings[node.dataset.i18n];
+    }
+  }
+  for (const node of document.querySelectorAll("[data-i18n-rich]")) {
+    if (Object.hasOwn(strings, node.dataset.i18nRich)) {
+      renderRichText(node, strings[node.dataset.i18nRich]);
     }
   }
   for (const image of document.querySelectorAll("[data-alt]")) {
