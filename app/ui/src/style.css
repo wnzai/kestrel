@@ -65,6 +65,13 @@ input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px va
 .notice { border-radius: 12px; padding: .65rem 1rem; border: 1px solid var(--line); background: var(--panel); }
 .notice.error { color: var(--err); background: var(--err-bg); border-color: transparent; }
 .notice.ok { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+.update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; background: var(--blue-bg); border-color: transparent; }
+.update-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: .45rem; }
+.update-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .8rem; margin: .6rem 0; }
+.update-cmd { display: flex; align-items: center; gap: .75rem; margin: .5rem 0 .8rem; padding: .65rem .85rem; background: var(--code); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; font-size: .78rem; }
+.update-cmd button { margin-left: auto; flex: none; }
+.toggle-line { display: flex; align-items: center; gap: .5rem; margin-top: .5rem; font-weight: 500; cursor: pointer; }
+.toggle-line input { width: auto; margin: 0; }
 
 /* stat tiles */
 .tiles { display: grid; gap: 0; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: var(--shadow-s); }

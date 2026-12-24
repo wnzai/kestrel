@@ -27,29 +27,69 @@ published version. It checks the downloaded archive against its matching
 `.sha256` file before installing to `~/.local/bin/magpie-rust`. Set
 `MAGPIE_INSTALL_DIR` to change the destination.
 
-### macOS Desktop DMG (no quarantine or browser download)
+### macOS Desktop DMG (verified curl install or browser download)
 
-To install `Magpie-Rust Desktop.app` on macOS arm64 **without browser quarantine** (double-click to open immediately, no warning or right-click needed):
+To install or upgrade `Magpie-Rust Desktop.app` on macOS arm64 via verified HTTPS download (no browser quarantine attached; existing configuration in `~/.config/magpie-rust` is preserved):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh -s -- --desktop
 ```
 
-The `.dmg` is ad-hoc signed (`codesign --verify --deep --strict` passes), not Apple-notarized. If you downloaded it in a browser instead, after dragging `Magpie-Rust Desktop.app` to `/Applications`:
+The `.dmg` is ad-hoc signed (`codesign --verify --deep --strict` passes), **not** Apple Developer ID signed or Apple-notarized (`spctl -a -vv` reports rejected). If you downloaded the `.dmg` in a browser instead and dragged `Magpie-Rust Desktop.app` to `/Applications`:
 
-- **Option 1 (Finder):** Right-click `Magpie-Rust Desktop.app` → **Open** → confirm **Open**.
-- **Option 2 (Terminal):** Remove the browser quarantine attribute:
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/Magpie-Rust Desktop.app"
-```
+- **macOS 15 Sequoia and newer (including macOS 26):** Apple removed the right-click → Open override for quarantined unnotarized apps. Double-click `Magpie-Rust Desktop.app` once (dismiss the Gatekeeper warning), then open **System Settings → Privacy & Security**, scroll to Security, and click **Open Anyway**.
+- **macOS 11–14:** Right-click `Magpie-Rust Desktop.app` → **Open** → confirm **Open**.
+- Or install via the verified `curl ... install.sh | sh -s -- --desktop` command above (checks `SHA256SUMS.txt` before installing and does not trigger browser quarantine).
 
 ### Windows x86_64
 
-Download the versioned ZIP and its `.sha256` file from the same release. In
-PowerShell, run `Get-FileHash -Algorithm SHA256 .\<archive>.zip` with the
-downloaded filename. Compare its hash with the first field in the checksum file
-before extracting with `Expand-Archive` and running `.\magpie-rust.exe --version`.
+- **Desktop (`.msi` / `.exe`):** Both installers are currently **unsigned** (no Authenticode certificate), so Microsoft Defender SmartScreen may display *"Windows protected your PC"*. Verify the SHA-256 hash against `SHA256SUMS.txt` first (`Get-FileHash -Algorithm SHA256 .\magpie-rust-desktop-windows-x64.msi`), then choose **More info → Run anyway** if the hash matches.
+- **CLI (`.zip`):** Download `magpie-rust-windows-x86_64.zip` and `magpie-rust-windows-x86_64.zip.sha256` from the same release. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\magpie-rust-windows-x86_64.zip`, compare its hash with the checksum file, extract with `Expand-Archive`, and run `.\magpie-rust.exe --version`.
+
+### Linux x86_64
+
+- **Desktop (`.AppImage` / `.deb`):** Verify against `SHA256SUMS.txt` (`sha256sum --ignore-missing -c SHA256SUMS.txt`). For `.AppImage`, run `chmod +x magpie-rust-desktop-linux-x64.AppImage && ./magpie-rust-desktop-linux-x64.AppImage`. For `.deb`, install with `sudo apt install ./magpie-rust-desktop-linux-x64.deb`.
+- **CLI (`.tar.gz`):** Use `install.sh` (verifies `.sha256` and installs to `~/.local/bin/magpie-rust`) or Homebrew (`brew install wnzai/tap/magpie-rust`).
+
+### Android Companion (`.apk`)
+
+The official APK is offline release-signed with a pinned RSA-4096 certificate (`mobile/android/release-cert.sha256`), not distributed via Google Play. Verify the `.sha256` file and signer certificate (`apksigner verify --print-certs`) before sideloading; see [`mobile/android/SIGNING.md`](../mobile/android/SIGNING.md).
+
+## Check for updates & upgrade
+
+Magpie-Rust includes a **non-intrusive stable-release update checker** across CLI, Desktop, and Android Companion:
+
+- **Stable releases only:** ignores drafts, prereleases (`-alpha`/`-beta`/`-rc`), and same/older versions.
+- **Zero user data uploaded:** sends only a read-only HTTPS `GET` to GitHub's `releases/latest` endpoint with a static `User-Agent` — never sends OS, architecture, version, credentials, or identifiers.
+- **Rate-limited, bounded, offline-safe:** automatic checks run at most once every 24 hours, respect HTTP `403`/`429` backoff, use a 3-second timeout, and never block startup or gateway traffic when offline.
+- **No silent installation:** never auto-downloads or overwrites binaries; always shows the official release link and explicit upgrade command.
+- **CLI pipeline-safe:** automatic CLI notices print only to `stderr` on interactive terminals (`stdout` and `stderr` are TTYs), never on `--json`, `serve`, piped output, `CI=true`, or `MAGPIE_RUST_NO_UPDATE_CHECK=1`.
+- **GUI controls:** Desktop and Android show a dismissible banner with **Skip this version**, **Dismiss**, manual **Check for updates**, and an **Auto-check** opt-out toggle.
+- **Configuration preserved:** upgrading never overwrites or removes `~/.config/magpie-rust/*` (`magpie.json`, `magpie-rust.env`, `usage-state.json`, `usage.jsonl`) or `.magpie-rust.bak` client backups.
+
+### Manual check & upgrade commands
+
+| Surface | Manual check | Upgrade command / path | Disable automatic checks |
+| --- | --- | --- | --- |
+| **CLI (Homebrew)** | `magpie-rust update` | `brew update && brew upgrade wnzai/tap/magpie-rust` | `magpie-rust update --auto off` or `MAGPIE_RUST_NO_UPDATE_CHECK=1` |
+| **CLI (`install.sh`)** | `magpie-rust update` | `curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh \| sh` | `magpie-rust update --auto off` or `MAGPIE_RUST_NO_UPDATE_CHECK=1` |
+| **CLI (Windows `.zip`)** | `magpie-rust.exe update` | Download new `.zip` + `.sha256` from Releases, verify, replace `magpie-rust.exe` | `magpie-rust.exe update --auto off` or `MAGPIE_RUST_NO_UPDATE_CHECK=1` |
+| **Desktop (macOS)** | Settings → **Check for updates** (or tray menu) | `curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh \| sh -s -- --desktop` (or download `.dmg`) | Settings → uncheck **Automatically check for stable updates** |
+| **Desktop (Windows)** | Settings → **Check for updates** (or tray menu) | Download new `.msi` / `.exe` from Releases, verify `SHA256SUMS.txt`, run installer | Settings → uncheck **Automatically check for stable updates** |
+| **Desktop (Linux)** | Settings → **Check for updates** (or tray menu) | Replace `.AppImage` or run `sudo apt install ./magpie-rust-desktop-linux-x64.deb` | Settings → uncheck **Automatically check for stable updates** |
+| **Android Companion** | Tap **Check for updates** | Tap **Download** → verify `.sha256` & cert → install over existing release APK (in-place upgrade) | Uncheck **Auto-check stable updates** |
+| **Mobile LAN PWA** | Served from host `companion.py` | Upgrade host Magpie-Rust and reload the PWA (Service Worker cache updates automatically) | Offline/LAN-only by design |
+
+### Upgrading from `v0.9.2` or earlier (first-time upgrade)
+
+Versions `v0.9.2` and earlier did not ship the built-in update checker. Perform one manual upgrade using your installation method — your existing configuration (`~/.config/magpie-rust/` and `.magpie-rust.bak` backups) is preserved automatically (and pre-`v0.8.0` configs migrate automatically on first run):
+
+1. **Homebrew (macOS / Linux):** `brew update && brew upgrade wnzai/tap/magpie-rust && magpie-rust --version`
+2. **CLI script (macOS / Linux):** `curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh && magpie-rust --version`
+3. **macOS Desktop:** quit `Magpie-Rust Desktop.app`, then run `curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh -s -- --desktop` (or download the latest `.dmg` and replace the app in `/Applications`).
+4. **Windows Desktop / CLI:** quit `Magpie-Rust Desktop`, download the latest `.msi`/`.exe` (or CLI `.zip`) + `SHA256SUMS.txt`, verify SHA-256, and install over the previous version.
+5. **Linux Desktop:** quit `Magpie-Rust Desktop`, verify `SHA256SUMS.txt`, and replace the `.AppImage` or run `sudo apt install ./magpie-rust-desktop-linux-x64.deb`.
+6. **Android Companion:** download the latest release-signed `.apk` + `.sha256`, verify checksum and pinned certificate, and install in place over `v0.8.1+` release APKs (if still on an old debug APK, uninstall first per [`mobile/android/SIGNING.md`](../mobile/android/SIGNING.md)).
 
 ## Install from source
 

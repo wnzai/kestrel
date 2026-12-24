@@ -17,7 +17,7 @@ function escape(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-export function createApp(root, { bridge = createBridge(), storage = globalThis.localStorage, languages, pollMs = 1000 } = {}) {
+export function createApp(root, { bridge = createBridge(), storage = globalThis.localStorage, languages, pollMs = 1000, autoCheckUpdates = true } = {}) {
   const app = {
     locale: initialLocale(storage, languages),
     tab: "dashboard",
@@ -28,6 +28,9 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     diagnostics: null,
     manual: false,
     notice: null,
+    update: null,
+    updateChecking: false,
+    updateDismissed: false,
     busy: false,
     timer: null,
   };
@@ -239,6 +242,63 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       ${controls()}`;
   }
 
+  function updateBanner() {
+    const u = app.update;
+    if (!u || !u.update_available || !u.latest_version || app.updateDismissed) return "";
+    if (u.skipped_version === u.latest_version || u.dismissed_version === u.latest_version) return "";
+    return `
+      <div class="notice update-banner" role="status" data-testid="update-banner">
+        <span>${escape(t("updateBanner", { latest: u.latest_version, current: u.current_version }))}</span>
+        <div class="update-actions">
+          <button class="primary" data-update-action="open">${t("updateOpenRelease")}</button>
+          <button data-update-action="skip" data-version="${escape(u.latest_version)}">${t("updateSkip", { version: u.latest_version })}</button>
+          <button data-update-action="dismiss" data-version="${escape(u.latest_version)}">${t("updateDismiss")}</button>
+        </div>
+      </div>`;
+  }
+
+  function updatesCard() {
+    const u = app.update;
+    const current = u?.current_version || app.setup?.appVersion || app.status?.version || "–";
+    const autoOn = u ? u.auto_check !== false : true;
+    let statusLine = "";
+    if (app.updateChecking) {
+      statusLine = `<span class="muted">${t("checkingUpdates")}</span>`;
+    } else if (u) {
+      if (u.status === "update_available" && u.latest_version) {
+        statusLine = `<span class="ok">${escape(t("updateBanner", { latest: u.latest_version, current }))}</span>`;
+      } else if (u.status === "offline") {
+        statusLine = `<span class="muted">${t("updateOffline")}</span>`;
+      } else if (u.status === "rate_limited") {
+        statusLine = `<span class="muted">${t("updateRateLimited")}</span>`;
+      } else if (u.status === "disabled") {
+        statusLine = `<span class="muted">${t("updateDisabled")}</span>`;
+      } else {
+        statusLine = `<span class="muted">${escape(t("updateUpToDate", { current }))}</span>`;
+      }
+    }
+    return `
+      <section class="card" data-testid="updates">
+        <div class="card-head">
+          <h2>${t("updatesTitle")}</h2>
+          <span class="hint mono">${t("currentVersion")}: v${escape(current)}</span>
+        </div>
+        <p class="muted">${t("updatesIntro")}</p>
+        <div class="update-row">
+          <button data-action="check-update" ${app.updateChecking ? "disabled" : ""}>${app.updateChecking ? t("checkingUpdates") : t("checkUpdates")}</button>
+          ${u?.update_available ? `<button class="primary" data-update-action="open">${t("updateOpenRelease")}</button>` : ""}
+          ${u?.skipped_version ? `<button data-update-action="clear-skip">${t("updateClearSkip")} (v${escape(u.skipped_version)})</button>` : ""}
+          ${statusLine}
+        </div>
+        ${u?.update_available && u.upgrade_command ? `<pre class="update-cmd"><code data-code="upgrade-cmd">${escape(u.upgrade_command)}</code><button data-copy="upgrade-cmd">${t("copy")}</button></pre>` : ""}
+        <label class="toggle-line">
+          <input type="checkbox" data-action="toggle-auto-update" ${autoOn ? "checked" : ""}>
+          <span>${t("autoCheckUpdates")}</span>
+        </label>
+        <p class="muted small">${t("updateConfigPreserved")}</p>
+      </section>`;
+  }
+
   function settings() {
     const values = app.setup?.settings ?? {};
     return `
@@ -255,7 +315,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
           <button class="primary" type="submit">${t("saveSettings")}</button>
         </form>
         <button data-wire="doctor">${t("doctor")}</button>${diagnosis()}
-      </section>`;
+      </section>${updatesCard()}`;
   }
 
   function render() {
@@ -263,7 +323,28 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     document.title = t("appName");
     const body = !app.setup?.configured ? wizard() : app.tab === "setup" ? connect() : app.tab === "settings" ? settings() : dashboard();
     const notice = app.notice ? `<div class="notice ${app.notice.kind}" role="status">${escape(app.notice.kind === "error" ? t("errorPrefix", { message: errorText(app.notice.text) }) : app.notice.text)}</div>` : "";
-    root.innerHTML = `${header()}<main>${notice}${body}</main>`;
+    root.innerHTML = `${header()}<main>${updateBanner()}${notice}${body}</main>`;
+  }
+
+  async function runUpdateCheck(manual = false) {
+    if (app.updateChecking) return;
+    app.updateChecking = true;
+    if (manual) render();
+    try {
+      app.update = await bridge.invoke("check_update", { manual });
+      if (manual) app.updateDismissed = false;
+    } catch {
+      if (manual) {
+        app.update = {
+          ...(app.update ?? {}),
+          current_version: app.setup?.appVersion || app.status?.version || "",
+          update_available: false,
+          status: "offline",
+        };
+      }
+    }
+    app.updateChecking = false;
+    render();
   }
 
   async function refresh() {
@@ -320,6 +401,38 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       }
       app.busy = false;
       await refresh();
+    } else if (target.dataset.action === "check-update") {
+      await runUpdateCheck(true);
+    } else if (target.dataset.updateAction) {
+      const action = target.dataset.updateAction;
+      if (action === "open" && app.update?.release_url) {
+        try {
+          await bridge.invoke("open_release_url", { url: app.update.release_url });
+        } catch (err) {
+          app.notice = { kind: "error", text: err.message ?? err };
+          render();
+        }
+      } else if (action === "skip" && target.dataset.version) {
+        try {
+          app.update = await bridge.invoke("set_update_pref", { action: "skip", version: target.dataset.version });
+          app.updateDismissed = true;
+        } catch {
+          app.updateDismissed = true;
+        }
+        render();
+      } else if (action === "dismiss") {
+        app.updateDismissed = true;
+        if (target.dataset.version) {
+          await bridge.invoke("set_update_pref", { action: "dismiss", version: target.dataset.version }).catch(() => {});
+        }
+        render();
+      } else if (action === "clear-skip") {
+        try {
+          app.update = await bridge.invoke("set_update_pref", { action: "clear_skip" });
+          app.updateDismissed = false;
+        } catch {}
+        render();
+      }
     } else if (target.dataset.copy) {
       const code = root.querySelector(`[data-code="${target.dataset.copy}"]`).textContent;
       await globalThis.navigator?.clipboard?.writeText(code).catch(() => {});
@@ -330,11 +443,19 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
   root.addEventListener("toggle", event => {
     if (event.target.matches("details") && event.target.isConnected) app.manual = event.target.open;
   }, true);
-  root.addEventListener("change", (event) => {
+  root.addEventListener("change", async (event) => {
     if (event.target.dataset.action === "locale") {
       app.locale = event.target.value;
       saveLocale(app.locale, storage);
       if (app.notice?.kind === "ok") app.notice = null;
+      render();
+    } else if (event.target.dataset.action === "toggle-auto-update") {
+      const enabled = Boolean(event.target.checked);
+      try {
+        app.update = await bridge.invoke("set_update_pref", { action: "set_auto", enabled });
+      } catch (err) {
+        app.notice = { kind: "error", text: err.message ?? err };
+      }
       render();
     }
   });
@@ -370,6 +491,10 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       app.notice = { kind: "error", text: err.message ?? err };
     }
     await refresh();
+    if (autoCheckUpdates) {
+      // Non-blocking background check using 24 h cache; never delays startup or gateway.
+      void runUpdateCheck(false);
+    }
     if (pollMs) app.timer = setInterval(() => {
       if (app.setup?.configured && app.tab !== "settings" && !app.busy && !app.manual) refresh();
     }, pollMs);
@@ -377,6 +502,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
   app.stop = () => clearInterval(app.timer);
   app.render = render;
   app.refresh = refresh;
+  app.checkUpdate = runUpdateCheck;
   return app;
 }
 
@@ -386,6 +512,7 @@ if (typeof window !== "undefined" && document.getElementById("app") && !globalTh
     languages: params.get("lang") ? [params.get("lang")] : undefined,
     storage: params.get("lang") ? null : globalThis.localStorage,
     pollMs: params.has("static") ? 0 : 1000,
+    autoCheckUpdates: !params.has("static"),
   });
   if (params.get("tab")) app.tab = params.get("tab");
   app.start();

@@ -192,3 +192,83 @@ it("shows agent routes, provider pool, failover groups, profiles and the usage l
   expect(root.querySelector('[data-testid="quota"]').textContent).toContain("1.11M");
   expect(root.querySelector('[data-testid="gate"]').textContent).toContain("Armed");
 });
+
+describe("updates", () => {
+  it("shows a non-intrusive update banner that can be opened, skipped, or dismissed", async () => {
+    const mock = {
+      ...runningMock,
+      update: {
+        current_version: "0.9.2",
+        latest_version: "0.9.3",
+        update_available: true,
+        status: "update_available",
+        cached: true,
+        auto_check: true,
+        skipped_version: null,
+        dismissed_version: null,
+        release_url: "https://github.com/wnzai/magpie-rust/releases/tag/v0.9.3",
+        install_method: "desktop-macos",
+        upgrade_command: "curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.9.3/scripts/install.sh | sh -s -- --desktop v0.9.3",
+      },
+    };
+    const bridge = createBridge(mock);
+    document.body.innerHTML = '<div id="root"></div>';
+    const root = document.getElementById("root");
+    const app = createApp(root, { bridge, storage: memoryStorage(), languages: ["en"], pollMs: 0 });
+    await app.start();
+    await new Promise((r) => setTimeout(r, 0));
+
+    const banner = root.querySelector('[data-testid="update-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner.textContent).toContain("v0.9.3");
+
+    // Clicking Download opens verified release page (never silent install).
+    banner.querySelector('[data-update-action="open"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(bridge.state.openedUrls).toEqual(["https://github.com/wnzai/magpie-rust/releases/tag/v0.9.3"]);
+
+    // Skipping persists skipped_version and hides the banner.
+    banner.querySelector('[data-update-action="skip"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(bridge.state.update.skipped_version).toBe("0.9.3");
+    expect(root.querySelector('[data-testid="update-banner"]')).toBeNull();
+
+    // Settings tab allows clearing skip, toggling auto-check, and manual checking.
+    root.querySelector('[data-tab="settings"]').click();
+    const updates = root.querySelector('[data-testid="updates"]');
+    expect(updates.textContent).toContain("Clear skipped version");
+    updates.querySelector('[data-update-action="clear-skip"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(bridge.state.update.skipped_version).toBeNull();
+
+    const toggle = root.querySelector('[data-action="toggle-auto-update"]');
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(bridge.state.update.auto_check).toBe(false);
+  });
+
+  it("handles offline and rate-limited manual update checks cleanly without blocking", async () => {
+    const offlineMock = {
+      ...runningMock,
+      update: {
+        current_version: "0.9.2",
+        latest_version: null,
+        update_available: false,
+        status: "offline",
+        cached: false,
+        auto_check: true,
+        skipped_version: null,
+        dismissed_version: null,
+        release_url: "https://github.com/wnzai/magpie-rust/releases/latest",
+        install_method: "desktop-macos",
+        upgrade_command: "",
+      },
+    };
+    const { root } = await mount(offlineMock);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(root.querySelector('[data-testid="update-banner"]')).toBeNull();
+    root.querySelector('[data-tab="settings"]').click();
+    expect(root.querySelector('[data-testid="updates"]').textContent).toContain("Offline");
+  });
+});

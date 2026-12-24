@@ -5,6 +5,28 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-24
+
+### Added
+
+- **Non-intrusive stable-release update checks (CLI, Desktop, Android)**:
+  - **CLI (`magpie-rust update`)**: manual check (`--json`, `--auto on|off`, `--skip <ver>`, `--clear-skip`), install-method detection (Homebrew / `install.sh` / Windows ZIP / Cargo), non-silent upgrade commands, and pipeline-safe interactive `stderr`-only reminders (skipped on non-TTY, `--json`, `serve`, `CI`, and `MAGPIE_RUST_NO_UPDATE_CHECK=1`) backed by a detached 24 h cache refresh.
+  - **Desktop GUI**: dismissible/skippable update banner, Settings → Updates card with manual check, copyable upgrade command, and auto-check opt-out toggle, plus tray menu entry and official release URL validation.
+  - **Android Companion**: `UpdatePolicy` + non-intrusive update banner (Download / Skip / Dismiss), manual check button, and auto-check toggle (3 s timeout, 24 h cooldown, HTTP 403/429 backoff, zero user/device/pairing data sent).
+  - **Privacy & safety invariants**: strict stable SemVer filtering (drafts & prereleases ignored), static `User-Agent` with zero telemetry, strict 3 s timeout, offline non-blocking, and zero silent installation.
+
+### Fixed
+
+- **Desktop ↔ CLI setup interoperability**: Desktop `config::load` now falls back to enabled providers in `magpie.json` (written by `magpie-rust setup` / `provider add`) instead of forcing the unconfigured wizard; `save_settings` and `configure` create `magpie-rust.env` cleanly without disturbing `magpie.json`.
+- **Desktop detection of CLI-managed `magpie-rust up` gateway**: Desktop now recognizes an already-running loopback gateway on the configured address, renders live `/api/status` immediately, and stops CLI-managed gateways via `magpie-rust down`.
+- **Desktop installer metadata & i18n**: set `bundle.publisher` (`wnzai`) and `bundle.homepage` in `tauri.conf.json` (fixing `Author`/`Maintainer: github` in Windows `.msi` and Linux `.deb`); fixed Simplified Chinese `upstreamUrl` label in `app/ui/src/i18n.js`.
+- **Mobile LAN PWA cache refresh**: bumped Service Worker cache (`magpie-rust-shell-5`) with `skipWaiting()` so host upgrades refresh cached assets immediately.
+- **Install & Gatekeeper documentation**: removed unnecessary `xattr -dr com.apple.quarantine` from `scripts/install.sh --desktop`; updated macOS 15+ Gatekeeper guidance (**System Settings → Privacy & Security → Open Anyway**), Windows SmartScreen notes, Android APK size, and first-time upgrade instructions for `v0.9.2` and earlier users.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 19 → 20, `versionName=0.9.3`), `scripts/install.sh`, website, 8-language READMEs, and Homebrew tap formula to `0.9.3`.
+
 ## [0.9.2] - 2026-12-24
 
 ### Fixed

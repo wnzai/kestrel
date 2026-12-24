@@ -46,7 +46,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-javac --release 8 -classpath "$api" -d "$work" Main.java
+javac --release 8 -classpath "$api" -d "$work" UpdatePolicy.java Main.java
 "$tools/d8" --lib "$api" --min-api 26 --output "$work" "$work"/io/kestrel/companion/*.class
 "$tools/aapt" package -f -M AndroidManifest.xml -S res -I "$api" -F "$work/base.apk"
 (cd "$work" && zip -q base.apk classes.dex)
