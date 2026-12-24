@@ -24,11 +24,39 @@ fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
-pub fn write(path: &Path, data: &[u8], new: bool) -> io::Result<()> {
+#[cfg(unix)]
+fn read_mode(path: &Path) -> io::Result<Option<u32>> {
+    use std::os::unix::fs::PermissionsExt;
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => Ok(Some(meta.permissions().mode() & 0o777)),
+        Ok(_) => Err(io::Error::other("refusing a symlink or non-file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(unix))]
+fn read_mode(_path: &Path) -> io::Result<Option<u32>> {
+    Ok(None)
+}
+
+fn sidecar_mode(orig_mode: Option<u32>) -> Option<u32> {
+    orig_mode.map(|m| m & 0o600)
+}
+
+fn write_with_mode(path: &Path, data: &[u8], new: bool, mode: Option<u32>) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
     let mut tmp = NamedTempFile::new_in(dir)?;
     tmp.write_all(data)?;
+    #[cfg(unix)]
+    if let Some(bits) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(bits & 0o777))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
     tmp.as_file().sync_all()?;
     if new {
         tmp.persist_noclobber(path)?;
@@ -36,6 +64,10 @@ pub fn write(path: &Path, data: &[u8], new: bool) -> io::Result<()> {
         tmp.persist(path)?;
     }
     Ok(())
+}
+
+pub fn write(path: &Path, data: &[u8], new: bool) -> io::Result<()> {
+    write_with_mode(path, data, new, None)
 }
 fn read(p: &Path) -> io::Result<Option<Vec<u8>>> {
     match p.symlink_metadata() {
@@ -236,6 +268,7 @@ struct File {
     backup: PathBuf,
     marker: PathBuf,
     before: Option<Vec<u8>>,
+    before_mode: Option<u32>,
     saved: Option<Vec<u8>>,
     meta: Option<Value>,
 }
@@ -254,15 +287,26 @@ impl File {
             .map(|bytes| serde_json::from_slice(&bytes))
             .transpose()?;
         let before = read(&path)?;
+        let before_mode = read_mode(&path)?;
         Ok(Self {
             name,
             path,
             backup,
             marker,
             before,
+            before_mode,
             saved,
             meta,
         })
+    }
+    fn target_mode(&self) -> Option<u32> {
+        self.meta
+            .as_ref()
+            .and_then(|m| m.get("mode"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .map(|m| m & 0o777)
+            .or(self.before_mode)
     }
     fn intact(&self) -> bool {
         self.meta.as_ref().is_some_and(|m| {
@@ -350,8 +394,9 @@ impl File {
             }
             let existed = self.meta.as_ref().unwrap()["existed"] == true;
             let original = self.saved.as_deref().unwrap_or_default();
+            let orig_mode = existed.then(|| self.target_mode()).flatten();
             let patched = patch(self.name, existed.then_some(original), addr, target)?;
-            let meta = json!({
+            let mut meta = json!({
                 "managed": "magpie-rust",
                 "listen": addr,
                 "existed": existed,
@@ -359,13 +404,23 @@ impl File {
                 "installed": digest(&patched),
                 "target": target.unwrap_or("passthrough"),
             });
-            write(&self.path, &patched, false)?;
-            write(&self.marker, &serde_json::to_vec(&meta)?, false)?;
+            if let Some(m) = orig_mode {
+                meta["mode"] = json!(m);
+            }
+            write_with_mode(&self.path, &patched, false, orig_mode)?;
+            write_with_mode(
+                &self.marker,
+                &serde_json::to_vec(&meta)?,
+                false,
+                sidecar_mode(orig_mode),
+            )?;
             return Ok(());
         }
         let original = self.before.as_deref().unwrap_or_default();
+        let orig_mode = self.before_mode;
+        let sidecar = sidecar_mode(orig_mode);
         let patched = patch(self.name, self.before.as_deref(), addr, target)?;
-        let meta = json!({
+        let mut meta = json!({
             "managed": "magpie-rust",
             "listen": addr,
             "existed": self.before.is_some(),
@@ -373,12 +428,16 @@ impl File {
             "installed": digest(&patched),
             "target": target.unwrap_or("passthrough"),
         });
-        write(&self.backup, original, true)?;
-        if let Err(err) = write(&self.marker, &serde_json::to_vec(&meta)?, true) {
+        if let Some(m) = orig_mode {
+            meta["mode"] = json!(m);
+        }
+        write_with_mode(&self.backup, original, true, sidecar)?;
+        if let Err(err) = write_with_mode(&self.marker, &serde_json::to_vec(&meta)?, true, sidecar)
+        {
             let _ = fs::remove_file(&self.backup);
             return Err(err);
         }
-        if let Err(err) = write(&self.path, &patched, self.before.is_none()) {
+        if let Err(err) = write_with_mode(&self.path, &patched, self.before.is_none(), orig_mode) {
             let _ = fs::remove_file(&self.marker);
             let _ = fs::remove_file(&self.backup);
             return Err(err);
@@ -394,20 +453,32 @@ impl File {
         }
         if connect {
             let original = self.before.as_deref().unwrap_or_default();
-            let meta = json!({"managed":"magpie-rust","listen":addr,"existed":self.before.is_some(),"original":digest(original),"installed":digest(data)});
-            write(&self.backup, original, true)?;
-            if let Err(err) = write(&self.marker, &serde_json::to_vec(&meta)?, true) {
+            let orig_mode = self.before_mode;
+            let sidecar = sidecar_mode(orig_mode);
+            let mut meta = json!({"managed":"magpie-rust","listen":addr,"existed":self.before.is_some(),"original":digest(original),"installed":digest(data)});
+            if let Some(m) = orig_mode {
+                meta["mode"] = json!(m);
+            }
+            write_with_mode(&self.backup, original, true, sidecar)?;
+            if let Err(err) =
+                write_with_mode(&self.marker, &serde_json::to_vec(&meta)?, true, sidecar)
+            {
                 let _ = fs::remove_file(&self.backup);
                 return Err(err);
             }
-            if let Err(err) = write(&self.path, data, self.before.is_none()) {
+            if let Err(err) = write_with_mode(&self.path, data, self.before.is_none(), orig_mode) {
                 let _ = fs::remove_file(&self.marker);
                 let _ = fs::remove_file(&self.backup);
                 return Err(err);
             }
         } else {
             if self.meta.as_ref().unwrap()["existed"] == true {
-                write(&self.path, self.saved.as_ref().unwrap(), false)?;
+                write_with_mode(
+                    &self.path,
+                    self.saved.as_ref().unwrap(),
+                    false,
+                    self.target_mode(),
+                )?;
             } else {
                 fs::remove_file(&self.path)?;
             }
