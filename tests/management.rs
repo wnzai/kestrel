@@ -928,3 +928,228 @@ fn up_surfaces_port_conflict_reason_in_stderr() {
     );
     drop(blocker);
 }
+
+#[test]
+fn connect_rejects_readonly_config_in_cjk_space_home_and_recovers_after_chmod() {
+    let base = tempfile::tempdir().unwrap();
+    let home = base.path().join("测试 用户");
+    let codex_dir = home.join(".codex");
+    fs::create_dir_all(&codex_dir).unwrap();
+    let codex_cfg = codex_dir.join("config.toml");
+    let original = b"# CJK path test\r\nmodel = \"gpt-orig\"\r\n";
+    fs::write(&codex_cfg, original).unwrap();
+
+    let mut ro = fs::metadata(&codex_cfg).unwrap().permissions();
+    ro.set_readonly(true);
+    fs::set_permissions(&codex_cfg, ro).unwrap();
+
+    let run_cmd = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_")
+                || k.starts_with("CODEX_")
+                || k == "XDG_CONFIG_HOME"
+                || k == "APPDATA"
+            {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("MAGPIE_RUST_HOME", &home)
+            .env("CODEX_HOME", &codex_dir)
+            .env("MAGPIE_RUST_LISTEN", "127.0.0.1:18791")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let list_codex = || {
+        let mut names: Vec<String> = fs::read_dir(&codex_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+
+    // 1. `connect codex` must fail clearly on read-only config.toml and leave zero artifacts.
+    let ro_connect = run_cmd(&["connect", "codex"]);
+    assert!(
+        !ro_connect.status.success(),
+        "connect codex unexpectedly succeeded on read-only file: stdout={} stderr={}",
+        String::from_utf8_lossy(&ro_connect.stdout),
+        String::from_utf8_lossy(&ro_connect.stderr),
+    );
+    let ro_err = String::from_utf8_lossy(&ro_connect.stderr);
+    assert!(
+        ro_err.contains("read-only") || ro_err.contains("not writable"),
+        "expected read-only error message, got:\n{ro_err}"
+    );
+    assert_eq!(list_codex(), vec!["config.toml".to_owned()]);
+    assert_eq!(fs::read(&codex_cfg).unwrap(), original);
+    assert!(fs::metadata(&codex_cfg).unwrap().permissions().readonly());
+
+    // 2. Direct target binding (`codex <provider>/<model>`) must also fail cleanly on read-only file.
+    let prov = run_cmd(&[
+        "provider",
+        "add",
+        "p1",
+        "--protocol",
+        "openai-responses",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "--api-key-env",
+        "DUMMY_KEY",
+        "--models",
+        "gpt-5.5",
+    ]);
+    assert!(prov.status.success());
+    let ro_bind = run_cmd(&["codex", "p1/gpt-5.5"]);
+    assert!(!ro_bind.status.success());
+    assert_eq!(list_codex(), vec!["config.toml".to_owned()]);
+    assert_eq!(fs::read(&codex_cfg).unwrap(), original);
+
+    // 3. Restoring write permissions lets `connect codex` succeed and `disconnect all` restore byte-for-byte.
+    let mut rw = fs::metadata(&codex_cfg).unwrap().permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        rw.set_mode(0o644);
+    }
+    #[cfg(not(unix))]
+    {
+        rw.set_readonly(false);
+    }
+    fs::set_permissions(&codex_cfg, rw).unwrap();
+
+    let ok_connect = run_cmd(&["connect", "codex"]);
+    assert!(
+        ok_connect.status.success(),
+        "connect codex failed after chmod writable: {}",
+        String::from_utf8_lossy(&ok_connect.stderr)
+    );
+    assert_ne!(fs::read(&codex_cfg).unwrap(), original);
+
+    let ok_disconnect = run_cmd(&["disconnect", "all"]);
+    assert!(
+        ok_disconnect.status.success(),
+        "disconnect all failed: {}",
+        String::from_utf8_lossy(&ok_disconnect.stderr)
+    );
+    assert_eq!(list_codex(), vec!["config.toml".to_owned()]);
+    assert_eq!(fs::read(&codex_cfg).unwrap(), original);
+}
+
+#[test]
+fn up_recovers_from_stale_pid_lease_after_sigkill() {
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let listen_guard = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listen = listen_guard.local_addr().unwrap().to_string();
+    drop(listen_guard);
+
+    let run_env = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                cmd.env_remove(k);
+            }
+        }
+        let out = cmd
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("MAGPIE_RUST_HOME", home.path())
+            .env("MAGPIE_RUST_LISTEN", &listen)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    run_env(&[
+        "init",
+        "--upstream",
+        "http://127.0.0.1:1",
+        "--listen",
+        &listen,
+    ]);
+    struct DownGuard(std::path::PathBuf, String);
+    impl Drop for DownGuard {
+        fn drop(&mut self) {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+            for (k, _) in std::env::vars() {
+                if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                    cmd.env_remove(k);
+                }
+            }
+            let _ = cmd
+                .env("HOME", &self.0)
+                .env("USERPROFILE", &self.0)
+                .env("MAGPIE_RUST_HOME", &self.0)
+                .env("MAGPIE_RUST_LISTEN", &self.1)
+                .arg("down")
+                .output();
+        }
+    }
+
+    run_env(&["up"]);
+    let _guard = DownGuard(home.path().to_path_buf(), listen.clone());
+
+    let pid_file = home.path().join(".config/magpie-rust/magpie-rust.pid");
+    let old_pid: u64 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    // Force-kill the managed gateway abruptly so it cannot clean up its `.pid` lease.
+    #[cfg(unix)]
+    let kill_status = Command::new("kill")
+        .args(["-9", &old_pid.to_string()])
+        .status()
+        .unwrap();
+    #[cfg(windows)]
+    let kill_status = Command::new("taskkill")
+        .args(["/F", "/PID", &old_pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(kill_status.success(), "failed to force-kill PID {old_pid}");
+
+    // Wait briefly for OS to release the socket and file lock.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if TcpListener::bind(&listen).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        pid_file.exists(),
+        "stale pid file should still exist before recovery"
+    );
+
+    // `magpie-rust up` must detect the stale lease, clean it up, and restart cleanly.
+    let recovered = run_env(&["up"]);
+    assert!(
+        recovered.contains("Running"),
+        "expected fresh start after SIGKILL, got: {recovered}"
+    );
+    let status: serde_json::Value = serde_json::from_str(&run_env(&["status", "--json"])).unwrap();
+    assert_eq!(status["running"], true);
+    let new_pid = status["pid"].as_u64().unwrap();
+    assert_ne!(new_pid, old_pid);
+    assert_eq!(
+        fs::read_to_string(&pid_file).unwrap().trim(),
+        new_pid.to_string()
+    );
+
+    run_env(&["down"]);
+    assert!(!pid_file.exists());
+}

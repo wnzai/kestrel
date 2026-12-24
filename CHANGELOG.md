@@ -5,6 +5,17 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-25
+
+### Fixed
+
+- **Read-only client config protection (`src/clients.rs`)**: `connect`, `disconnect`, and direct agent wiring (`wire_target` / `wire_passthrough`) now verify write permissions on existing client config files before creating `.magpie-rust.bak` or `.magpie-rust.json`. Read-only files (e.g. `chmod 444`) return a clear permission error without overwriting the file or leaving stray backups/temp files behind.
+- **Stale gateway lease recovery after `SIGKILL` (`src/background.rs`)**: `magpie-rust up` now checks whether the OS-managed `.running` file lock is actually held before failing on a leftover `magpie-rust.pid`, cleaning up stale leases from `kill -9`/crashed gateways automatically so `up` recovers cleanly.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 22 → 23, `versionName=0.9.6`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.6`.
+
 ## [0.9.5] - 2026-12-24
 
 ### Fixed

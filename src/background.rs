@@ -314,10 +314,16 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 return Ok(());
             }
             if path.exists() {
-                return Err(
-                    "existing gateway lease found. Run `magpie-rust down` before restarting with `magpie-rust up`."
-                        .into(),
-                );
+                if is_running_lock_held(&path) {
+                    return Err(
+                        "existing gateway lease found. Run `magpie-rust down` before restarting with `magpie-rust up`."
+                            .into(),
+                    );
+                }
+                // Previous gateway died abruptly (e.g. SIGKILL / crash) and released its OS
+                // `.running` lock, leaving a stale `.pid` lease behind. Clean it up so `up` recovers.
+                let _ = fs::remove_file(&path);
+                let _ = fs::remove_file(path.with_extension("running"));
             }
             let log_path = path.with_extension("log");
             let log = fs::OpenOptions::new()
