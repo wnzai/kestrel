@@ -2766,6 +2766,7 @@ function displayLanguage(lang) {
   renderTrouble();
   renderDemo();
   renderConsole();
+  requestAnimationFrame(() => window.__updateCmpFades?.());
   try { localStorage.setItem(storageKey, lang); } catch { /* Storage may be disabled. */ }
 }
 
@@ -3350,3 +3351,29 @@ document.getElementById("copy-agent")?.addEventListener("click", async (event) =
     setTimeout(() => { label.textContent = translations[currentLang].copyPrompt; }, 1800);
   } catch { /* Clipboard may be blocked; the text stays selectable. */ }
 });
+
+(function initCmpScrollFades() {
+  const wrap = document.getElementById("cmp-wrap");
+  const scroller = document.getElementById("cmp-scroll");
+  if (!wrap || !scroller) return;
+  const update = () => {
+    const maxScroll = scroller.scrollWidth - scroller.clientWidth;
+    const left = scroller.scrollLeft;
+    wrap.classList.toggle("can-scroll-left", maxScroll > 2 && left > 2);
+    wrap.classList.toggle("can-scroll-right", maxScroll > 2 && left < maxScroll - 2);
+    const firstTh = scroller.querySelector("th:first-child");
+    if (firstTh) {
+      wrap.style.setProperty("--cmp-sticky-w", `${Math.round(firstTh.getBoundingClientRect().width)}px`);
+    }
+  };
+  scroller.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", update, { passive: true });
+  if ("ResizeObserver" in window) {
+    const ro = new ResizeObserver(update);
+    ro.observe(scroller);
+    const tbl = scroller.querySelector(".cmp-table");
+    if (tbl) ro.observe(tbl);
+  }
+  window.__updateCmpFades = update;
+  update();
+})();
