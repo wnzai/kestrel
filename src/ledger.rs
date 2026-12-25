@@ -193,29 +193,149 @@ struct WindowRecord {
     cost_usd: f64,
 }
 
+struct FileLockGuard<'a>(&'a fs::File);
+
+impl<'a> FileLockGuard<'a> {
+    fn lock_exclusive(file: &'a fs::File) -> io::Result<Self> {
+        fs2::FileExt::lock_exclusive(file)?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for FileLockGuard<'_> {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(self.0);
+    }
+}
+
+fn open_lock_file(path: &Path) -> io::Result<fs::File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
+}
+
+fn read_reset_epoch(path: Option<&Path>) -> u64 {
+    path.and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+fn write_reset_epoch(path: &Path, epoch: u64) -> io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut tmp = NamedTempFile::new_in(dir)?;
+    writeln!(tmp, "{epoch}")?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Atomically clears persisted usage ledger files and bumps the reset epoch under
+/// `usage.lock` so any running gateway resets its in-memory ledger before applying
+/// subsequent events or serving status/quota reads.
+pub fn reset_ledger_dir(dir: &Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let lock_path = dir.join("usage.lock");
+    let epoch_path = dir.join("usage-reset.epoch");
+    let jsonl_path = dir.join("usage.jsonl");
+    let state_path = dir.join("usage-state.json");
+
+    let lock_file = open_lock_file(&lock_path)
+        .map_err(|e| format!("cannot lock {}: {e}", lock_path.display()))?;
+    let _guard = FileLockGuard::lock_exclusive(&lock_file).map_err(|e| {
+        format!(
+            "cannot acquire exclusive lock on {}: {e}",
+            lock_path.display()
+        )
+    })?;
+
+    let next_epoch = read_reset_epoch(Some(&epoch_path)).saturating_add(1);
+    write_reset_epoch(&epoch_path, next_epoch)
+        .map_err(|e| format!("cannot write {}: {e}", epoch_path.display()))?;
+
+    for p in [&jsonl_path, &state_path] {
+        match fs::remove_file(p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot remove {}: {e}", p.display())),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct LedgerState {
+    snapshot: LedgerSnapshot,
+    window_events: Vec<WindowRecord>,
+    seen_epoch: u64,
+}
+
 pub struct UsageLedger {
     jsonl_path: Option<PathBuf>,
     state_path: Option<PathBuf>,
-    inner: Mutex<LedgerSnapshot>,
-    window_events: Mutex<Vec<WindowRecord>>,
+    epoch_path: Option<PathBuf>,
+    lock_file: Option<fs::File>,
+    state: Mutex<LedgerState>,
 }
 
 impl UsageLedger {
     pub fn open(config_dir: Option<PathBuf>) -> Self {
-        let (jsonl_path, state_path) = match config_dir {
+        let (jsonl_path, state_path, epoch_path, lock_file) = match config_dir {
             Some(dir) if dir_usable(&dir) => (
                 Some(dir.join("usage.jsonl")),
                 Some(dir.join("usage-state.json")),
+                Some(dir.join("usage-reset.epoch")),
+                open_lock_file(&dir.join("usage.lock")).ok(),
             ),
-            _ => (None, None),
+            _ => (None, None, None, None),
         };
+        let _guard = lock_file
+            .as_ref()
+            .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
+        let seen_epoch = read_reset_epoch(epoch_path.as_deref());
         let snapshot = load_snapshot(state_path.as_deref(), jsonl_path.as_deref());
         let window_events = load_window_events(jsonl_path.as_deref());
+        drop(_guard);
         Self {
             jsonl_path,
             state_path,
-            inner: Mutex::new(snapshot),
-            window_events: Mutex::new(window_events),
+            epoch_path,
+            lock_file,
+            state: Mutex::new(LedgerState {
+                snapshot,
+                window_events,
+                seen_epoch,
+            }),
+        }
+    }
+
+    fn apply_reset_if_epoch_changed(&self, state: &mut LedgerState) {
+        let disk_epoch = read_reset_epoch(self.epoch_path.as_deref());
+        if disk_epoch != state.seen_epoch {
+            state.snapshot = LedgerSnapshot::default();
+            state.window_events.clear();
+            state.seen_epoch = disk_epoch;
+        }
+    }
+
+    fn sync_for_read(&self, state: &mut LedgerState) {
+        let disk_epoch = read_reset_epoch(self.epoch_path.as_deref());
+        if disk_epoch != state.seen_epoch {
+            let _guard = self
+                .lock_file
+                .as_ref()
+                .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
+            self.apply_reset_if_epoch_changed(state);
         }
     }
 
@@ -305,9 +425,10 @@ impl UsageLedger {
 
     /// Returns `(total_tokens, total_requests)` for `<provider>/<model>` (used by `usage` routing).
     pub fn target_usage(&self, provider: &str, model: &str) -> (u64, u64) {
-        let guard = self.inner.lock().expect("usage ledger poisoned");
+        let mut state = self.state.lock().expect("usage ledger poisoned");
+        self.sync_for_read(&mut state);
         let key = format!("{provider}/{model}");
-        if let Some(b) = guard.by_target.get(&key) {
+        if let Some(b) = state.snapshot.by_target.get(&key) {
             return (b.input_tokens.saturating_add(b.output_tokens), b.requests);
         }
         (0, 0)
@@ -315,8 +436,10 @@ impl UsageLedger {
 
     /// Returns total tokens consumed by `provider` since `window_start_ms` (used by `pace` routing).
     pub fn provider_window_usage(&self, provider: &str, window_start_ms: u128) -> u64 {
-        let events = self.window_events.lock().expect("window events poisoned");
-        events
+        let mut state = self.state.lock().expect("usage ledger poisoned");
+        self.sync_for_read(&mut state);
+        state
+            .window_events
             .iter()
             .filter(|e| e.time_unix_ms >= window_start_ms && e.provider == provider)
             .fold(0u64, |acc, e| acc.saturating_add(e.tokens))
@@ -324,10 +447,11 @@ impl UsageLedger {
 
     /// Returns `(total_tokens, total_cost_usd)` consumed by `caller` since `window_start_ms`.
     pub fn caller_window_usage(&self, caller: &str, window_start_ms: u128) -> (u64, f64) {
-        let events = self.window_events.lock().expect("window events poisoned");
+        let mut state = self.state.lock().expect("usage ledger poisoned");
+        self.sync_for_read(&mut state);
         let mut tokens = 0u64;
         let mut cost = 0.0f64;
-        for e in events.iter() {
+        for e in &state.window_events {
             if e.time_unix_ms >= window_start_ms && e.caller.as_deref() == Some(caller) {
                 tokens = tokens.saturating_add(e.tokens);
                 cost += e.cost_usd;
@@ -337,15 +461,21 @@ impl UsageLedger {
     }
 
     fn record_event(&self, ev: UsageEvent) {
+        let mut state = self.state.lock().expect("usage ledger poisoned");
+        let _file_guard = self
+            .lock_file
+            .as_ref()
+            .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
+        self.apply_reset_if_epoch_changed(&mut state);
+
         let tokens = ev.input_tokens.saturating_add(ev.output_tokens);
         if tokens > 0 || ev.cost_usd > 0.0 {
-            let mut w = self.window_events.lock().expect("window events poisoned");
             // Retain current month + 7-day buffer so weekly/monthly queries stay exact.
             let cutoff = ev.time_unix_ms.saturating_sub(35 * 86_400 * 1_000);
-            if w.len() > 8_192 {
-                w.retain(|rec| rec.time_unix_ms >= cutoff);
+            if state.window_events.len() > 8_192 {
+                state.window_events.retain(|rec| rec.time_unix_ms >= cutoff);
             }
-            w.push(WindowRecord {
+            state.window_events.push(WindowRecord {
                 time_unix_ms: ev.time_unix_ms,
                 provider: ev.provider.clone(),
                 caller: ev.caller.clone(),
@@ -353,8 +483,7 @@ impl UsageLedger {
                 cost_usd: ev.cost_usd,
             });
         }
-        let mut guard = self.inner.lock().expect("usage ledger poisoned");
-        guard.apply(&ev);
+        state.snapshot.apply(&ev);
         if let Some(jsonl) = &self.jsonl_path
             && let Ok(line) = serde_json::to_string(&ev)
             && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(jsonl)
@@ -362,12 +491,14 @@ impl UsageLedger {
             let _ = writeln!(file, "{line}");
         }
         if let Some(state_path) = &self.state_path {
-            let _ = write_snapshot(state_path, &guard);
+            let _ = write_snapshot(state_path, &state.snapshot);
         }
     }
 
     pub fn snapshot(&self) -> LedgerSnapshot {
-        self.inner.lock().expect("usage ledger poisoned").clone()
+        let mut state = self.state.lock().expect("usage ledger poisoned");
+        self.sync_for_read(&mut state);
+        state.snapshot.clone()
     }
 
     pub fn status_json(&self) -> Value {
@@ -506,15 +637,22 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
     let jsonl = dir.as_ref().map(|d| d.join("usage.jsonl"));
     let state = dir.as_ref().map(|d| d.join("usage-state.json"));
     if reset {
-        for p in [jsonl.as_deref(), state.as_deref()].into_iter().flatten() {
-            if p.exists() {
-                fs::remove_file(p).map_err(|e| format!("cannot remove {}: {e}", p.display()))?;
-            }
+        if let Some(dir) = dir.as_deref() {
+            reset_ledger_dir(dir)?;
         }
         println!("Cleared local usage ledger.");
         return Ok(());
     }
-    let snap = load_snapshot(state.as_deref(), jsonl.as_deref());
+    let snap = {
+        let lock_file = dir
+            .as_deref()
+            .filter(|d| d.is_dir())
+            .and_then(|d| open_lock_file(&d.join("usage.lock")).ok());
+        let _guard = lock_file
+            .as_ref()
+            .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
+        load_snapshot(state.as_deref(), jsonl.as_deref())
+    };
     let live_privacy = query_live_privacy();
     let privacy_json = live_privacy.clone().unwrap_or_else(|| {
         json!({
@@ -709,5 +847,101 @@ mod tests {
         let replayed = UsageLedger::open(Some(dir.path().to_path_buf())).snapshot();
         assert_eq!(replayed.totals.requests, 2);
         assert_eq!(replayed.by_group["opus-pool"].failovers, 1);
+    }
+
+    #[test]
+    fn live_ledger_observes_external_reset_without_resurrecting_old_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = UsageLedger::open(Some(dir.path().to_path_buf()));
+        let ctx = RecordContext {
+            provider: "anthropic".into(),
+            group: None,
+            agent: "claude".into(),
+            caller: Some("bob".into()),
+            model: Some("claude-opus-5-5".into()),
+            route: "/v1/messages".into(),
+            input_bytes: 100,
+            price: None,
+        };
+
+        ledger.record_completion(&ctx, 502, true, 0, None, None);
+        ledger.record_completion(&ctx, 502, true, 0, None, None);
+        assert_eq!(ledger.snapshot().totals.requests, 2);
+        assert_eq!(ledger.snapshot().totals.errors, 2);
+
+        // External CLI `quota --reset` while ledger is alive.
+        reset_ledger_dir(dir.path()).unwrap();
+        assert_eq!(ledger.snapshot().totals.requests, 0);
+        assert_eq!(ledger.target_usage("anthropic", "claude-opus-5-5"), (0, 0));
+        assert_eq!(ledger.provider_window_usage("anthropic", 0), 0);
+        assert_eq!(ledger.caller_window_usage("bob", 0), (0, 0.0));
+
+        // Next event must start cleanly from 1 without resurrecting old errors.
+        ledger.record_completion(&ctx, 200, false, 80, Some(10), Some(5));
+        let snap = ledger.snapshot();
+        assert_eq!(snap.totals.requests, 1);
+        assert_eq!(snap.totals.success, 1);
+        assert_eq!(snap.totals.errors, 0);
+        assert_eq!(snap.totals.input_tokens, 10);
+        assert_eq!(snap.totals.output_tokens, 5);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("usage.jsonl"))
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn concurrent_records_interleaved_with_resets_stay_consistent() {
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Arc::new(UsageLedger::open(Some(dir.path().to_path_buf())));
+        let ctx = RecordContext {
+            provider: "mock".into(),
+            group: None,
+            agent: "claude".into(),
+            caller: None,
+            model: Some("m".into()),
+            route: "/v1/messages".into(),
+            input_bytes: 64,
+            price: None,
+        };
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let l = Arc::clone(&ledger);
+            let c = ctx.clone();
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..25 {
+                    l.record_completion(&c, 200, false, 32, Some(10), Some(5));
+                }
+            }));
+        }
+        let reset_dir = dir.path().to_path_buf();
+        handles.push(std::thread::spawn(move || {
+            for _ in 0..5 {
+                reset_ledger_dir(&reset_dir).unwrap();
+                std::thread::yield_now();
+            }
+        }));
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        // Snapshot, usage-state.json, and usage.jsonl must all agree exactly.
+        let mem = ledger.snapshot();
+        let disk = load_snapshot(
+            Some(&dir.path().join("usage-state.json")),
+            Some(&dir.path().join("usage.jsonl")),
+        );
+        let jsonl_count = fs::read_to_string(dir.path().join("usage.jsonl"))
+            .map(|s| s.lines().count() as u64)
+            .unwrap_or(0);
+        assert_eq!(mem.totals.requests, disk.totals.requests);
+        assert_eq!(mem.totals.requests, jsonl_count);
+        assert_eq!(mem.totals.input_tokens, mem.totals.requests * 10);
+        assert_eq!(mem.totals.output_tokens, mem.totals.requests * 5);
     }
 }
