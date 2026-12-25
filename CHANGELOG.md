@@ -5,6 +5,21 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+### Added
+
+- **One-click migration from original Magpie (`magpie-rust import-magpie`, `src/import.rs`)**: Supports `--from <path>` (defaults to `~/.config/magpie/providers.json`), `--dry-run`, `--overwrite`, and `--json`. Imports `anthropic`, `openai`, and `responses` (`openai-responses`) providers, strips trailing `/v1` from base URLs, deduplicates and merges `key` + `keys` into multi-key failover pools, preserves model lists and `quotaGroups`, writes `magpie.json` with `0600` permissions on Unix, and never echoes raw keys.
+- **Single-provider multi-key failover & routing (`src/registry.rs`, `src/lib.rs`, `src/routes.rs`, `src/sse.rs`)**: Automatically rotates to the next configured key on `429`, `401`, `403`, and quota-exhausted responses on the same provider (even for POST requests without `Idempotency-Key`); parses and strips `<provider>/<model>` prefixes across `/v1/responses`, `/v1/messages`, and `/v1/chat/completions` (including passthrough mode); auto-matches bare model names against imported provider model lists; and tolerates trailing `data: [DONE]` after `response.completed` in Responses SSE streams.
+- **Upstream `quotaGroups` probing (`src/upstream_quota.rs`, `src/ledger.rs`)**: Evaluates generic JSON path expressions (e.g. `$info.spend`, `$info.max_budget`, array indices) against configured provider quota endpoints with short timeouts, `Bearer` + Anthropic `x-api-key` fallback, secret redaction, and graceful degradation, surfaced automatically in `magpie-rust quota` and `quota --json` (skip with `--offline` / `--no-upstream`).
+- **Validation matrix (`tests/matrix.rs`)**: Added high-concurrency mixed-protocol zero-ledger-deviation tests, fault-storm idempotency/truncation/timeout/hot-switch tests, and complex client config byte-exact restoration tests.
+
+### Changed
+
+- **Gateway hot-path performance optimizations (`src/sse.rs`, `src/bridge.rs`, `src/gemini.rs`, `src/registry.rs`, `src/ledger.rs`, `src/usage.rs`)**: Eliminated redundant SSE JSON re-parsing and heap allocations on single-`data:` events, switched `RegistryStore` resolution to reuse an already-acquired snapshot per request without extra lock/`stat()` syscalls, and coalesced burst `usage-state.json` rewrites while keeping `usage.jsonl` durable and crash-recoverable via `jsonl_bytes`.
+- **Client wiring & proxy resilience (`src/clients.rs`)**: Claude Code wiring merges `127.0.0.1,localhost,::1` into `env.NO_PROXY` so shell `HTTP_PROXY`/`HTTPS_PROXY` cannot break local gateway traffic, suppresses external `apiKeyHelper` while wired to a gateway-managed target (restored byte-for-byte via `.magpie-rust.bak` on `disconnect`), and preserves existing `modelPicker.options` when binding non-Claude models; Codex CLI emits standard `[model_providers.magpie-rust]` tables coexisting cleanly with existing `[model_providers.*]` sections.
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 30 → 31, `versionName=0.10.0`), `scripts/install.sh`, website, and 8-language READMEs to `0.10.0`.
+
 ## [0.9.13] - 2026-12-25
 
 ### Fixed
