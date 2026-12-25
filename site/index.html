@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="2 AM Claude Code 429 stalls & runaway agent loops, stopped: the 5.5 MiB pure-Rust seatbelt for API-key coding agents (GLM, Kimi, DeepSeek, local models). 429 & pace routing, privacy redaction, LAN caller quotas, zero 5xx double-billing, anti-loop budgets, phone kill-switch.">
+<meta name="description" content="2 AM Claude Code 429 stalls & runaway agent loops, stopped: the 5.5 MiB pure-Rust seatbelt for official OAuth subscriptions (Codex, Claude, Gemini), API keys & local models. Subscription-first + API-key hybrid failover, zero-PII redaction, LAN caller quotas, zero 5xx double-billing, anti-loop budgets, phone kill-switch.">
 <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" href="mark-small.svg" type="image/svg+xml" media="(prefers-color-scheme: light)">
 <link rel="icon" href="mark-small-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
@@ -12,8 +12,8 @@
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0B0B0E" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
-<meta property="og:title" content="Magpie-Rust · 5.5 MiB seatbelt for API-key coding agents">
-<meta property="og:description" content="Stop 2 AM 429 stalls and runaway agent bills. 5.5 MiB pure-Rust gateway for API keys, coding plans (GLM, Kimi, DeepSeek), and local models: 429 & pace routing, privacy redaction, LAN caller quotas, zero 5xx double-billing, phone kill-switch.">
+<meta property="og:title" content="Magpie-Rust · 5.5 MiB seatbelt for OAuth subscriptions &amp; API-key agents">
+<meta property="og:description" content="Stop 2 AM 429 stalls and runaway agent bills. 5.5 MiB pure-Rust gateway for official OAuth subscriptions (Codex, Claude, Gemini), API keys, and local models: subscription-first hybrid failover, zero-PII status, privacy redaction, LAN caller quotas, zero 5xx double-billing, phone kill-switch.">
 <meta property="og:image" content="https://wnzai.github.io/magpie-rust/social-preview.png?v=091">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
@@ -25,11 +25,12 @@
 <style>
 :root {
   --bg: #FFFFFF; --panel: #FFFFFF; --panel-0: rgba(255, 255, 255, 0); --cmp-shadow: rgba(15, 23, 42, .12); --soft: #F8FAFC; --soft2: #F1F5F9; --line: #E5E7EB; --line2: #CBD5E1;
-  --text: #0A0A0A; --text2: #334155; --muted: #64748B; --ink: #0A0A0A; --ink-text: #FFFFFF; --hub-bg: #0A0A0A; --hub-fg: #FFFFFF;
-  --accent: #2563EB; --accent-glow: rgba(37, 99, 235, .14); --accent-bg: #EFF6FF; --accent-line: rgba(37, 99, 235, .34);
-  --green: #10B981; --green-bg: #ECFDF5; --green-line: rgba(16, 185, 129, .38);
-  --red: #EF4444; --red-bg: #FEF2F2; --red-line: rgba(239, 68, 68, .42);
-  --dot: rgba(15, 23, 42, .08); --glass: rgba(255, 255, 255, .86); --bar: rgba(255, 255, 255, .84);
+  --text: #0A0A0A; --text2: #1E293B; --muted: #475569; --ink: #0A0A0A; --ink-text: #FFFFFF; --hub-bg: #0A0A0A; --hub-fg: #FFFFFF;
+  --accent: #1D4ED8; --accent-solid: #2563EB; --accent-glow: rgba(37, 99, 235, .14); --accent-bg: #EFF6FF; --accent-line: rgba(29, 78, 216, .32);
+  --green: #047857; --green-solid: #047857; --green-bg: #ECFDF5; --green-line: rgba(4, 120, 87, .36);
+  --amber: #B45309; --amber-bg: #FFFBEB; --amber-line: rgba(180, 83, 9, .32);
+  --red: #B91C1C; --red-solid: #DC2626; --red-bg: #FEF2F2; --red-line: rgba(185, 28, 28, .38);
+  --dot: rgba(15, 23, 42, .08); --glass: rgba(255, 255, 255, .88); --bar: rgba(255, 255, 255, .86);
   --shadow: 0 24px 64px rgba(15, 23, 42, .09); --shadow-s: 0 1px 2px rgba(15, 23, 42, .05);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", Inter, "Segoe UI", "PingFang SC", "Hiragino Sans", "Malgun Gothic", sans-serif;
   --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -38,27 +39,30 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0B0B0E; --panel: #121217; --panel-0: rgba(18, 18, 23, 0); --cmp-shadow: rgba(0, 0, 0, .52); --soft: #17171E; --soft2: #1E1E27; --line: rgba(255, 255, 255, .09); --line2: rgba(255, 255, 255, .18);
-    --text: #F4F5F8; --text2: #CBD5E1; --muted: #8E95A5; --ink: #F8FAFC; --ink-text: #0B0B0E; --hub-bg: #1E293B; --hub-fg: #F8FAFC;
-    --accent: #3B82F6; --accent-glow: rgba(59, 130, 246, .24); --accent-bg: rgba(59, 130, 246, .14); --accent-line: rgba(96, 165, 250, .42);
-    --green: #34D399; --green-bg: rgba(52, 211, 153, .14); --green-line: rgba(52, 211, 153, .42);
-    --red: #F87171; --red-bg: rgba(239, 68, 68, .16); --red-line: rgba(248, 113, 113, .45);
-    --dot: rgba(255, 255, 255, .07); --glass: rgba(18, 18, 24, .88); --bar: rgba(11, 11, 14, .82);
+    --text: #F4F5F8; --text2: #CBD5E1; --muted: #9CA3AF; --ink: #F8FAFC; --ink-text: #0B0B0E; --hub-bg: #1E293B; --hub-fg: #F8FAFC;
+    --accent: #60A5FA; --accent-solid: #2563EB; --accent-glow: rgba(59, 130, 246, .24); --accent-bg: rgba(96, 165, 250, .14); --accent-line: rgba(96, 165, 250, .42);
+    --green: #34D399; --green-solid: #047857; --green-bg: rgba(52, 211, 153, .14); --green-line: rgba(52, 211, 153, .42);
+    --amber: #FBBF24; --amber-bg: rgba(251, 191, 36, .14); --amber-line: rgba(251, 191, 36, .38);
+    --red: #FCA5A5; --red-solid: #DC2626; --red-bg: rgba(239, 68, 68, .16); --red-line: rgba(248, 113, 113, .45);
+    --dot: rgba(255, 255, 255, .07); --glass: rgba(18, 18, 24, .88); --bar: rgba(11, 11, 14, .84);
     --shadow: 0 28px 72px rgba(0, 0, 0, .58); --shadow-s: none; color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #0B0B0E; --panel: #121217; --panel-0: rgba(18, 18, 23, 0); --cmp-shadow: rgba(0, 0, 0, .52); --soft: #17171E; --soft2: #1E1E27; --line: rgba(255, 255, 255, .09); --line2: rgba(255, 255, 255, .18);
-  --text: #F4F5F8; --text2: #CBD5E1; --muted: #8E95A5; --ink: #F8FAFC; --ink-text: #0B0B0E; --hub-bg: #1E293B; --hub-fg: #F8FAFC;
-  --accent: #3B82F6; --accent-glow: rgba(59, 130, 246, .24); --accent-bg: rgba(59, 130, 246, .14); --accent-line: rgba(96, 165, 250, .42);
-  --green: #34D399; --green-bg: rgba(52, 211, 153, .14); --green-line: rgba(52, 211, 153, .42);
-  --red: #F87171; --red-bg: rgba(239, 68, 68, .16); --red-line: rgba(248, 113, 113, .45);
-  --dot: rgba(255, 255, 255, .07); --glass: rgba(18, 18, 24, .88); --bar: rgba(11, 11, 14, .82);
+  --text: #F4F5F8; --text2: #CBD5E1; --muted: #9CA3AF; --ink: #F8FAFC; --ink-text: #0B0B0E; --hub-bg: #1E293B; --hub-fg: #F8FAFC;
+  --accent: #60A5FA; --accent-solid: #2563EB; --accent-glow: rgba(59, 130, 246, .24); --accent-bg: rgba(96, 165, 250, .14); --accent-line: rgba(96, 165, 250, .42);
+  --green: #34D399; --green-solid: #047857; --green-bg: rgba(52, 211, 153, .14); --green-line: rgba(52, 211, 153, .42);
+  --amber: #FBBF24; --amber-bg: rgba(251, 191, 36, .14); --amber-line: rgba(251, 191, 36, .38);
+  --red: #FCA5A5; --red-solid: #DC2626; --red-bg: rgba(239, 68, 68, .16); --red-line: rgba(248, 113, 113, .45);
+  --dot: rgba(255, 255, 255, .07); --glass: rgba(18, 18, 24, .88); --bar: rgba(11, 11, 14, .84);
   --shadow: 0 28px 72px rgba(0, 0, 0, .58); --shadow-s: none; color-scheme: dark;
 }
 @media (prefers-contrast: more) { :root { --muted: var(--text); --line: var(--text); } }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 4.8rem; overflow-x: clip; }
+html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; overflow-x: clip; }
+section[id], .stage[id] { scroll-margin-top: 5.5rem; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -173,18 +177,18 @@ select { font: 500 .82rem var(--sans); color: var(--text); background: var(--pan
 }
 .copy-btn:hover { opacity: .86; } .copy-btn:active { transform: scale(.97); }
 
-.cta-row { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; margin: .95rem 0 .45rem; }
+.cta-row { display: flex; flex-wrap: wrap; gap: .48rem; align-items: center; margin: .95rem 0 .45rem; }
 .btn {
-  white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: .42rem;
-  min-height: 2.65rem; padding: .52rem 1.18rem; border-radius: 999px;
-  border: 1px solid var(--line); text-decoration: none; font: 600 .88rem/1.2 var(--sans);
+  white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+  min-height: 2.55rem; padding: .48rem 1.05rem; border-radius: 999px;
+  border: 1px solid var(--line); text-decoration: none; font: 600 .85rem/1.2 var(--sans);
   color: var(--text); background: var(--panel); cursor: pointer;
   transition: transform .16s ease, border-color .16s ease, box-shadow .18s ease, opacity .15s;
 }
 .btn:hover { border-color: var(--line2); transform: translateY(-2px); box-shadow: 0 8px 20px rgba(15, 23, 42, .07); }
 .btn.primary { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
 .btn.primary:hover { opacity: .9; box-shadow: 0 10px 24px rgba(10, 10, 10, .18); }
-.btn.accent { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+.btn.accent { background: var(--accent-solid); border-color: var(--accent-solid); color: #FFFFFF; }
 .btn.accent:hover { opacity: .92; box-shadow: 0 8px 22px var(--accent-glow); }
 .btn.ghost, .btn.subtle { background: transparent; }
 .btn.warn { color: var(--red); border-color: var(--red-line); background: var(--red-bg); }
@@ -241,8 +245,8 @@ select { font: 500 .82rem var(--sans); color: var(--text); background: var(--pan
 .stage.is-paused .pause-banner { opacity: 1; }
 .pause-chip {
   display: inline-flex; align-items: center; gap: .45rem; padding: .42rem .9rem; border-radius: 999px;
-  background: var(--red); color: #FFFFFF; font: 700 .74rem var(--mono); letter-spacing: .04em;
-  box-shadow: 0 10px 28px rgba(239, 68, 68, .42);
+  background: var(--red-solid); color: #FFFFFF; font: 700 .74rem var(--mono); letter-spacing: .04em;
+  box-shadow: 0 10px 28px rgba(220, 38, 38, .42);
 }
 .flow-svg { width: 100%; max-width: 100%; height: auto; display: block; }
 .flow-svg .wire { fill: none; stroke: var(--line2); stroke-width: 1.8; stroke-linecap: round; transition: stroke .3s, stroke-width .3s, opacity .3s; }
@@ -290,7 +294,8 @@ select { font: 500 .82rem var(--sans); color: var(--text); background: var(--pan
 .seg { appearance: none; flex: 1; border: 0; background: transparent; color: var(--muted); border-radius: 999px; padding: .22rem .42rem; font: 600 .69rem var(--mono); cursor: pointer; transition: background .2s, color .2s; }
 .seg[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
 .quota { display: grid; gap: .28rem; }
-.q { display: grid; grid-template-columns: 4rem 1fr 2.4rem; align-items: center; gap: .38rem; font: .66rem var(--mono); color: var(--muted); }
+.q { display: grid; grid-template-columns: 4.9rem 1fr 2.4rem; align-items: center; gap: .38rem; font: .66rem var(--mono); color: var(--muted); }
+.q span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .q span:last-child { text-align: right; color: var(--text); }
 .bar { height: 5px; border-radius: 999px; background: var(--soft2); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width .45s cubic-bezier(.2, .8, .2, 1); }
@@ -326,11 +331,11 @@ select { font: 500 .82rem var(--sans); color: var(--text); background: var(--pan
 .phone-state { margin: 0; font: 700 .98rem var(--mono); letter-spacing: .04em; color: var(--green); transition: color .2s; }
 .phone-state.paused { color: var(--red); }
 .breaker { appearance: none; display: grid; place-items: center; width: 8.4rem; height: 8.4rem; margin: .18rem 0; border-radius: 50%; border: 0; background: var(--soft2); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
-.breaker-cap { display: grid; place-items: center; width: 6.6rem; height: 6.6rem; border-radius: 50%; background: radial-gradient(circle at 50% 35%, #F87171, #EF4444 55%, #DC2626); box-shadow: 0 10px 26px rgba(239, 68, 68, .38), inset 0 -4px 8px rgba(0, 0, 0, .18), inset 0 2px 4px rgba(255, 255, 255, .32); transition: transform .14s ease, box-shadow .2s, background .2s; }
+.breaker-cap { display: grid; place-items: center; width: 6.6rem; height: 6.6rem; border-radius: 50%; background-color: #DC2626; background-image: radial-gradient(circle at 50% 35%, #EF4444, #DC2626 55%, #B91C1C); box-shadow: 0 10px 26px rgba(220, 38, 38, .38), inset 0 -4px 8px rgba(0, 0, 0, .18), inset 0 2px 4px rgba(255, 255, 255, .32); transition: transform .14s ease, box-shadow .2s, background .2s; }
 .breaker:hover .breaker-cap { transform: scale(1.04); }
 .breaker:active .breaker-cap { transform: scale(.95); }
 .breaker-word { font: 800 .9rem var(--sans); letter-spacing: .14em; color: #FFFFFF; }
-.breaker[aria-pressed="true"] .breaker-cap { background: radial-gradient(circle at 50% 35%, #34D399, #10B981 58%, #059669); box-shadow: 0 10px 26px rgba(16, 185, 129, .34), inset 0 -4px 8px rgba(0, 0, 0, .18); }
+.breaker[aria-pressed="true"] .breaker-cap { background-color: #047857; background-image: radial-gradient(circle at 50% 35%, #059669, #047857 58%, #065F46); box-shadow: 0 10px 26px rgba(4, 120, 87, .34), inset 0 -4px 8px rgba(0, 0, 0, .18); }
 .phone-hint { margin: 0; font-size: .68rem; text-align: center; color: var(--muted); line-height: 1.4; }
 .scenes { display: grid; gap: .3rem; width: 100%; margin-top: .22rem; }
 .scene { appearance: none; position: relative; display: flex; align-items: center; gap: .45rem; border: 1px solid var(--line); background: var(--soft); color: var(--text); border-radius: 999px; padding: .38rem .68rem; font: 600 .69rem var(--sans); cursor: pointer; text-align: left; transition: background .2s, border-color .2s, color .2s, transform .15s; }
@@ -411,10 +416,35 @@ h3 { font-size: 1.04rem; margin: 0 0 .4rem; letter-spacing: -.018em; font-weight
 .bento-card:hover { transform: translateY(-2px); border-color: var(--accent-line); box-shadow: var(--shadow); }
 .bento-wide { grid-column: span 7; }
 .bento-narrow { grid-column: span 5; }
+.bento-full { grid-column: span 12; }
 .bento-tag { display: inline-block; font: 700 .7rem var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); margin-bottom: .5rem; }
 .bento-card h3 { font-size: 1.18rem; margin: 0 0 .5rem; letter-spacing: -.025em; }
 .bento-card p { margin: 0; color: var(--muted); font-size: .92rem; }
 .bento-code { margin: .85rem 0 0; padding: .75rem .9rem; font-size: .78rem; border-radius: 12px; background: var(--soft); border: 1px solid var(--line); }
+
+/* v0.11.0 OAuth & Hybrid Failover + Channel Upgrade */
+.oauth-preview { display: grid; gap: .45rem; margin: .85rem 0 .2rem; }
+.oauth-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .55rem; padding: .52rem .72rem; border-radius: 11px; background: var(--soft); border: 1px solid var(--line); font-size: .78rem; }
+.oauth-dot { width: .46rem; height: .46rem; border-radius: 50%; flex: none; }
+.oauth-dot.ok { background: var(--green); }
+.oauth-dot.amber { background: var(--amber); }
+.oauth-dot.err { background: var(--red); }
+.oauth-name { font: 700 .78rem var(--mono); color: var(--text); }
+.oauth-pill { font: 650 .68rem var(--mono); padding: .1rem .48rem; border-radius: 999px; background: var(--soft2); color: var(--muted); }
+.oauth-pill.ok { background: var(--green-bg); color: var(--green); }
+.oauth-pill.amber { background: var(--amber-bg); color: var(--amber); }
+.oauth-pill.err { background: var(--red-bg); color: var(--red); }
+.oauth-meta { margin-left: auto; font: 500 .72rem var(--mono); color: var(--muted); }
+.hybrid-chain { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .85rem 0 .25rem; }
+.hybrid-node { display: inline-flex; align-items: center; gap: .34rem; padding: .34rem .62rem; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); font: 600 .75rem var(--mono); color: var(--text); }
+.hybrid-node.sub { background: var(--accent-bg); border-color: var(--accent-line); color: var(--accent); }
+.hybrid-role { font: 700 .63rem var(--mono); padding: .06rem .32rem; border-radius: 5px; background: var(--panel); color: var(--muted); }
+.hybrid-node.sub .hybrid-role { background: var(--green-bg); color: var(--green); }
+.hybrid-arrow { color: var(--muted); font: 600 .76rem var(--mono); }
+.upgrade-bar { display: flex; align-items: center; gap: .55rem; margin-top: .75rem; padding: .34rem .34rem .34rem .9rem; background: var(--soft); border: 1px solid var(--line); border-radius: 14px; }
+.upgrade-bar .prompt { font-family: var(--mono); color: var(--accent); font-weight: 700; flex: none; }
+.upgrade-bar code { flex: 1; min-width: 0; background: none; padding: 0; overflow-x: auto; white-space: nowrap; font-size: .78rem; color: var(--text); scrollbar-width: none; }
+.upgrade-note { margin: .6rem 0 0 !important; font-size: .82rem !important; color: var(--muted); }
 
 .showcase { padding-block: 1.5rem 2rem; }
 .showcase img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 22px; box-shadow: var(--shadow); }
@@ -501,6 +531,8 @@ footer a:hover { color: var(--text); }
 
 /* RESPONSIVE */
 @media (max-width: 72rem) {
+  html { scroll-padding-top: 7.5rem; }
+  section[id], .stage[id] { scroll-margin-top: 7.5rem; }
   .hero { grid-template-columns: minmax(0, 1fr); }
   .hero-copy { max-width: 44rem; }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -509,6 +541,8 @@ footer a:hover { color: var(--text); }
   .dl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 52rem) {
+  html { scroll-padding-top: 1.5rem; }
+  section[id], .stage[id] { scroll-margin-top: 1.5rem; }
   .stage { grid-template-columns: minmax(0, 1fr); padding: .85rem; }
   .steps-grid { grid-template-columns: minmax(0, 1fr); }
   header.top { position: static; }
@@ -516,15 +550,21 @@ footer a:hover { color: var(--text); }
 }
 @media (max-width: 36rem) {
   .wrap, .wrap-wide { width: 100%; max-width: 100%; padding-inline: .85rem; }
-  .top-inner { gap: .45rem .65rem; }
+  .top-inner { padding: .45rem 0; gap: .38rem .55rem; }
+  header nav { gap: .12rem .75rem; }
+  header nav a { font-size: .82rem; padding: .18rem 0; }
   .top-actions { margin-left: 0; width: 100%; justify-content: flex-start; flex-wrap: wrap; }
-  .hero { padding-top: 1.15rem; }
+  .hero { padding-top: .95rem; }
+  .overline { padding: .24rem .6rem .24rem .36rem; font-size: .72rem; border-radius: 14px; margin-bottom: .75rem; }
   .duo, .agents, .metric-grid, .dl-grid { grid-template-columns: minmax(0, 1fr); }
   .cta-row .btn { width: 100%; }
   .stage { padding: .65rem; border-radius: 20px; }
   .win-body { padding: .6rem; }
   .c-actions .btn { flex: 1 1 auto; }
   section.block { padding-block: 2.3rem; }
+  pre { font-size: .77rem; padding: .8rem .9rem; white-space: pre; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .bento-card { padding: 1.1rem 1.05rem; }
+  .oauth-meta { margin-left: 0; width: 100%; }
   .c-log li { grid-template-columns: 2.55rem minmax(0, 1fr); }
   .c-log .detail { grid-column: 1 / -1; }
   .phone { width: 100%; max-width: 15.5rem; }
@@ -541,6 +581,7 @@ footer a:hover { color: var(--text); }
     <nav>
       <a href="#live-demo"><span data-i18n="navDemo">Live Demo</span></a>
       <a href="#compare"><span data-i18n="navCompare">Compare</span></a>
+      <a href="#oauth-hybrid"><span data-i18n="navOAuthHybrid">OAuth &amp; Hybrid</span></a>
       <a href="#privacy-sharing"><span data-i18n="navPrivacySharing">Privacy &amp; Sharing</span></a>
       <a href="#download"><span data-i18n="navDownload">Download</span></a>
       <a href="#install"><span data-i18n="install">Install</span></a>
@@ -639,29 +680,29 @@ footer a:hover { color: var(--text); }
                   <text x="226" y="104" text-anchor="middle" class="node-sub" id="flow-hub-tag" style="fill:#94A3B8">429 → auto-hop</text>
                 </g>
 
-                <!-- Provider 0: Anthropic -->
+                <!-- Provider 0: Codex OAuth Subscription -->
                 <g id="p-node-0" class="p-node">
                   <rect x="352" y="10" width="182" height="40" rx="10" class="node-bg"/>
-                  <text x="364" y="27" class="node-title">Anthropic</text>
-                  <text x="364" y="41" class="node-sub">claude-opus-5-5</text>
+                  <text x="364" y="27" class="node-title">Codex OAuth</text>
+                  <text x="364" y="41" class="node-sub">gpt-5.3-codex · sub</text>
                   <rect x="484" y="20" width="40" height="20" rx="10" class="p-badge-bg"/>
                   <text x="504" y="33.5" text-anchor="middle" class="p-badge-txt" id="p-badge-0">LIVE</text>
                 </g>
 
-                <!-- Provider 1: OpenAI -->
+                <!-- Provider 1: OpenAI API Fallback -->
                 <g id="p-node-1" class="p-node">
                   <rect x="352" y="61" width="182" height="40" rx="10" class="node-bg"/>
-                  <text x="364" y="78" class="node-title">OpenAI</text>
-                  <text x="364" y="92" class="node-sub">gpt-5.5 · bridge</text>
+                  <text x="364" y="78" class="node-title">OpenAI API</text>
+                  <text x="364" y="92" class="node-sub">gpt-5.5 · api</text>
                   <rect x="484" y="71" width="40" height="20" rx="10" class="p-badge-bg"/>
                   <text x="504" y="84.5" text-anchor="middle" class="p-badge-txt" id="p-badge-1">READY</text>
                 </g>
 
-                <!-- Provider 2: DeepSeek -->
+                <!-- Provider 2: DeepSeek API Fallback -->
                 <g id="p-node-2" class="p-node">
                   <rect x="352" y="112" width="182" height="40" rx="10" class="node-bg"/>
-                  <text x="364" y="129" class="node-title">DeepSeek</text>
-                  <text x="364" y="143" class="node-sub">deepseek-v4</text>
+                  <text x="364" y="129" class="node-title">DeepSeek API</text>
+                  <text x="364" y="143" class="node-sub">deepseek-v4 · api</text>
                   <rect x="484" y="122" width="40" height="20" rx="10" class="p-badge-bg"/>
                   <text x="504" y="135.5" text-anchor="middle" class="p-badge-txt" id="p-badge-2">READY</text>
                 </g>
@@ -800,7 +841,7 @@ footer a:hover { color: var(--text); }
         <tbody>
           <tr>
             <td data-i18n="cmpSub">Subscription sign-in (ChatGPT Pro / Claude Max)</td>
-            <td class="col-ours"><span class="ok-mark">◐</span><span data-i18n="cmpSubOurs">Subscription passthrough (same agent keeps its own subscription + seatbelt + 429 API-key fallback; no cross-agent OAuth sharing due to ToS)</span></td>
+            <td class="col-ours"><span class="ok-mark">✓</span><span data-i18n-rich="cmpSubOurs">Pure-Rust OAuth import (`codex`/`claude`/`gemini` via `auth import|status|refresh`) + subscription-first → API-key hybrid failover + zero-PII `/api/status`</span></td>
             <td class="dim"><span class="ok-mark">✓</span><span data-i18n="cmpSubMagpie">Cross-agent subscription sharing</span></td>
             <td class="dim"><span class="no-mark">✕</span></td>
           </tr>
@@ -934,6 +975,82 @@ magpie-rust up</code></pre>
         <span class="bento-tag" data-i18n="b4Tag">ANTI-LOOP GUARDRAILS + MOBILE BREAKER</span>
         <h3 data-i18n="b4Title">Stop runaway loops at 400. Cut everything from your phone at 503.</h3>
         <p data-i18n="b4Desc">Identical retries inside the duplicate window and tasks exceeding X-Magpie-Task-Id request or byte caps stop locally with HTTP 400 (x-should-retry: false) before the upstream ever sees them. Away from your desk? Tap PAUSE over LAN HTTPS to reject new requests with HTTP 503 while in-flight turns finish cleanly.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- v0.11.0 OAUTH SUBSCRIPTIONS, HYBRID FAILOVER & CHANNEL-AWARE UPGRADES -->
+  <section id="oauth-hybrid" class="block wrap reveal">
+    <div class="section-head">
+      <h2 data-i18n="v011Title">OAuth subscriptions, hybrid failover &amp; channel upgrades</h2>
+      <p class="section-lead" data-i18n="v011Lead">New in v0.11.0: import official Codex, Claude, or Gemini subscription credentials in pure Rust, put subscriptions first with API-key fallback, and keep zero PII in logs or /api/status.</p>
+    </div>
+    <div class="bento">
+      <article class="bento-card bento-wide">
+        <span class="bento-tag" data-i18n="v011OAuthTag">OFFICIAL OAUTH SUBSCRIPTIONS · ZERO PII</span>
+        <h3 data-i18n="v011OAuthTitle">Proactive expiry &amp; single-flight 401 refresh — never leaks a token.</h3>
+        <p data-i18n="v011OAuthDesc">Import local credentials from Codex, Claude, Gemini, or original Magpie into 0600 magpie.json. Tokens, emails, and account IDs never appear in stdout, stderr, logs, --json, or /api/status. Near-expiry and 401 refreshes serialize behind a per-provider async lock and persist atomically.</p>
+        <div class="oauth-preview" aria-label="Sample zero-PII OAuth account states">
+          <div class="oauth-row">
+            <span class="oauth-dot ok" aria-hidden="true"></span>
+            <span class="oauth-name">codex-oauth</span>
+            <span class="oauth-pill">plus</span>
+            <span class="oauth-pill ok" data-i18n="v011StateValid">Valid</span>
+            <span class="oauth-meta" data-i18n="v011MetaValid">expires in 2h · Auto-refresh ready</span>
+          </div>
+          <div class="oauth-row">
+            <span class="oauth-dot amber" aria-hidden="true"></span>
+            <span class="oauth-name">claude-oauth</span>
+            <span class="oauth-pill">max</span>
+            <span class="oauth-pill amber" data-i18n="v011StateExpiring">Expiring soon</span>
+            <span class="oauth-meta" data-i18n="v011MetaExpiring">Proactive single-flight refresh</span>
+          </div>
+          <div class="oauth-row">
+            <span class="oauth-dot err" aria-hidden="true"></span>
+            <span class="oauth-name">gemini-oauth</span>
+            <span class="oauth-pill err" data-i18n="v011StateExpired">Expired</span>
+            <span class="oauth-meta" data-i18n="v011MetaExpired">API fallback active · magpie-rust auth import gemini</span>
+          </div>
+        </div>
+        <pre class="bento-code"><code>magpie-rust auth import codex --dry-run &amp;&amp; magpie-rust auth import codex
+magpie-rust auth status --json   # zero PII: no tokens, emails, or account_id
+magpie-rust auth refresh codex-oauth</code></pre>
+      </article>
+
+      <article class="bento-card bento-narrow">
+        <span class="bento-tag" data-i18n="v011HybridTag">HYBRID FAILOVER · SUB → API</span>
+        <h3 data-i18n="v011HybridTitle">Drain subscription quota first, fall back to API keys on 429.</h3>
+        <p data-i18n="v011HybridDesc">Place OAuth subscription providers ahead of API-key providers in one routing group. On 429, quota exhaustion, or refresh failure, traffic seamlessly hops to your API key with accurate x-magpie-provider attribution and returns to the subscription on recovery.</p>
+        <div class="hybrid-chain" aria-label="Subscription-first to API-key fallback routing chain">
+          <span class="hybrid-node sub"><span class="hybrid-role">SUB</span>codex-oauth</span>
+          <span class="hybrid-arrow">429 →</span>
+          <span class="hybrid-node"><span class="hybrid-role">API</span>openai</span>
+          <span class="hybrid-arrow">→</span>
+          <span class="hybrid-node"><span class="hybrid-role">API</span>deepseek</span>
+        </div>
+        <pre class="bento-code"><code>magpie-rust group add sub-hybrid \
+  models=codex-oauth/gpt-5.3-codex,openai/gpt-5.5,deepseek/deepseek-v4 \
+  routing=failover
+magpie-rust claude group/sub-hybrid</code></pre>
+      </article>
+
+      <article class="bento-card bento-full">
+        <span class="bento-tag" data-i18n="v011UpgradeTag">CHANNEL-AWARE UPGRADES · NON-SILENT</span>
+        <h3 data-i18n="v011UpgradeTitle">magpie-rust update detects your install channel and prints the exact command.</h3>
+        <p data-i18n="v011UpgradeDesc">Checks stable releases every 24 h with zero telemetry, never installs silently, and preserves your existing ~/.config/magpie-rust configuration.</p>
+        <div class="os-row" style="margin:.85rem 0 0;" role="group" aria-label="Install channel">
+          <button type="button" class="pill-btn" data-upgrade-channel="homebrew" aria-pressed="true">Homebrew</button>
+          <button type="button" class="pill-btn" data-upgrade-channel="script" aria-pressed="false" data-i18n="v011ChScript">CLI Script</button>
+          <button type="button" class="pill-btn" data-upgrade-channel="desktop" aria-pressed="false" data-i18n="v011ChDesktop">Desktop macOS</button>
+          <button type="button" class="pill-btn" data-upgrade-channel="cargo" aria-pressed="false">Cargo</button>
+          <button type="button" class="pill-btn" data-upgrade-channel="windows" aria-pressed="false" data-i18n="v011ChWin">Windows ZIP</button>
+        </div>
+        <div class="upgrade-bar">
+          <span class="prompt" aria-hidden="true">$</span>
+          <code id="upgrade-cmd-code">brew update &amp;&amp; brew upgrade wnzai/tap/magpie-rust</code>
+          <button type="button" class="copy-btn" id="copy-upgrade-cmd"><span data-i18n="copyInstall">Copy</span></button>
+        </div>
+        <p class="upgrade-note" id="upgrade-cmd-note" data-i18n="v011UpgradeNote">Run `magpie-rust update` anytime to inspect your detected channel; disable background checks with MAGPIE_RUST_NO_UPDATE_CHECK=1.</p>
       </article>
     </div>
   </section>

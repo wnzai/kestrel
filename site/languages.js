@@ -2823,6 +2823,267 @@ const cmpTableStrings = {
 for (const [lang, extra] of Object.entries(cmpTableStrings)) {
   if (translations[lang]) Object.assign(translations[lang], extra);
 }
+const v011Strings = {
+  "en": {
+    "navOAuthHybrid": "OAuth & Hybrid",
+    "heroOverlineV2": "5.5 MiB seatbelt for OAuth subscriptions & API keys · 20× smaller · MIT",
+    "pageTitle": "Magpie-Rust · 5.5 MiB seatbelt for OAuth subscriptions & API-key agents",
+    "heroTagline": "The 5.5 MiB seatbelt for OAuth subscriptions, API keys & local models.",
+    "headline": "2 AM: Claude Code hits a 429 and freezes — or a looping agent burns through your API bill overnight. Import official Codex, Claude, or Gemini OAuth subscriptions in pure Rust and pair them with API-key fallbacks: subscription-first hybrid failover, proactive single-flight refresh, zero-PII status, zero 5xx double-billing, anti-loop budgets, and a phone kill-switch.",
+    "micro1": "Official OAuth subscriptions + API-key hybrid failover",
+    "whyLead": "New in v0.11.0: pure-Rust official OAuth subscription import (Codex, Claude, Gemini) with subscription-first → API-key hybrid failover, plus a 5.5 MiB seatbelt against 429 stalls and runaway bills.",
+    "cmpSubOurs": "Pure-Rust OAuth import (`codex`/`claude`/`gemini` via `auth import|status|refresh`) + subscription-first → API-key hybrid failover + zero-PII `/api/status`",
+    "cmpWhoOurs": "Developers combining official OAuth subscriptions, API keys, coding plans (GLM / Kimi / DeepSeek), & local models with a 5.5 MiB seatbelt",
+    "v011Title": "OAuth subscriptions, hybrid failover & channel upgrades",
+    "v011Lead": "New in v0.11.0: import official Codex, Claude, or Gemini subscription credentials in pure Rust, put subscriptions first with API-key fallback, and keep zero PII in logs or /api/status.",
+    "v011OAuthTag": "OFFICIAL OAUTH SUBSCRIPTIONS · ZERO PII",
+    "v011OAuthTitle": "Proactive expiry & single-flight 401 refresh — never leaks a token.",
+    "v011OAuthDesc": "Import local credentials from Codex, Claude, Gemini, or original Magpie into 0600 magpie.json. Tokens, emails, and account IDs never appear in stdout, stderr, logs, --json, or /api/status. Near-expiry and 401 refreshes serialize behind a per-provider async lock and persist atomically.",
+    "v011StateValid": "Valid",
+    "v011MetaValid": "expires in 2h · Auto-refresh ready",
+    "v011StateExpiring": "Expiring soon",
+    "v011MetaExpiring": "Proactive single-flight refresh",
+    "v011StateExpired": "Expired",
+    "v011MetaExpired": "API fallback active · magpie-rust auth import gemini",
+    "v011HybridTag": "HYBRID FAILOVER · SUB → API",
+    "v011HybridTitle": "Drain subscription quota first, fall back to API keys on 429.",
+    "v011HybridDesc": "Place OAuth subscription providers ahead of API-key providers in one routing group. On 429, quota exhaustion, or refresh failure, traffic seamlessly hops to your API key with accurate x-magpie-provider attribution and returns to the subscription on recovery.",
+    "v011UpgradeTag": "CHANNEL-AWARE UPGRADES · NON-SILENT",
+    "v011UpgradeTitle": "magpie-rust update detects your install channel and prints the exact command.",
+    "v011UpgradeDesc": "Checks stable releases every 24 h with zero telemetry, never installs silently, and preserves your existing ~/.config/magpie-rust configuration.",
+    "v011ChScript": "CLI Script",
+    "v011ChDesktop": "Desktop macOS",
+    "v011ChWin": "Windows ZIP",
+    "v011UpgradeNote": "Run magpie-rust update anytime to inspect your detected channel; disable background checks with MAGPIE_RUST_NO_UPDATE_CHECK=1."
+  },
+  "zh-CN": {
+    "navOAuthHybrid": "订阅与混用",
+    "heroOverlineV2": "官方 OAuth 订阅与 API Key 的 5.5 MiB 安全带 · 体积小 20 倍 · MIT",
+    "pageTitle": "Magpie-Rust · 官方 OAuth 订阅与 API Key 编程代理的 5.5 MiB 安全带",
+    "heroTagline": "官方 OAuth 订阅、API Key 与本地模型的 5.5 MiB 安全带。",
+    "headline": "凌晨 2 点 Claude Code 撞上 429 卡死，或者 Agent 死循环一夜烧干账单。v0.11.0 支持纯 Rust 导入 Codex / Claude / Gemini 官方 OAuth 订阅账号，并与 API Key 组成「订阅优先 + API 兜底」混合故障转移：临近过期主动刷新、单飞 401 锁刷新、零 PII 脱敏状态、5xx 防重复计费、防死循环预算与手机一键急停。",
+    "micro1": "官方 OAuth 订阅 + API Key 混合故障转移",
+    "whyLead": "v0.11.0 带来纯 Rust 官方 OAuth 订阅导入（Codex / Claude / Gemini）与「订阅优先 → API Key 兜底」混合故障转移，兼具 5.5 MiB 轻量安全带，防 429 断档与死循环烧账单。",
+    "cmpSubOurs": "纯 Rust 官方 OAuth 导入（`auth import|status|refresh` 支持 `codex`/`claude`/`gemini`）+ 订阅优先 → API Key 混合故障转移 + 零 PII `/api/status`",
+    "cmpWhoOurs": "同时使用官方 OAuth 订阅、API Key、coding plan（GLM / Kimi / DeepSeek）与本地模型，并需要 5.5 MiB 安全带的开发者",
+    "v011Title": "官方 OAuth 订阅、混合故障转移与渠道感知升级",
+    "v011Lead": "v0.11.0 新特性：纯 Rust 导入 Codex / Claude / Gemini 官方订阅凭据，按「订阅优先、API 兜底」平滑切换，且日志与 /api/status 严格零 PII 暴露。",
+    "v011OAuthTag": "官方 OAUTH 订阅 · 零 PII 脱敏",
+    "v011OAuthTitle": "过期主动刷新 + 401 单飞锁刷新，绝不泄露 Token 或邮箱。",
+    "v011OAuthDesc": "支持从 Codex、Claude、Gemini 或原版 Magpie 导入凭据到 0600 权限的 magpie.json。stdout、stderr、日志、--json 与 /api/status 绝不输出 token、邮箱或 account_id；临近过期或 401 刷新经按 Provider 异步锁串行执行并原子落盘。",
+    "v011StateValid": "有效",
+    "v011MetaValid": "2 小时后过期 · 自动刷新就绪",
+    "v011StateExpiring": "即将过期",
+    "v011MetaExpiring": "临近过期主动单飞刷新",
+    "v011StateExpired": "已过期",
+    "v011MetaExpired": "已切 API 兜底 · magpie-rust auth import gemini",
+    "v011HybridTag": "混合故障转移 · 订阅 → API",
+    "v011HybridTitle": "先用官方订阅额度，撞 429 自动无缝切到 API Key。",
+    "v011HybridDesc": "在同一路由组中将 OAuth 订阅排在 API Key 之前：遇 429、额度耗尽或刷新失败时自动切到 API Key 兜底，精准归因 x-magpie-provider 并分别记账，恢复后自动回到订阅账号。",
+    "v011UpgradeTag": "渠道感知升级 · 绝不静默安装",
+    "v011UpgradeTitle": "magpie-rust update 自动识别安装渠道，只打印对应升级命令。",
+    "v011UpgradeDesc": "每 24 小时检查一次稳定版发布，零遥测、离线不阻塞、绝不静默覆盖，完整保留现有 ~/.config/magpie-rust 配置。",
+    "v011ChScript": "安装脚本",
+    "v011ChDesktop": "桌面端 macOS",
+    "v011ChWin": "Windows ZIP",
+    "v011UpgradeNote": "随时运行 magpie-rust update 查看当前识别的安装渠道；设置 MAGPIE_RUST_NO_UPDATE_CHECK=1 可关闭后台检查。"
+  },
+  "zh-TW": {
+    "navOAuthHybrid": "訂閱與混用",
+    "heroOverlineV2": "官方 OAuth 訂閱與 API Key 的 5.5 MiB 安全帶 · 體積小 20 倍 · MIT",
+    "pageTitle": "Magpie-Rust · 官方 OAuth 訂閱與 API Key 程式代理的 5.5 MiB 安全帶",
+    "heroTagline": "官方 OAuth 訂閱、API Key 與本機模型的 5.5 MiB 安全帶。",
+    "headline": "凌晨 2 點 Claude Code 撞上 429 卡死，或 Agent 無限迴圈一夜燒光帳單。v0.11.0 支援純 Rust 匯入 Codex / Claude / Gemini 官方 OAuth 訂閱帳號，並與 API Key 組成「訂閱優先 + API 備援」混合容錯移轉：到期前主動更新、單飛 401 鎖更新、零 PII 狀態、5xx 防重複計費、防迴圈預算與手機一鍵急停。",
+    "micro1": "官方 OAuth 訂閱 + API Key 混合容錯移轉",
+    "whyLead": "v0.11.0 新增純 Rust 官方 OAuth 訂閱匯入（Codex / Claude / Gemini）與「訂閱優先 → API Key 備援」混合容錯移轉，兼具 5.5 MiB 輕量安全帶。",
+    "cmpSubOurs": "純 Rust 官方 OAuth 匯入（`auth import|status|refresh` 支援 `codex`/`claude`/`gemini`）+ 訂閱優先 → API Key 混合容錯移轉 + 零 PII `/api/status`",
+    "cmpWhoOurs": "同時使用官方 OAuth 訂閱、API Key、coding plan（GLM / Kimi / DeepSeek）與本機模型、需要 5.5 MiB 安全帶的開發者",
+    "v011Title": "官方 OAuth 訂閱、混合容錯移轉與管道感知升級",
+    "v011Lead": "v0.11.0 新功能：純 Rust 匯入 Codex / Claude / Gemini 官方訂閱憑證，以「訂閱優先、API 備援」平順切換，且日誌與 /api/status 嚴格零 PII 暴露。",
+    "v011OAuthTag": "官方 OAUTH 訂閱 · 零 PII 脫敏",
+    "v011OAuthTitle": "到期主動更新 + 401 單飛鎖更新，絕不外洩 Token 或信箱。",
+    "v011OAuthDesc": "可從 Codex、Claude、Gemini 或原版 Magpie 匯入憑證至 0600 權限的 magpie.json。stdout、stderr、日誌、--json 與 /api/status 絕不顯示 token、信箱或 account_id；更新請求經非同步鎖串行執行並原子寫入。",
+    "v011StateValid": "有效",
+    "v011MetaValid": "2 小時後到期 · 自動更新就緒",
+    "v011StateExpiring": "即將到期",
+    "v011MetaExpiring": "臨近到期主動單飛更新",
+    "v011StateExpired": "已過期",
+    "v011MetaExpired": "API 備援生效中 · magpie-rust auth import gemini",
+    "v011HybridTag": "混合容錯移轉 · 訂閱 → API",
+    "v011HybridTitle": "先用官方訂閱額度，遇 429 無縫切換至 API Key。",
+    "v011HybridDesc": "在同一個路由組將 OAuth 訂閱置於 API Key 之前：遇 429、額度耗盡或更新失敗時自動切換至 API Key 備援，精準標記 x-magpie-provider 並分帳統計，恢復後自動回到訂閱。",
+    "v011UpgradeTag": "管道感知升級 · 絕不靜默安裝",
+    "v011UpgradeTitle": "magpie-rust update 自動偵測安裝管道，提供對應升級指令。",
+    "v011UpgradeDesc": "每 24 小時檢查穩定版釋出，零遙測、離線不阻塞、絕不靜默安裝，完整保留既有 ~/.config/magpie-rust 設定。",
+    "v011ChScript": "安裝腳本",
+    "v011ChDesktop": "桌面版 macOS",
+    "v011ChWin": "Windows ZIP",
+    "v011UpgradeNote": "隨時執行 magpie-rust update 查看偵測到的安裝管道；設定 MAGPIE_RUST_NO_UPDATE_CHECK=1 可停用背景檢查。"
+  },
+  "ja": {
+    "navOAuthHybrid": "OAuth・ハイブリッド",
+    "heroOverlineV2": "公式 OAuth サブスクと API キーのための 5.5 MiB 安全帯 · 20× 軽量 · MIT",
+    "pageTitle": "Magpie-Rust · 公式 OAuth サブスクと API キー向け 5.5 MiB 安全帯",
+    "heroTagline": "公式 OAuth サブスク・API キー・ローカルモデル向けの 5.5 MiB 安全帯。",
+    "headline": "深夜 2 時の 429 停止もループ課金も防ぎます。v0.11.0 は純 Rust で Codex / Claude / Gemini 公式 OAuth サブスクを取り込み、サブスク優先＋API キー待機のハイブリッド切替を実現。期限前リフレッシュ、401 シングル・フライト更新、PII ゼロの /api/status、5xx 二重課金防止、スマホ緊急停止を備えます。",
+    "micro1": "公式 OAuth サブスク + API キーのハイブリッド切替",
+    "whyLead": "v0.11.0 で純 Rust の公式 OAuth サブスク取込（Codex / Claude / Gemini）とサブスク優先 → API キー待機のハイブリッド切替に対応。429 停止や暴走課金を防ぐ 5.5 MiB の安全帯です。",
+    "cmpSubOurs": "純 Rust 公式 OAuth 取込（`auth import|status|refresh`：`codex`/`claude`/`gemini`）+ サブスク優先 → API キーハイブリッド切替 + PII ゼロ `/api/status`",
+    "cmpWhoOurs": "公式 OAuth サブスク・API キー・コーディングプラン（GLM / Kimi / DeepSeek）・ローカルモデルを 5.5 MiB の安全帯で併用したい開発者",
+    "v011Title": "公式 OAuth サブスク、ハイブリッド切替、チャネル対応アップグレード",
+    "v011Lead": "v0.11.0 の新機能：Codex / Claude / Gemini の公式 OAuth 資格情報を純 Rust で取り込み、サブスク優先・API キー待機の切替と PII ゼロの状態表示を両立します。",
+    "v011OAuthTag": "公式 OAUTH サブスク · PII ゼロ",
+    "v011OAuthTitle": "期限前リフレッシュと 401 シングル・フライト更新 — トークンは一切出力しない。",
+    "v011OAuthDesc": "Codex・Claude・Gemini・旧 Magpie から 0600 権限の magpie.json へ取り込み可能。トークン、メール、account_id はログや --json、/api/status に決して出力されません。更新はプロバイダー別ロックで直列化し原子的に保存されます。",
+    "v011StateValid": "有効",
+    "v011MetaValid": "残り 2 時間 · 自動更新に対応",
+    "v011StateExpiring": "まもなく期限切れ",
+    "v011MetaExpiring": "期限前シングル・フライト更新",
+    "v011StateExpired": "期限切れ",
+    "v011MetaExpired": "API 待機へ切替中 · magpie-rust auth import gemini",
+    "v011HybridTag": "ハイブリッド切替 · サブスク → API",
+    "v011HybridTitle": "まずサブスク枠を使い、429 時は自動で API キーへ退避。",
+    "v011HybridDesc": "OAuth サブスクを API キーより先に配置したグループで、429・枠超過・更新失敗時に API キーへシームレス切替。x-magpie-provider 帰属と台帳を正確に分離し、回復後はサブスクへ戻ります。",
+    "v011UpgradeTag": "チャネル対応アップグレード · 非サイレント",
+    "v011UpgradeTitle": "magpie-rust update が導入チャネルを判定し正確なコマンドを提示。",
+    "v011UpgradeDesc": "24 時間ごとに安定版のみ確認。テレメトリなし、サイレント導入なし、既存の ~/.config/magpie-rust 設定をそのまま保持します。",
+    "v011ChScript": "CLI スクリプト",
+    "v011ChDesktop": "Desktop macOS",
+    "v011ChWin": "Windows ZIP",
+    "v011UpgradeNote": "magpie-rust update で検出チャネルをいつでも確認できます。MAGPIE_RUST_NO_UPDATE_CHECK=1 で自動確認を無効化できます。"
+  },
+  "ko": {
+    "navOAuthHybrid": "OAuth·하이브리드",
+    "heroOverlineV2": "공식 OAuth 구독 및 API 키를 위한 5.5 MiB 안전벨트 · 20× 작음 · MIT",
+    "pageTitle": "Magpie-Rust · 공식 OAuth 구독과 API 키 에이전트용 5.5 MiB 안전벨트",
+    "heroTagline": "공식 OAuth 구독, API 키, 로컬 모델을 위한 5.5 MiB 안전벨트.",
+    "headline": "새벽 2시 429 중단과 루프 과금 폭주를 막습니다. v0.11.0은 순수 Rust로 Codex / Claude / Gemini 공식 OAuth 구독을 가져오고 구독 우선 + API 키 폴백 하이브리드 장애 조치를 지원합니다. 만료 전 자동 갱신, 401 단일 비행 락, PII 비노출 /api/status, 5xx 이중 과금 방지, 휴대폰 차단기를 제공합니다.",
+    "micro1": "공식 OAuth 구독 + API 키 하이브리드 장애 조치",
+    "whyLead": "v0.11.0은 순수 Rust 공식 OAuth 구독 가져오기(Codex / Claude / Gemini)와 구독 우선 → API 키 폴백 하이브리드 장애 조치를 5.5 MiB 안전벨트에 담았습니다.",
+    "cmpSubOurs": "순수 Rust 공식 OAuth 가져오기(`auth import|status|refresh`: `codex`/`claude`/`gemini`) + 구독 우선 → API 키 하이브리드 폴백 + PII 비노출 `/api/status`",
+    "cmpWhoOurs": "공식 OAuth 구독, API 키, 코딩 플랜(GLM / Kimi / DeepSeek), 로컬 모델을 5.5 MiB 안전벨트와 함께 쓰는 개발자",
+    "v011Title": "공식 OAuth 구독, 하이브리드 장애 조치, 채널 인식 업그레이드",
+    "v011Lead": "v0.11.0 신규: Codex / Claude / Gemini 공식 구독 자격 증명을 순수 Rust로 가져와 구독 우선 + API 키 폴백으로 전환하며 로그와 /api/status에 PII를 전혀 남기지 않습니다.",
+    "v011OAuthTag": "공식 OAUTH 구독 · PII 비노출",
+    "v011OAuthTitle": "만료 전 선제 갱신 & 401 단일 비행 갱신 — 토큰을 절대 노출하지 않습니다.",
+    "v011OAuthDesc": "Codex, Claude, Gemini 또는 기존 Magpie 자격 증명을 0600 magpie.json으로 가져옵니다. 토큰, 이메일, account_id는 로그, --json, /api/status에 절대 출력되지 않으며 갱신은 공급자별 비동기 락으로 원자적 저장됩니다.",
+    "v011StateValid": "유효",
+    "v011MetaValid": "2시간 후 만료 · 자동 갱신 준비됨",
+    "v011StateExpiring": "곧 만료",
+    "v011MetaExpiring": "만료 전 단일 비행 갱신",
+    "v011StateExpired": "만료됨",
+    "v011MetaExpired": "API 폴백 활성 · magpie-rust auth import gemini",
+    "v011HybridTag": "하이브리드 장애 조치 · 구독 → API",
+    "v011HybridTitle": "구독 한도를 먼저 쓰고, 429 시 API 키로 자동 폴백.",
+    "v011HybridDesc": "라우팅 그룹에서 OAuth 구독을 API 키 앞에 배치하세요. 429·한도 초과·갱신 실패 시 x-magpie-provider 귀속과 사용량 분리 기록을 유지하며 API 키로 전환하고 복구 시 구독으로 돌아옵니다.",
+    "v011UpgradeTag": "채널 인식 업그레이드 · 비자동 설치",
+    "v011UpgradeTitle": "magpie-rust update가 설치 채널을 감지해 정확한 명령을 안내합니다.",
+    "v011UpgradeDesc": "24시간마다 안정판만 확인하며 텔레메트리나 무음 설치 없이 기존 ~/.config/magpie-rust 설정을 보존합니다.",
+    "v011ChScript": "CLI 스크립트",
+    "v011ChDesktop": "Desktop macOS",
+    "v011ChWin": "Windows ZIP",
+    "v011UpgradeNote": "언제든 magpie-rust update로 감지된 채널을 확인하고, MAGPIE_RUST_NO_UPDATE_CHECK=1로 자동 확인을 끌 수 있습니다."
+  },
+  "es": {
+    "navOAuthHybrid": "OAuth e híbrido",
+    "heroOverlineV2": "Cinturón de 5.5 MiB para suscripciones OAuth y claves API · 20× más ligero · MIT",
+    "pageTitle": "Magpie-Rust · Cinturón de 5.5 MiB para suscripciones OAuth y agentes API",
+    "heroTagline": "El cinturón de 5.5 MiB para suscripciones OAuth, claves API y modelos locales.",
+    "headline": "Sin bloqueos 429 a las 2 AM ni facturas fuera de control. v0.11.0 importa suscripciones oficiales OAuth de Codex, Claude o Gemini en Rust puro con failover híbrido (suscripción primero → clave API de respaldo), renovación proactiva sin duplicados, estado sin PII, cero doble cobro en 5xx y corte móvil.",
+    "micro1": "Suscripciones OAuth oficiales + failover híbrido con API",
+    "whyLead": "Nuevo en v0.11.0: importación OAuth oficial en Rust puro (Codex, Claude, Gemini) con failover híbrido suscripción → clave API, más un cinturón de 5.5 MiB contra 429 y bucles.",
+    "cmpSubOurs": "Importación OAuth en Rust puro (`codex`/`claude`/`gemini` vía `auth import|status|refresh`) + failover híbrido suscripción → clave API + `/api/status` sin PII",
+    "cmpWhoOurs": "Desarrolladores que combinan suscripciones OAuth oficiales, claves API, planes (GLM / Kimi / DeepSeek) y modelos locales con un cinturón de 5.5 MiB",
+    "v011Title": "Suscripciones OAuth, failover híbrido y actualizaciones por canal",
+    "v011Lead": "Nuevo en v0.11.0: importa credenciales oficiales de Codex, Claude o Gemini en Rust puro, prioriza la suscripción con respaldo de clave API y mantén cero PII en logs o /api/status.",
+    "v011OAuthTag": "SUSCRIPCIONES OAUTH OFICIALES · CERO PII",
+    "v011OAuthTitle": "Renovación proactiva y 401 en vuelo único — nunca expone tokens.",
+    "v011OAuthDesc": "Importa credenciales locales de Codex, Claude, Gemini o Magpie original a magpie.json (0600). Tokens, correos y account_id jamás aparecen en stdout, logs, --json ni /api/status. Las renovaciones se serializan por proveedor y se guardan de forma atómica.",
+    "v011StateValid": "Válido",
+    "v011MetaValid": "expira en 2h · Renovación auto lista",
+    "v011StateExpiring": "Por expirar",
+    "v011MetaExpiring": "Renovación proactiva en vuelo único",
+    "v011StateExpired": "Expirado",
+    "v011MetaExpired": "Respaldo API activo · magpie-rust auth import gemini",
+    "v011HybridTag": "FAILOVER HÍBRIDO · SUB → API",
+    "v011HybridTitle": "Usa primero tu suscripción y salta a claves API ante 429.",
+    "v011HybridDesc": "Coloca proveedores OAuth delante de tus claves API en un grupo. Ante 429, cuota agotada o fallo de renovación, el tráfico pasa sin cortes a la clave API con atribución x-magpie-provider exacta y vuelve a la suscripción al recuperarse.",
+    "v011UpgradeTag": "ACTUALIZACIÓN POR CANAL · NO SILENCIOSA",
+    "v011UpgradeTitle": "magpie-rust update detecta tu canal e imprime el comando exacto.",
+    "v011UpgradeDesc": "Comprueba versiones estables cada 24 h sin telemetría, nunca instala en silencio y conserva tu configuración en ~/.config/magpie-rust.",
+    "v011ChScript": "Script CLI",
+    "v011ChDesktop": "Desktop macOS",
+    "v011ChWin": "Windows ZIP",
+    "v011UpgradeNote": "Ejecuta magpie-rust update cuando quieras ver tu canal detectado; desactiva avisos con MAGPIE_RUST_NO_UPDATE_CHECK=1."
+  },
+  "de": {
+    "navOAuthHybrid": "OAuth & Hybrid",
+    "heroOverlineV2": "5.5 MiB Schutzgurt für OAuth-Abos & API-Keys · 20× kleiner · MIT",
+    "pageTitle": "Magpie-Rust · 5.5 MiB Schutzgurt für OAuth-Abos & API-Key-Agenten",
+    "heroTagline": "Der 5.5 MiB Schutzgurt für OAuth-Abos, API-Keys & lokale Modelle.",
+    "headline": "Keine 429-Ausfälle um 2 Uhr nachts und keine ausufernden Rechnungen. v0.11.0 importiert offizielle Codex-, Claude- und Gemini-OAuth-Abos in reinem Rust mit Hybrid-Failover (Abo zuerst → API-Key-Fallback), proaktivem Single-Flight-Refresh, PII-freiem Status, 5xx-Doppelabrechnungsschutz und Handy-Not-Aus.",
+    "micro1": "Offizielle OAuth-Abos + API-Key-Hybrid-Failover",
+    "whyLead": "Neu in v0.11.0: Offizieller OAuth-Abo-Import in reinem Rust (Codex, Claude, Gemini) mit Hybrid-Failover (Abo zuerst → API-Key-Fallback) plus 5.5 MiB Schutzgurt gegen 429 und Kostenschleifen.",
+    "cmpSubOurs": "OAuth-Import in reinem Rust (`codex`/`claude`/`gemini` per `auth import|status|refresh`) + Abo-zuerst → API-Key-Hybrid-Failover + PII-freies `/api/status`",
+    "cmpWhoOurs": "Entwickler, die offizielle OAuth-Abos, API-Keys, Coding-Pläne (GLM / Kimi / DeepSeek) & lokale Modelle mit einem 5.5 MiB Schutzgurt kombinieren",
+    "v011Title": "OAuth-Abos, Hybrid-Failover & kanalbewusste Upgrades",
+    "v011Lead": "Neu in v0.11.0: Offizielle Codex-, Claude- oder Gemini-Abo-Zugänge in reinem Rust importieren, Abos mit API-Key-Fallback kombinieren und Logs sowie /api/status strikt PII-frei halten.",
+    "v011OAuthTag": "OFFIZIELLE OAUTH-ABOS · OHNE PII",
+    "v011OAuthTitle": "Proaktiver Ablauf- & Single-Flight-401-Refresh — leakt niemals Tokens.",
+    "v011OAuthDesc": "Importiert lokale Zugänge aus Codex, Claude, Gemini oder dem Original-Magpie in 0600 magpie.json. Tokens, E-Mails und account_id erscheinen nie in stdout, Logs, --json oder /api/status. Refreshes laufen serialisiert pro Provider und atomar.",
+    "v011StateValid": "Gültig",
+    "v011MetaValid": "läuft in 2h ab · Auto-Refresh bereit",
+    "v011StateExpiring": "Läuft bald ab",
+    "v011MetaExpiring": "Proaktiver Single-Flight-Refresh",
+    "v011StateExpired": "Abgelaufen",
+    "v011MetaExpired": "API-Fallback aktiv · magpie-rust auth import gemini",
+    "v011HybridTag": "HYBRID-FAILOVER · ABO → API",
+    "v011HybridTitle": "Zuerst das Abo nutzen, bei 429 nahtlos auf API-Keys ausweichen.",
+    "v011HybridDesc": "Setze OAuth-Abos vor API-Key-Provider in einer Routing-Gruppe. Bei 429, erschöpftem Kontingent oder Refresh-Fehler springt der Verkehr mit exakter x-magpie-provider-Zuordnung auf den API-Key und kehrt nach Erholung zurück.",
+    "v011UpgradeTag": "KANALBEWUSSTE UPGRADES · NICHT SILENT",
+    "v011UpgradeTitle": "magpie-rust update erkennt deinen Installationskanal und zeigt den exakten Befehl.",
+    "v011UpgradeDesc": "Prüft alle 24 h stabile Releases ohne Telemetrie, installiert nie still und bewahrt deine ~/.config/magpie-rust Konfiguration.",
+    "v011ChScript": "CLI-Skript",
+    "v011ChDesktop": "Desktop macOS",
+    "v011ChWin": "Windows-ZIP",
+    "v011UpgradeNote": "Führe jederzeit magpie-rust update aus, um deinen erkannten Kanal zu prüfen; mit MAGPIE_RUST_NO_UPDATE_CHECK=1 abschaltbar."
+  },
+  "fr": {
+    "navOAuthHybrid": "OAuth & Hybride",
+    "heroOverlineV2": "Ceinture de 5.5 MiB pour abonnements OAuth et clés API · 20× plus léger · MIT",
+    "pageTitle": "Magpie-Rust · Ceinture de 5.5 MiB pour abonnements OAuth et agents API",
+    "heroTagline": "La ceinture de 5.5 MiB pour abonnements OAuth, clés API et modèles locaux.",
+    "headline": "Fini les blocages 429 à 2 h du matin et les factures qui dérapent. v0.11.0 importe les abonnements officiels OAuth Codex, Claude ou Gemini en Rust pur avec bascule hybride (abonnement d’abord → secours clé API), rafraîchissement proactif, statut sans PII, protection 5xx et coupe-circuit mobile.",
+    "micro1": "Abonnements OAuth officiels + bascule hybride clé API",
+    "whyLead": "Nouveau en v0.11.0 : import OAuth officiel en Rust pur (Codex, Claude, Gemini) avec bascule hybride abonnement → clé API, plus une ceinture de 5.5 MiB contre les 429 et les boucles.",
+    "cmpSubOurs": "Import OAuth en Rust pur (`codex`/`claude`/`gemini` via `auth import|status|refresh`) + bascule hybride abonnement → clé API + `/api/status` sans PII",
+    "cmpWhoOurs": "Développeurs combinant abonnements OAuth officiels, clés API, forfaits (GLM / Kimi / DeepSeek) et modèles locaux avec une ceinture de 5.5 MiB",
+    "v011Title": "Abonnements OAuth, bascule hybride et mises à niveau par canal",
+    "v011Lead": "Nouveau en v0.11.0 : importez vos identifiants officiels Codex, Claude ou Gemini en Rust pur, privilégiez l’abonnement avec secours API et gardez zéro PII dans les logs ou /api/status.",
+    "v011OAuthTag": "ABONNEMENTS OAUTH OFFICIELS · ZÉRO PII",
+    "v011OAuthTitle": "Rafraîchissement proactif et 401 sérialisé — ne fuit jamais de jeton.",
+    "v011OAuthDesc": "Importe les identifiants locaux Codex, Claude, Gemini ou Magpie dans magpie.json (0600). Jetons, e-mails et account_id n’apparaissent jamais dans stdout, logs, --json ou /api/status. Les rafraîchissements passent par un verrou asynchrone par fournisseur avec écriture atomique.",
+    "v011StateValid": "Valide",
+    "v011MetaValid": "expire dans 2h · Actualisation auto prête",
+    "v011StateExpiring": "Expire bientôt",
+    "v011MetaExpiring": "Rafraîchissement proactif sérialisé",
+    "v011StateExpired": "Expiré",
+    "v011MetaExpired": "Secours API actif · magpie-rust auth import gemini",
+    "v011HybridTag": "BASCULE HYBRIDE · ABO → API",
+    "v011HybridTitle": "Consommez l’abonnement d’abord, basculez sur clé API en cas de 429.",
+    "v011HybridDesc": "Placez les abonnements OAuth devant les clés API dans un groupe. Sur 429, quota épuisé ou échec de rafraîchissement, le trafic passe sans coupure sur votre clé API avec attribution x-magpie-provider exacte et revient sur l’abonnement dès rétablissement.",
+    "v011UpgradeTag": "MISE À NIVEAU PAR CANAL · NON SILENCIEUSE",
+    "v011UpgradeTitle": "magpie-rust update détecte votre canal et affiche la commande exacte.",
+    "v011UpgradeDesc": "Vérifie les versions stables toutes les 24 h sans télémétrie, n’installe jamais silencieusement et préserve votre configuration ~/.config/magpie-rust.",
+    "v011ChScript": "Script CLI",
+    "v011ChDesktop": "Desktop macOS",
+    "v011ChWin": "Windows ZIP",
+    "v011UpgradeNote": "Lancez magpie-rust update à tout moment pour voir votre canal détecté ; désactivez via MAGPIE_RUST_NO_UPDATE_CHECK=1."
+  }
+};
+for (const [lang, extra] of Object.entries(v011Strings)) {
+  if (translations[lang]) Object.assign(translations[lang], extra);
+}
 const RELEASE_TAG_URL = "https://github.com/wnzai/magpie-rust/releases/tag/v0.11.0";
 const CONSOLE_BUDGET = 8;
 const AGENTS = [
@@ -2832,16 +3093,16 @@ const AGENTS = [
   { id: "gemini", name: "Gemini CLI", proto: "gemini", path: "POST /v1beta/models" }
 ];
 const PROFILES = {
-  work: { claude: "group/opus-pool", codex: "openai/gpt-5.5", opencode: "deepseek/deepseek-v4", gemini: "gemini/gemini-3-pro" },
+  work: { claude: "group/sub-hybrid", codex: "codex-oauth/gpt-5.3-codex", opencode: "deepseek/deepseek-v4", gemini: "gemini-oauth/gemini-2.5-pro" },
   budget: { claude: "deepseek/deepseek-v4", codex: "deepseek/deepseek-v4", opencode: "ollama/qwen3-coder", gemini: "group/cheap" }
 };
-const CHOICES = ["group/opus-pool", "anthropic/claude-opus-5-5", "openai/gpt-5.5", "deepseek/deepseek-v4", "group/cheap"];
-const POOL = ["anthropic/claude-opus-5-5", "openai/gpt-5.5", "deepseek/deepseek-v4"];
+const CHOICES = ["group/sub-hybrid", "codex-oauth/gpt-5.3-codex", "openai/gpt-5.5", "deepseek/deepseek-v4", "group/cheap"];
+const POOL = ["codex-oauth/gpt-5.3-codex", "openai/gpt-5.5", "deepseek/deepseek-v4"];
 const consoleState = {};
 function consoleInit() {
   Object.assign(consoleState, {
     profile: "work", routes: { ...PROFILES.work }, live: 0, limited: {}, used: 0, paused: false, next: 0, log: [],
-    tokens: { anthropic: 412, openai: 188, deepseek: 96 }, hot: null, cmd: "magpie-rust use work"
+    tokens: { "codex-oauth": 412, openai: 188, deepseek: 96 }, hot: null, cmd: "magpie-rust use work"
   });
 }
 consoleInit();
@@ -3232,7 +3493,7 @@ function setCmd(text) {
   if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 }
 function providerOf(route) {
-  if (route.startsWith("group/opus-pool")) return POOL[consoleState.live].split("/")[0];
+  if (route.startsWith("group/sub-hybrid")) return POOL[consoleState.live].split("/")[0];
   if (route.startsWith("group/")) return "deepseek";
   return route.split("/")[0];
 }
@@ -3258,12 +3519,12 @@ function failover() {
   const from = POOL[consoleState.live];
   consoleState.limited[consoleState.live] = true;
   consoleState.live = Math.min(consoleState.live + 1, POOL.length - 1);
-  consoleState.routes.claude = "group/opus-pool";
+  consoleState.routes.claude = "group/sub-hybrid";
   consolePush("block", "429", from.split("/")[0], "cLogLimited");
   consolePush("route", "200", "POST /v1/messages", "cLogFailover", { to: POOL[consoleState.live] });
   consoleState.tokens[POOL[consoleState.live].split("/")[0]] += 24;
   consoleState.hot = "claude";
-  setCmd("magpie-rust claude group/opus-pool");
+  setCmd("magpie-rust claude group/sub-hybrid");
   renderConsole();
 }
 function renderFlowSvg() {
@@ -3276,7 +3537,7 @@ function renderFlowSvg() {
   const hubTag = document.getElementById("flow-hub-tag");
   if (aName) aName.textContent = activeAgent.name;
   if (aPath) aPath.textContent = activeAgent.path.replace(/^POST\s+/, "");
-  if (aRoute) aRoute.textContent = consoleState.routes[activeAgent.id] || "group/opus-pool";
+  if (aRoute) aRoute.textContent = consoleState.routes[activeAgent.id] || "group/sub-hybrid";
   if (hubTag) hubTag.textContent = consoleState.paused ? "503 paused" : Object.keys(consoleState.limited).length ? "429 → hopped" : "429 → auto-hop";
 
   POOL.forEach((_, i) => {
@@ -3643,6 +3904,37 @@ document.getElementById("copy-agent")?.addEventListener("click", async (event) =
     setTimeout(() => { label.textContent = translations[currentLang].copyPrompt; }, 1800);
   } catch { /* Clipboard may be blocked; the text stays selectable. */ }
 });
+
+// v0.11.0 channel-aware upgrade command switcher (100% local in-memory)
+(function initUpgradeSwitcher() {
+  const UPGRADE_COMMANDS = {
+    homebrew: "brew update && brew upgrade wnzai/tap/magpie-rust",
+    script: "curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.11.0/scripts/install.sh | sh -s -- v0.11.0",
+    desktop: "curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.11.0/scripts/install.sh | sh -s -- --desktop v0.11.0",
+    cargo: "cargo install --locked --git https://github.com/wnzai/magpie-rust --tag v0.11.0",
+    windows: "magpie-rust update   # prints verified Windows ZIP + SHA256 release link"
+  };
+  const buttons = Array.from(document.querySelectorAll("[data-upgrade-channel]"));
+  const codeEl = document.getElementById("upgrade-cmd-code");
+  const copyBtn = document.getElementById("copy-upgrade-cmd");
+  if (!buttons.length || !codeEl) return;
+  for (const btn of buttons) {
+    btn.addEventListener("click", () => {
+      const ch = btn.dataset.upgradeChannel;
+      if (!Object.hasOwn(UPGRADE_COMMANDS, ch)) return;
+      codeEl.textContent = UPGRADE_COMMANDS[ch];
+      for (const b of buttons) b.setAttribute("aria-pressed", String(b === btn));
+    });
+  }
+  copyBtn?.addEventListener("click", async () => {
+    const label = copyBtn.querySelector("[data-i18n]");
+    try {
+      await navigator.clipboard.writeText(codeEl.textContent);
+      if (label) label.textContent = translations[currentLang].copied;
+      setTimeout(() => { if (label) label.textContent = translations[currentLang].copyInstall; }, 1800);
+    } catch { /* Clipboard may be blocked; text stays selectable. */ }
+  });
+})();
 
 (function initCmpScrollFades() {
   const wrap = document.getElementById("cmp-wrap");

@@ -1,7 +1,39 @@
 import { createBridge } from "./bridge.js";
-import { bytes, clock, ms, percent, uptime } from "./format.js";
+import { bytes, clock, ms, percent, relativeExpiry, uptime } from "./format.js";
 import { LOCALES, languageNames, initialLocale, saveLocale, translate } from "./i18n.js";
 import { snippets } from "./snippets.js";
+
+const THEME_STORAGE_KEY = "magpie-rust.theme";
+const SAFE_PLAN_RE = /^[a-z0-9][a-z0-9_-]{0,15}$/i;
+const SAFE_OAUTH_PROVIDER_RE = /^(codex|claude|gemini)$/i;
+
+const CHANNEL_KEYS = {
+  homebrew: "channelHomebrew",
+  cargo: "channelCargo",
+  "install-script": "channelInstallScript",
+  "windows-zip": "channelWindowsZip",
+  "desktop-macos": "channelDesktopMacos",
+  "desktop-windows": "channelDesktopWindows",
+  "desktop-linux": "channelDesktopLinux",
+};
+
+function safePlan(plan) {
+  if (typeof plan !== "string") return null;
+  const trimmed = plan.trim();
+  return SAFE_PLAN_RE.test(trimmed) ? trimmed : null;
+}
+
+function safeOAuthProvider(provider) {
+  if (typeof provider !== "string") return null;
+  const trimmed = provider.trim().toLowerCase();
+  return SAFE_OAUTH_PROVIDER_RE.test(trimmed) ? trimmed : null;
+}
+
+function isDarkTheme(theme) {
+  if (theme === "dark") return true;
+  if (theme === "light") return false;
+  return Boolean(globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+}
 
 const SETTINGS = [
   ["max_request_bytes", "maxRequestBytes", 1048576],
@@ -13,13 +45,17 @@ const SETTINGS = [
   ["retries", "retries", 0],
 ];
 
-function escape(text) {
-  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"'`]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" })[c]);
 }
 
+const escape = escapeHtml;
+
 export function createApp(root, { bridge = createBridge(), storage = globalThis.localStorage, languages, pollMs = 1000, autoCheckUpdates = true } = {}) {
+  const savedTheme = storage?.getItem?.(THEME_STORAGE_KEY);
   const app = {
     locale: initialLocale(storage, languages),
+    theme: savedTheme === "light" || savedTheme === "dark" ? savedTheme : null,
     tab: "dashboard",
     setup: null,
     gateway: { running: false, address: null, error: null },
@@ -35,6 +71,17 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     timer: null,
   };
   const t = (key, vars) => translate(app.locale, key, vars);
+
+  function applyTheme() {
+    const docEl = globalThis.document?.documentElement;
+    if (!docEl) return;
+    if (app.theme === "light" || app.theme === "dark") {
+      docEl.dataset.theme = app.theme;
+    } else {
+      delete docEl.dataset.theme;
+    }
+  }
+  applyTheme();
 
   function errorText(value) {
     const message = String(value);
@@ -63,15 +110,20 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
   function header() {
     const g = app.gateway;
     const state = app.busy ? t("starting") : g.running ? t("running", { address: g.address }) : t("stopped");
+    const dark = isDarkTheme(app.theme);
+    const brandIcon = app.theme
+      ? `<img src="${dark ? "mark-dark.svg" : "mark.svg"}" alt="" width="26" height="26">`
+      : `<picture><source media="(prefers-color-scheme: dark)" srcset="mark-dark.svg"><img src="mark.svg" alt="" width="26" height="26"></picture>`;
     return `
       <header class="bar">
-        <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="mark-dark.svg"><img src="mark.svg" alt="" width="26" height="26"></picture><span>${t("appName")}</span></div>
+        <div class="brand">${brandIcon}<span>${t("appName")}</span></div>
         <nav class="tabs" role="tablist">
           ${["dashboard", "setup", "settings"].map((tab) => `<button role="tab" data-tab="${tab}" aria-selected="${app.tab === tab}">${t(tab === "dashboard" ? "tabDashboard" : tab === "setup" ? "tabSetup" : "tabSettings")}</button>`).join("")}
         </nav>
         <div class="controls">
           <span class="pill ${g.running ? "ok" : "off"}" data-testid="gateway-state">${escape(state)}</span>
           <button class="primary" data-action="toggle" ${app.busy || !app.setup?.configured ? "disabled" : ""}>${g.running ? t("stop") : t("start")}</button>
+          <button type="button" class="theme-btn" data-action="theme" aria-label="${escape(t("themeToggle"))}" aria-pressed="${dark}"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 1.5v11a5.5 5.5 0 0 1 0-11Z"/></svg></button>
           <label class="lang">${t("language")}
             <select data-action="locale">${LOCALES.map((l) => `<option value="${l}" ${l === app.locale ? "selected" : ""}>${languageNames[l]}</option>`).join("")}</select>
           </label>
@@ -119,7 +171,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
 
   function servers(list = []) {
     return list.map(u => `<div class="server"><code>${escape(u.url)}</code>
-      <span class="${u.reachable === false ? "bad" : "muted"}">${u.reachable ? t("connectTime", { ms: u.connect_ms }) : t(u.reachable === false ? "unreachable" : "unknown")}</span></div>`).join("");
+      <span class="${u.reachable === false ? "bad" : "muted"}">${escape(u.reachable ? t("connectTime", { ms: u.connect_ms }) : t(u.reachable === false ? "unreachable" : "unknown"))}</span></div>`).join("");
   }
 
   function connect() {
@@ -133,9 +185,9 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         <div class="snippets">
           ${snippets({ listen: s.listen, model: s.model, configDir: s.configDir }).map((snip) => `
             <article class="snippet">
-              <header><strong>${snip.title}</strong><span class="muted">${snip.note}</span>
-                <button data-copy="${snip.id}">${t("copy")}</button></header>
-              <pre><code data-code="${snip.id}">${escape(snip.code)}</code></pre>
+              <header><strong>${escape(snip.title)}</strong><span class="muted">${escape(snip.note)}</span>
+                <button data-copy="${escape(snip.id)}">${t("copy")}</button></header>
+              <pre><code data-code="${escape(snip.id)}">${escape(snip.code)}</code></pre>
             </article>`).join("")}
         </div></details>
       </section>`;
@@ -155,24 +207,92 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       }).join("")}</div></section>`;
   }
 
+  function oauthPresentation(p) {
+    if (p.auth !== "oauth") return null;
+    const o = p.oauth ?? {};
+    const status = typeof o.status === "string" ? o.status : o.configured ? "valid" : "missing";
+    const provider = safeOAuthProvider(o.provider);
+    const plan = safePlan(o.plan);
+    const hasRefresh = Boolean(o.has_refresh_token);
+    const exp = relativeExpiry(o.expires_at_unix_s);
+    const statusMeta = {
+      valid: { dot: "on", cls: "ok", label: t("oauthStatusValid") },
+      expiring_soon: { dot: "warn", cls: "amber", label: t("oauthStatusExpiring") },
+      refresh_required: { dot: "warn", cls: "amber", label: t("oauthStatusRefreshRequired") },
+      expired: { dot: "err", cls: "warn", label: t("oauthStatusExpired") },
+      missing: { dot: "", cls: "warn", label: t("oauthStatusMissing") },
+    }[status] ?? { dot: "", cls: "", label: status };
+    const metaParts = [];
+    if (exp) {
+      metaParts.push(escape(exp.state === "future" ? t("oauthExpiresIn", { time: exp.label }) : t("oauthExpiredAgo", { time: exp.label })));
+    }
+    metaParts.push(escape(hasRefresh ? t("oauthAutoRefresh") : t("oauthManualReimport")));
+    let cmdHint = "";
+    if (status === "expired" || status === "expiring_soon" || status === "refresh_required") {
+      const cmd = hasRefresh
+        ? `magpie-rust auth refresh ${p.name}`
+        : `magpie-rust auth import ${provider ?? "codex"}`;
+      cmdHint = `<code>${escape(cmd)}</code>`;
+    }
+    return { status, provider, plan, hasRefresh, statusMeta, metaParts, cmdHint };
+  }
+
+  function channelLabel(method) {
+    const key = CHANNEL_KEYS[method];
+    return key ? t(key) : method ? String(method) : null;
+  }
+
   function poolCard(st) {
     const providers = st.providers ?? [];
+    const providerMap = new Map(providers.map((p) => [p.name, p]));
     const used = st.usage_ledger?.by_provider ?? {};
     const current = st.current_upstream ?? "";
+    const hasAnyOAuth = providers.some((p) => p.auth === "oauth");
     const rows = providers.map((p) => {
       const u = used[p.name] ?? {};
       const live = p.enabled && current.startsWith(p.base_url);
       const configured = Boolean(p.api_key_configured || p.oauth?.configured);
-      const oauthTag = p.auth === "oauth" ? `<span class="tag">OAuth</span>` : "";
-      const state = !p.enabled ? `<span class="tag off">${t("providerOff")}</span>` : !configured ? `<span class="tag warn">${t("keyNone")}</span>` : live ? `<span class="tag live">${t("current")}</span>` : "";
-      return `<div class="provider ${p.enabled ? "" : "disabled"}" data-testid="provider"><span class="dot ${p.enabled && configured ? "on" : ""}"></span>
-        <strong class="mono">${escape(p.name)}</strong><span class="muted mono small">${escape(p.protocol)}</span>${oauthTag}${state}
-        <span class="muted mono small push">${num(u.requests ?? 0)} req${u.status_429 || u.status_503 ? ` · <b class="bad">${u.status_429 ?? 0}×429 ${u.status_503 ?? 0}×503</b>` : ""}</span></div>`;
+      const oa = oauthPresentation(p);
+      const dotClass = !p.enabled ? "" : oa ? oa.statusMeta.dot : configured ? "on" : "";
+      const oauthBadge = oa
+        ? `<span class="tag">${escape(oa.provider ? `OAuth · ${oa.provider}` : "OAuth")}</span>${oa.plan ? `<span class="tag">${escape(oa.plan)}</span>` : ""}<span class="tag ${oa.statusMeta.cls}" data-testid="oauth-status">${escape(oa.statusMeta.label)}</span>`
+        : "";
+      const state = !p.enabled
+        ? `<span class="tag off">${t("providerOff")}</span>`
+        : !configured
+          ? `<span class="tag warn">${t("keyNone")}</span>`
+          : live
+            ? `<span class="tag live">${t("current")}</span>`
+            : "";
+      const metaLine = oa
+        ? `<div class="provider-meta" data-testid="oauth-meta"><span>${oa.metaParts.join(" · ")}</span>${oa.cmdHint}</div>`
+        : "";
+      return `<div class="provider ${p.enabled ? "" : "disabled"}" data-testid="provider">
+        <div class="provider-top"><span class="dot ${dotClass}"></span>
+          <strong class="mono">${escape(p.name)}</strong><span class="muted mono small">${escape(p.protocol)}</span>${oauthBadge}${state}
+          <span class="muted mono small push">${escape(num(u.requests ?? 0))} req${u.status_429 || u.status_503 ? ` · <b class="bad">${escape(u.status_429 ?? 0)}×429 ${escape(u.status_503 ?? 0)}×503</b>` : ""}</span></div>
+        ${metaLine}</div>`;
     }).join("");
-    const groups = (st.groups ?? []).map((g) => `<div class="group" data-testid="group"><div class="group-head"><code>group/${escape(g.name)}</code><span class="tag">${escape(g.strategy)}</span></div>
-      <ol class="chain">${g.targets.map((x, i) => `<li class="${i === 0 ? "first" : ""}"><code>${escape(x.spec)}</code></li>`).join("")}</ol></div>`).join("");
-    const events = (st.failovers ?? []).slice(-3).reverse().map((e) => `<li><span class="mono muted">${clock(e.time_unix_ms)}</span> <code>${escape(e.reason)}</code> <span class="mono">${escape(e.from.replace(/^https?:\/\//, ""))} → ${escape(e.to.replace(/^https?:\/\//, ""))}</span></li>`).join("");
-    return `<section class="card" data-testid="routes"><div class="card-head"><h2>${t("providers")}</h2><span class="tag ${st.failover_count ? "live" : ""}">${t("failovers")} · ${st.failover_count ?? 0}</span></div>
+    const groups = (st.groups ?? []).map((g) => {
+      const hasOAuthTarget = g.targets.some((x) => providerMap.get(x.provider)?.auth === "oauth");
+      const hasApiTarget = g.targets.some((x) => {
+        const prov = providerMap.get(x.provider);
+        return prov && prov.auth !== "oauth";
+      });
+      const isHybrid = hasOAuthTarget && hasApiTarget;
+      return `<div class="group" data-testid="group"><div class="group-head"><code>group/${escape(g.name)}</code><span class="tag">${escape(g.strategy)}</span>${isHybrid ? `<span class="tag hybrid" data-testid="hybrid-badge">${escape(t("hybridFailover"))}</span>` : ""}</div>
+      <ol class="chain">${g.targets.map((x, i) => {
+        const prov = providerMap.get(x.provider);
+        const isSub = prov?.auth === "oauth";
+        const isExpired = isSub && prov?.oauth?.status === "expired";
+        const roleTag = isHybrid
+          ? `<span class="role ${isSub ? "sub" : "api"}">${escape(isSub ? t("roleSub") : t("roleApi"))}</span>`
+          : "";
+        return `<li class="${i === 0 ? "first" : ""}${isExpired ? " is-expired" : ""}"><code>${roleTag}${escape(x.spec)}</code></li>`;
+      }).join("")}</ol></div>`;
+    }).join("");
+    const events = (st.failovers ?? []).slice(-3).reverse().map((e) => `<li><span class="mono muted">${escape(clock(e.time_unix_ms))}</span> <code>${escape(e.reason)}</code> <span class="mono">${escape(String(e.from ?? "").replace(/^https?:\/\//, ""))} → ${escape(String(e.to ?? "").replace(/^https?:\/\//, ""))}</span></li>`).join("");
+    return `<section class="card" data-testid="routes"><div class="card-head"><h2>${t("providers")}</h2>${hasAnyOAuth ? `<span class="tag ok">${escape(t("oauthZeroPii"))}</span>` : ""}<span class="tag ${st.failover_count ? "live" : ""}">${t("failovers")} · ${escape(st.failover_count ?? 0)}</span></div>
       <div class="providers">${rows || servers(st.upstreams)}</div>
       ${groups ? `<h3 class="sub">${t("groupsTitle")} <span class="muted">· ${t("groupsHint")}</span></h3><div class="groups">${groups}</div>` : ""}
       ${events ? `<ul class="events">${events}</ul>` : ""}</section>`;
@@ -196,7 +316,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       <div class="kpis"><div><span class="label">${t("requests")}</span><strong>${num(tot.requests)}</strong></div>
         <div><span class="label">${t("tokensIn")}</span><strong>${num(tot.input_tokens)}</strong></div>
         <div><span class="label">${t("tokensOut")}</span><strong>${num(tot.output_tokens)}</strong></div>
-        <div><span class="label">${t("rateLimits")}</span><strong class="${tot.status_429 || tot.status_503 ? "bad" : ""}">${tot.status_429 ?? 0} / ${tot.status_503 ?? 0}</strong></div></div>
+        <div><span class="label">${t("rateLimits")}</span><strong class="${tot.status_429 || tot.status_503 ? "bad" : ""}">${escape(tot.status_429 ?? 0)} / ${escape(tot.status_503 ?? 0)}</strong></div></div>
       <div class="usage">${by.map(([name, b]) => {
         const sum = (b.input_tokens ?? 0) + (b.output_tokens ?? 0);
         return `<div class="usage-row"><span class="mono">${escape(name)}</span><div class="meter thin"><span class="blue" style="width:${percent(sum, max)}%"></span></div><span class="mono muted small">${num(sum)}</span></div>`;
@@ -215,10 +335,10 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         <div class="tile" data-testid="upstream"><span class="label">${t("upstream")}</span>
           <strong class="${up.reachable === false ? "bad" : up.reachable ? "good" : ""}">${upText}</strong>
           <span class="muted mono">${escape(st.current_upstream ?? st.config.upstream)}</span>
-          <span class="muted">${up.reachable ? t("connectTime", { ms: up.connect_ms }) : escape(errorText(up.error ?? ""))}</span></div>
+          <span class="muted">${escape(up.reachable ? t("connectTime", { ms: up.connect_ms }) : errorText(up.error ?? ""))}</span></div>
         <div class="tile" data-testid="latency"><span class="label">${t("latency")}</span>
-          <strong>${lat.samples ? t("latencyValue", { p50: ms(lat.p50_ms), p99: ms(lat.p99_ms) }) : "–"}</strong>
-          <span class="muted">${lat.samples ? `${lat.samples} ${t("requests")}` : t("noSamples")}</span></div>
+          <strong>${escape(lat.samples ? t("latencyValue", { p50: ms(lat.p50_ms), p99: ms(lat.p99_ms) }) : "–")}</strong>
+          <span class="muted">${escape(lat.samples ? `${lat.samples} ${t("requests")}` : t("noSamples"))}</span></div>
         <div class="tile" data-testid="gate"><span class="label">${t("gate")}</span><strong class="${st.gate === "paused" ? "bad" : st.gate === "active" ? "good" : ""}">${gateText}</strong>
           <span class="muted mono">${t("uptime")} ${uptime(st.uptime_s)}</span></div>
         <div class="tile"><span class="label">${t("profilesTitle")}</span><strong class="mono">${escape(st.active_profile ?? "–")}</strong>
@@ -237,8 +357,8 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       : `<p class="muted">${t("noTasks")}</p>`;
     const rows = st.recent_requests.slice().reverse().map((r) => `
       <tr class="${r.blocked ? "blocked" : ""}" data-testid="request-row">
-        <td class="mono">${clock(r.time_unix_ms)}</td><td class="mono">${escape(r.method)}</td><td class="mono path">${escape(r.path)}</td>
-        <td class="mono">${r.status}</td><td class="mono">${ms(r.duration_ms)}</td>
+        <td class="mono">${escape(clock(r.time_unix_ms))}</td><td class="mono">${escape(r.method)}</td><td class="mono path">${escape(r.path)}</td>
+        <td class="mono">${escape(r.status)}</td><td class="mono">${escape(ms(r.duration_ms))}</td>
         <td>${r.blocked ? `<span class="reason">${escape(t("blocked", { reason: r.reason }))}</span>` : `<span class="muted">${t("forwarded")}</span>`}</td></tr>`).join("");
     return `${tiles}${agentsCard(st)}
       <div class="split">${poolCard(st)}<div class="stack">${quotaCard(st)}${profilesCard(st)}</div></div>
@@ -254,12 +374,16 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     const u = app.update;
     if (!u || !u.update_available || !u.latest_version || app.updateDismissed) return "";
     if (u.skipped_version === u.latest_version || u.dismissed_version === u.latest_version) return "";
+    const ch = channelLabel(u.install_method);
     return `
       <div class="notice update-banner" role="status" data-testid="update-banner">
-        <span>${escape(t("updateBanner", { latest: u.latest_version, current: u.current_version }))}</span>
+        <div class="update-banner-copy">
+          ${ch ? `<span class="tag live">${escape(ch)}</span>` : ""}
+          <span>${escape(t("updateBanner", { latest: u.latest_version, current: u.current_version }))}</span>
+        </div>
         <div class="update-actions">
           <button class="primary" data-update-action="open">${t("updateOpenRelease")}</button>
-          <button data-update-action="skip" data-version="${escape(u.latest_version)}">${t("updateSkip", { version: u.latest_version })}</button>
+          <button data-update-action="skip" data-version="${escape(u.latest_version)}">${escape(t("updateSkip", { version: u.latest_version }))}</button>
           <button data-update-action="dismiss" data-version="${escape(u.latest_version)}">${t("updateDismiss")}</button>
         </div>
       </div>`;
@@ -269,6 +393,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     const u = app.update;
     const current = u?.current_version || app.setup?.appVersion || app.status?.version || "–";
     const autoOn = u ? u.auto_check !== false : true;
+    const ch = channelLabel(u?.install_method);
     let statusLine = "";
     if (app.updateChecking) {
       statusLine = `<span class="muted">${t("checkingUpdates")}</span>`;
@@ -292,13 +417,14 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
           <span class="hint mono">${t("currentVersion")}: v${escape(current)}</span>
         </div>
         <p class="muted">${t("updatesIntro")}</p>
+        ${ch ? `<div class="update-channel-row" data-testid="update-channel"><span class="muted">${t("updateChannel")}:</span><span class="tag live">${escape(ch)}</span><span class="muted mono small">magpie-rust update</span></div>` : ""}
         <div class="update-row">
           <button data-action="check-update" ${app.updateChecking ? "disabled" : ""}>${app.updateChecking ? t("checkingUpdates") : t("checkUpdates")}</button>
           ${u?.update_available ? `<button class="primary" data-update-action="open">${t("updateOpenRelease")}</button>` : ""}
           ${u?.skipped_version ? `<button data-update-action="clear-skip">${t("updateClearSkip")} (v${escape(u.skipped_version)})</button>` : ""}
           ${statusLine}
         </div>
-        ${u?.update_available && u.upgrade_command ? `<pre class="update-cmd"><code data-code="upgrade-cmd">${escape(u.upgrade_command)}</code><button data-copy="upgrade-cmd">${t("copy")}</button></pre>` : ""}
+        ${u?.upgrade_command ? `<div class="small muted">${t("updateCommandLabel")}</div><pre class="update-cmd"><code data-code="upgrade-cmd">${escape(u.upgrade_command)}</code><button data-copy="upgrade-cmd">${t("copy")}</button></pre>` : ""}
         <label class="toggle-line">
           <input type="checkbox" data-action="toggle-auto-update" ${autoOn ? "checked" : ""}>
           <span>${t("autoCheckUpdates")}</span>
@@ -322,7 +448,10 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
           ${SETTINGS.map(([name, label, def]) => `<label>${t(label)}<input name="${name}" type="number" min="0" step="1" value="${escape(values[name] ?? def)}"></label>`).join("")}
           <button class="primary" type="submit">${t("saveSettings")}</button>
         </form>
-        <button data-wire="doctor">${t("doctor")}</button>${diagnosis()}
+        <div class="settings-actions">
+          <button data-wire="doctor">${t("doctor")}</button>
+        </div>
+        ${diagnosis()}
       </section>${updatesCard()}`;
   }
 
@@ -330,7 +459,8 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     document.documentElement.lang = app.locale;
     document.title = t("appName");
     const body = !app.setup?.configured ? wizard() : app.tab === "setup" ? connect() : app.tab === "settings" ? settings() : dashboard();
-    const notice = app.notice ? `<div class="notice ${app.notice.kind}" role="status">${escape(app.notice.kind === "error" ? t("errorPrefix", { message: errorText(app.notice.text) }) : app.notice.text)}</div>` : "";
+    const noticeKind = app.notice?.kind === "error" ? "error" : app.notice?.kind === "ok" ? "ok" : "";
+    const notice = app.notice ? `<div class="notice ${noticeKind}" role="status">${escape(app.notice.kind === "error" ? t("errorPrefix", { message: errorText(app.notice.text) }) : app.notice.text)}</div>` : "";
     root.innerHTML = `${header()}<main>${updateBanner()}${notice}${body}</main>`;
   }
 
@@ -409,6 +539,11 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       }
       app.busy = false;
       await refresh();
+    } else if (target.dataset.action === "theme") {
+      app.theme = isDarkTheme(app.theme) ? "light" : "dark";
+      storage?.setItem?.(THEME_STORAGE_KEY, app.theme);
+      applyTheme();
+      render();
     } else if (target.dataset.action === "check-update") {
       await runUpdateCheck(true);
     } else if (target.dataset.updateAction) {
@@ -442,7 +577,8 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         render();
       }
     } else if (target.dataset.copy) {
-      const code = root.querySelector(`[data-code="${target.dataset.copy}"]`).textContent;
+      const codeEl = [...root.querySelectorAll("[data-code]")].find((el) => el.dataset.code === target.dataset.copy);
+      const code = codeEl?.textContent ?? "";
       await globalThis.navigator?.clipboard?.writeText(code).catch(() => {});
       target.textContent = t("copied");
     }

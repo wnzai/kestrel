@@ -76,7 +76,9 @@ jobs:
       - name: Headless Chrome check of the UI
         if: runner.os == 'Linux'
         working-directory: app
-        run: CHROME="$(command -v google-chrome || command -v chromium)" npm run screenshots
+        run: |
+          CHROME="$(command -v google-chrome || command -v chromium)" npm run screenshots
+          CHROME="$(command -v google-chrome || command -v chromium)" npm run audit
 
       - name: Backend tests and Clippy
         working-directory: app/src-tauri
