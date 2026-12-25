@@ -3515,7 +3515,10 @@ async fn quota_reset_while_gateway_running_clears_memory_and_survives_concurrent
 async fn read_only_config_dir_forwards_logs_readable_error_and_recovers_after_chmod() {
     use std::os::unix::fs::PermissionsExt;
 
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::Builder::new()
+        .prefix("magpie-ro-")
+        .tempdir()
+        .unwrap();
     let home = tmp.path();
     let cfg_dir = home.join(".config").join("magpie-rust");
 
@@ -3593,6 +3596,11 @@ async fn read_only_config_dir_forwards_logs_readable_error_and_recovers_after_ch
             if let Ok(v) = serde_json::from_str::<Value>(&line)
                 && v["event"] == "usage_ledger_write_failed"
             {
+                let err_msg = v["error"].as_str().unwrap_or("");
+                assert!(
+                    !err_msg.contains(".tmp"),
+                    "ledger error must not expose tempfile path: {line}"
+                );
                 saw_ledger_warn = true;
                 break;
             }
@@ -3605,7 +3613,7 @@ async fn read_only_config_dir_forwards_logs_readable_error_and_recovers_after_ch
         "expected structured usage_ledger_write_failed event on stderr under chmod 555"
     );
 
-    // CLI write while directory is 555 must return a readable error referencing magpie.json and preserve it byte-for-byte.
+    // CLI write while directory is 555 must return only target magpie.json path + OS error (never `.tmp*`).
     let add_ro = run_bin(
         magpie_bin(),
         home,
@@ -3620,11 +3628,29 @@ async fn read_only_config_dir_forwards_logs_readable_error_and_recovers_after_ch
     );
     assert!(!add_ro.status.success());
     let add_err = String::from_utf8_lossy(&add_ro.stderr);
+    let prefix = format!("cannot write {}: ", magpie_json_path.display());
+    let suffix = add_err
+        .split_once(&prefix)
+        .map(|(_, rest)| rest.trim())
+        .unwrap_or_else(|| panic!("expected `{prefix}` in error, got: {add_err}"));
     assert!(
-        add_err.contains("magpie.json"),
-        "expected readable magpie.json path in error, got: {add_err}"
+        suffix.contains("Permission denied") || suffix.contains("os error 13"),
+        "expected OS permission error after target path, got: {add_err}"
+    );
+    assert!(
+        !add_err.contains(".tmp") && !add_err.contains("at path"),
+        "error must not include tempfile path suffix, got: {add_err}"
     );
     assert_eq!(fs::read(&magpie_json_path).unwrap(), magpie_json_before);
+
+    // `quota --reset` while directory is 555 must also avoid leaking `.tmp*` paths.
+    let reset_ro = run_bin(magpie_bin(), home, &["quota", "--reset"], &[]);
+    assert!(!reset_ro.status.success());
+    let reset_err = String::from_utf8_lossy(&reset_ro.stderr);
+    assert!(
+        !reset_err.contains(".tmp") && !reset_err.contains("at path"),
+        "quota --reset error must not include tempfile path suffix, got: {reset_err}"
+    );
 
     // Restore write permissions (chmod 755); subsequent request must flush both events cleanly and acquire usage.lock.
     fs::set_permissions(&cfg_dir, fs::Permissions::from_mode(0o755)).unwrap();

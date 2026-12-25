@@ -258,10 +258,11 @@ fn read_reset_epoch(path: Option<&Path>) -> u64 {
 
 fn write_reset_epoch(path: &Path, epoch: u64) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    let mut tmp = NamedTempFile::new_in(dir)?;
+    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| crate::paths::strip_temp_path(&e))?;
     writeln!(tmp, "{epoch}")?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| e.error)?;
+    tmp.persist(path)
+        .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
     Ok(())
 }
 
@@ -720,10 +721,11 @@ fn load_snapshot(state_path: Option<&Path>, jsonl_path: Option<&Path>) -> Ledger
 fn write_snapshot(path: &Path, snap: &LedgerSnapshot) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let data = serde_json::to_vec_pretty(snap).map_err(io::Error::other)?;
-    let mut tmp = NamedTempFile::new_in(dir)?;
+    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| crate::paths::strip_temp_path(&e))?;
     tmp.write_all(&data)?;
     tmp.write_all(b"\n")?;
-    tmp.persist(path).map_err(|e| e.error)?;
+    tmp.persist(path)
+        .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
     Ok(())
 }
 

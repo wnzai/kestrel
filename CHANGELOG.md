@@ -5,6 +5,16 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.12] - 2026-12-25
+
+### Fixed
+
+- **Strip `.tmp*` tempfile path suffix from atomic-write errors (`src/paths.rs`, `src/registry.rs`, `src/ledger.rs`)**: Unwrap `tempfile`'s `PathError` to the underlying OS error so `magpie.json`, `usage-state.json`, and `usage-reset.epoch` write failures report only the target path and OS error (e.g. `cannot write .../magpie.json: Permission denied (os error 13)`).
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 28 → 29, `versionName=0.9.12`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.12`.
+
 ## [0.9.11] - 2026-12-25
 
 ### Fixed
