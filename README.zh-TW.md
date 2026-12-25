@@ -24,15 +24,15 @@
 
 **Magpie-Rust 是給 API Key 用戶的 `5.5 MiB` 純 Rust 安全帶**（**體積小 20 倍**、`4.6 MiB` 空閒記憶體、`+61 µs` p50）。執行 `magpie-rust setup` 即可接管 Claude Code / Codex / OpenCode / Gemini CLI，享有 `429`、`usage` 與 `pace` 路由、記憶體級隱私脫敏、費用統計、`5xx` 防重複計費與手機一鍵急停。
 
-[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.11.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-5.5%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.11.0.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.0) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-5.5%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.0.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
-**[🌐 官網](https://wnzai.github.io/magpie-rust/?lang=zh-TW)** · **[🕹️ 線上互動展示](https://wnzai.github.io/magpie-rust/?lang=zh-TW#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-android-v0.11.0-vc33-release.apk)** · **[⭐ 點個 Star](https://github.com/wnzai/magpie-rust)**
+**[🌐 官網](https://wnzai.github.io/magpie-rust/?lang=zh-TW)** · **[🕹️ 線上互動展示](https://wnzai.github.io/magpie-rust/?lang=zh-TW#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-android-v0.12.0-vc34-release.apk)** · **[⭐ 點個 Star](https://github.com/wnzai/magpie-rust)**
 
 **[免安裝體驗](https://wnzai.github.io/magpie-rust/#live-demo) · [首次使用與系統警告](docs/first-run.md#中文)**
 
 ```sh
 brew install wnzai/tap/magpie-rust
-# 或：curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.11.0/scripts/install.sh | sh -s -- v0.11.0
+# 或：curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.12.0/scripts/install.sh | sh -s -- v0.12.0
 ```
 
 ```sh
@@ -60,7 +60,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 ### 為什麼選 Magpie-Rust
 
-| 對比維度 | 🦀 **Magpie-Rust（`v0.11.0`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7254`）** | 😵 **直連上游 / 手管 Key** |
+| 對比維度 | 🦀 **Magpie-Rust（`v0.12.0`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7254`）** | 😵 **直連上游 / 手管 Key** |
 | :--- | :--- | :--- | :--- |
 | **訂閱登入（ChatGPT Pro / Claude Max）** | ◐ 訂閱透傳（同一 Agent 自己的訂閱照常用，疊加安全帶與 `429` 換 Key；出於服務條款不做跨 Agent 共享） | ✅ 跨 Agent 共享訂閱 | ❌ |
 | **CLI 單一執行檔（macOS arm64）** | **`5.5 MiB`** 純 Rust（**縮小 20 倍**） | `111.1 MiB` Go 執行檔 | — |
@@ -81,7 +81,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 | **`pace` 路由** | ✅ `routing=pace`（依 `剩餘額度 / 距重置時間` 分配，搭配 `--quota-limit` / `--quota-reset`） | ✅ 內建 | ❌ 手動切換 |
 | **適用族群（Who it's for）** | 用 API Key / coding plan（GLM、Kimi、DeepSeek）/ 本機模型、需要防 429 與防燒帳單安全帶的用戶 | 想聚合已登入 ChatGPT Pro / Claude Max / Copilot 訂閱的用戶 | 單一 Key、低頻手動呼叫 |
 
-<sub>**可復現數據出處：** 執行檔與安裝檔體積來自 `gh release view v0.11.0` 與 `gh api repos/yetone/magpie/releases/latest`（`v0.1.7254`）；延遲與記憶體來自 Apple M5 上 `v0.5.0` 本機 mock 基準（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
+<sub>**可復現數據出處：** 執行檔與安裝檔體積來自 `gh release view v0.12.0` 與 `gh api repos/yetone/magpie/releases/latest`（`v0.1.7254`）；延遲與記憶體來自 Apple M5 上 `v0.5.0` 本機 mock 基準（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
 
 > **適用範圍與訂閱透傳：** 專為 API Key、按 Key 計費的 coding plan（GLM、Kimi、DeepSeek 等）與本機模型打造，同時支援**同 Agent 訂閱透傳**（`magpie-rust claude passthrough`：原樣透傳自己的訂閱請求，疊加防迴圈預算、手機急停與可選 `429` 換 API Key）。出於服務條款不做跨 Agent 共享 OAuth 訂閱憑證——如需跨 Agent 共享 ChatGPT Pro / Claude Max 訂閱，請使用 [yetone/magpie](https://github.com/yetone/magpie)。
 
@@ -110,17 +110,17 @@ magpie-rust up && magpie-rust doctor && magpie-rust quota
 
 > 從 github.com/wnzai/magpie-rust 安裝 magpie-rust（透過 `brew install wnzai/tap/magpie-rust` 或驗證 checksum 的安裝腳本），用 `magpie-rust provider add` 新增我的 Provider，建立一個故障轉移組，用 `magpie-rust claude group/<name>` 綁定我的 Agent，執行 `magpie-rust up` 和 `magpie-rust doctor`，最後在不產生付費請求的前提下顯示 `magpie-rust quota`。
 
-### 下載（v0.11.0）
+### 下載（v0.12.0）
 
 | macOS | Windows | Linux | Android 熔斷端 |
 | :---: | :---: | :---: | :---: |
-| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-android-v0.11.0-vc33-release.apk) |
-| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.11.0/SHA256SUMS.txt) |
+| [`.dmg` arm64](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-desktop-macos-arm64.dmg) | [`.msi`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-desktop-windows-x64.msi) · [`.exe`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-desktop-windows-x64.exe) | [`.AppImage`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-desktop-linux-x64.AppImage) · [`.deb`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-desktop-linux-x64.deb) | [`.apk`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-android-v0.12.0-vc34-release.apk) |
+| [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-macos-arm64.tar.gz) | [CLI `.zip`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-windows-x86_64.zip) | [CLI `.tar.gz`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/magpie-rust-linux-x86_64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/wnzai/magpie-rust/releases/download/v0.12.0/SHA256SUMS.txt) |
 
 > [!TIP]
 > **macOS 桌面端免隔離一鍵安裝（雙擊即開，無需右鍵）：** `curl` 下載不帶瀏覽器 quarantine 屬性：
 > ```sh
-> curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.11.0/scripts/install.sh | sh -s -- --desktop v0.11.0
+> curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.12.0/scripts/install.sh | sh -s -- --desktop v0.12.0
 > ```
 > 如果你是從瀏覽器下載的 `.dmg`（已做 ad-hoc 簽署，`codesign --verify --deep --strict` 通過，未經 Apple 公證）：**macOS 15+** 請先開啟一次，再到 **系統設定 → 隱私權與安全性 → 強制打開**（macOS 11–14 可右鍵 → 開啟）。
 
@@ -153,7 +153,7 @@ magpie-rust serve --anthropic-upstream http://127.0.0.1:8081 --openai-upstream h
 
 僅在連線失敗、逾時、HTTP 429/5xx 或明確指出額度用盡（402/422）時依序切換。串流開始後或 HTTP 200 空回應絕不切換。逾時時原伺服器仍可能已處理請求。 **只設定可信任的網址。每次嘗試都會轉送原始請求本文及 Authorization 或 x-api-key。無遙測。** POST 送出後須啟用 --shared-idempotency，且可信上游共用 Idempotency-Key 去重才能切換。
 
-`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.11.0 發行說明](docs/releases/v0.11.0.md)（雙向 Chat ↔ Messages 與無狀態 Responses 橋接、SSE 檢查、503 安全切換與正式簽署 Android APK）
+`GET /api/status` → `upstreams`, `current_upstream`, `failover_count`, `failovers` · [CLI / Desktop](docs/architecture.md) · [v0.12.0 發行說明](docs/releases/v0.12.0.md)（雙向 Chat ↔ Messages 與無狀態 Responses 橋接、SSE 檢查、503 安全切換與正式簽署 Android APK）
 
 另外還回傳帳號池欄位：`providers`（名稱、協定、模型、優先順序、`enabled`、`api_key_source`，不含金鑰本身）、`groups`（策略與有序 `provider/model` 目標）、`profiles` 與 `active_profile`、`agent_routes`（Agent → `provider/model` 或 `group/name`）、`gate`（手機熔斷狀態）以及 `usage_ledger`（按 Provider / 路由組 / Agent 統計的請求數、429/503 次數、故障轉移與 Token）。`/api/status` 作為別名保留。
 
@@ -181,7 +181,7 @@ Linux x86_64 和 macOS arm64 可以安裝 [GitHub Release](https://github.com/wn
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/main/scripts/install.sh | sh             # 最新版本
-curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.11.0/scripts/install.sh | sh -s -- v0.11.0  # 指定版本
+curl -fsSL https://raw.githubusercontent.com/wnzai/magpie-rust/v0.12.0/scripts/install.sh | sh -s -- v0.12.0  # 指定版本
 ```
 
 如果提示 `~/.local/bin` 不在 `PATH` 中，按提示執行那行 `export PATH=...`。
@@ -202,7 +202,7 @@ Magpie-Rust 桌面版（`app/`，Tauri 2）包裝同一個 `magpie-rust` 執行�
 <table><tr>
 <td width="78%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dashboard-zh-dark.png" />
-  <img src="docs/screenshots/app-dashboard-zh-light.png" alt="Magpie-Rust 桌面版 v0.11.0 真實介面（以模擬狀態資料渲染，並非真實付費呼叫）：可逆的用戶端接線、容錯移轉紀錄、依任務預算與本機攔截的請求。" width="100%" />
+  <img src="docs/screenshots/app-dashboard-zh-light.png" alt="Magpie-Rust 桌面版 v0.12.0 真實介面（以模擬狀態資料渲染，並非真實付費呼叫）：可逆的用戶端接線、容錯移轉紀錄、依任務預算與本機攔截的請求。" width="100%" />
 </picture></td>
 <td width="22%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png" />
@@ -210,9 +210,9 @@ Magpie-Rust 桌面版（`app/`，Tauri 2）包裝同一個 `magpie-rust` 執行�
 </picture></td>
 </tr></table>
 
-<sub>Magpie-Rust 桌面版 v0.11.0 真實介面（以模擬狀態資料渲染，並非真實付費呼叫）：可逆的用戶端接線、容錯移轉紀錄、依任務預算與本機攔截的請求。</sub>
+<sub>Magpie-Rust 桌面版 v0.12.0 真實介面（以模擬狀態資料渲染，並非真實付費呼叫）：可逆的用戶端接線、容錯移轉紀錄、依任務預算與本機攔截的請求。</sub>
 
-[Magpie-Rust Desktop v0.11.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.11.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
+[Magpie-Rust Desktop v0.12.0](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.0) · macOS arm64 (`.dmg`) · Windows x64 (`.msi`, `.exe`) · Linux x64 (`.AppImage`, `.deb`)
 
 安裝檔未經簽署，macOS Gatekeeper 和 Windows SmartScreen 可能會顯示警告。本機建置：
 
@@ -390,7 +390,7 @@ curl -s http://127.0.0.1:8787/v1/chat/completions \
 
 在 Apple M5（10 核）、macOS 26.5 上，用 release 建置對本程序內立即回應的 mock 上游實測，每個請求帶 4 KiB 請求本文和 `x-api-key`。流式回覆是 22 個逐塊傳送的 Anthropic 風格 SSE 事件。“直連”指同一用戶端不經 Magpie-Rust 直接請求 mock，取三次執行的中位數：
 
-**v0.4.x · 2026-12-22** · [v0.11.0 ↗](docs/releases/v0.11.0.md#local-verification)
+**v0.4.x · 2026-12-22** · [v0.12.0 ↗](docs/releases/v0.12.0.md#local-verification)
 
 | 場景 | 直連 p50 | 經 Magpie-Rust p50 | 直連 p99 | 經 Magpie-Rust p99 | 直連吞吐 | 經 Magpie-Rust 吞吐 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -461,7 +461,7 @@ Magpie-Rust 專注於打造一把 `5.5 MiB` 的純 Rust 本機護欄（閒置記
 
 | 文件 | 說明 |
 | --- | --- |
-| [發行說明（`v0.11.0`）](docs/releases/v0.11.0.md) | 雙向協定橋接、Responses SSE 驗證、503 安全切換與正式簽章 Android APK |
+| [發行說明（`v0.12.0`）](docs/releases/v0.12.0.md) | 雙向協定橋接、Responses SSE 驗證、503 安全切換與正式簽章 Android APK |
 | [變更紀錄（CHANGELOG）](CHANGELOG.md) | 各版本完整更新歷程 |
 | [架構說明](docs/architecture.md) | 請求流程、護欄機制、橋接邊界與暫停門控設計 |
 | [部署指南](docs/deployment.md) | 預編譯安裝、Docker Compose、健康檢查與隔離參數 |

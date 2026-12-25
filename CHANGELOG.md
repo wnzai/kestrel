@@ -5,6 +5,25 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-25
+
+### Added
+
+- **Real-time token, cache & cost observability (`magpie-rust quota`, `src/observability.rs`, `src/ledger.rs`, #59)**: Added `--today`, `--7d`, `--30d`, `--by-model`, `--by-client` (`Claude Code` / `Codex` / `OpenCode` / `Gemini` / `Generic`), `--by-account`, `--export csv|json`, and `--watch` (`--interval`, default `2s`) with cache read/write savings (`$ saved`), hourly/daily burn rate (`$/hr`, `tok/min`), and daily-limit ETA while preserving backward-compatible `--json`.
+- **Live request trace tail & protected observability endpoints (`magpie-rust tail`, `src/lib.rs`, #59)**: Added a 200-entry sanitized in-memory request ring buffer (metadata only, zero request/response bodies or keys), `magpie-rust tail` (`-n`, `-f/--follow`, `--json`, `--errors-only`), protected `GET /api/quota`, `GET /api/recent`, `GET /api/events` (JSON & SSE), and built-in `GET /dashboard`.
+- **Passive upstream rate-limit capture & unified 80%/90% alerts (`src/observability.rs`, `src/status.rs`, #59)**: Passively captures `anthropic-ratelimit-*` (including unified 5h/7d windows), `x-ratelimit-*`, `x-codex-primary-*` / `x-codex-secondary-*`, and `retry-after` headers with unified 80% warning / 90% critical alerts across CLI, API, Desktop dashboard, and Tauri system tray / macOS menu bar.
+- **Desktop & Web Dashboard polish, theme toggle & UI audit guards (`app/ui/`, `site/`, #58, #59)**: Added OAuth subscription status/expiry/refresh telemetry, hybrid `SUB → API` failover chain visualization, channel-aware upgrade cards, `Today / 7d / All` observability meters, `Errors only` stream filter, one-click CSV export, light/dark theme toggle, WCAG AA contrast fixes across all 8 locales, and automated multi-viewport UI & zero-PII CI checks.
+
+### Fixed
+
+- **OAuth thundering-herd refresh, size cap, timeout & lazy backup refresh (`src/oauth.rs`, `src/lib.rs`, #57)**: Coalesced concurrent refreshes when `access_token` is absent, enforced a `256 KiB` cap on OAuth refresh responses (both `Content-Length` and streaming), bounded refresh timeout by `min(upstream_timeout_secs, 15s)`, and deferred backup OAuth refreshes lazily to dispatch time.
+- **Truncated Codex SSE & phantom task-ledger token accounting (`src/oauth.rs`, `src/usage.rs`, #57)**: Required an explicit terminal Responses SSE event (`response.completed` / `incomplete` / `failed`) instead of fabricating `200 OK` on truncated Codex streams (now returns `502`), and stopped recording partial input tokens into `task::Ledger` on incomplete streams.
+- **Multi-process registry locking & Windows concurrent read/write hardening (`src/registry.rs`, `src/oauth.rs`, `src/import.rs`, `src/pricing.rs`, `src/share.rs`, #57, #60)**: Serialized mutating CLI commands and OAuth refresh writebacks behind exclusive `0600` `magpie.lock`, added best-effort shared locking on registry reads (never creating lock files in read-only directories), and added bounded Windows transient `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` retries on atomic `persist` and reads.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 33 → 34, `versionName=0.12.0`), `scripts/install.sh`, website, and 8-language READMEs to `0.12.0`.
+
 ## [0.11.0] - 2026-12-25
 
 ### Added
