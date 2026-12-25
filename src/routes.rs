@@ -118,8 +118,17 @@ impl History {
 
 // Inspect only bounded, non-streaming error payloads. Replay consumed chunks
 // unmodified if the response doesn't explicitly indicate exhausted quota.
-pub async fn classify(mut response: Response) -> (Response, Option<&'static str>) {
+pub async fn classify(response: Response) -> (Response, Option<&'static str>) {
+    classify_for_failover(response, false).await
+}
+
+pub async fn classify_for_failover(
+    mut response: Response,
+    allow_auth_failover: bool,
+) -> (Response, Option<&'static str>) {
     let reason = match response.status().as_u16() {
+        401 if allow_auth_failover => Some("http_401"),
+        403 if allow_auth_failover => Some("http_403"),
         429 => Some("http_429"),
         500 => Some("http_500"),
         502 => Some("http_502"),

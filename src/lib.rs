@@ -3,6 +3,7 @@ mod bridge;
 mod clients;
 mod gate;
 mod gemini;
+mod import;
 mod ledger;
 mod legacy;
 mod paths;
@@ -17,6 +18,7 @@ mod sse;
 mod status;
 mod task;
 mod update;
+mod upstream_quota;
 mod usage;
 mod wizard;
 
@@ -60,9 +62,10 @@ const MAIN_HELP_TEMPLATE: &str = "\
 Usage: {usage}
 
 Start:
-  setup       Interactive first-run wizard (provider, agent, start, smoke test)
-  up          Start the configured gateway in the background
-  down        Stop the managed gateway
+  setup          Interactive first-run wizard (provider, agent, start, smoke test)
+  import-magpie  Import providers, key pools, and quotaGroups from original Magpie
+  up             Start the configured gateway in the background
+  down           Stop the managed gateway
 
 Routing:
   provider    Manage named upstream providers and multi-account pools
@@ -104,6 +107,8 @@ struct Cli {
 enum Command {
     /// Interactive first-run setup wizard (also supports `--yes` for scripts and CI).
     Setup(wizard::SetupArgs),
+    /// Import providers, multi-key pools, models, and quotaGroups from original Magpie.
+    ImportMagpie(import::ImportMagpieArgs),
     /// Run the gateway in the foreground.
     #[command(hide = true, after_help = QUICK_START)]
     Serve(Config),
@@ -196,13 +201,16 @@ enum Command {
         #[command(subcommand)]
         command: share::KeyCmd,
     },
-    /// Show real persisted usage, USD cost, 429/503 counts, failovers, tokens, and session redactions.
+    /// Show real persisted usage, USD cost, 429/503 counts, failovers, tokens, upstream quotas, and session redactions.
     Quota {
         #[arg(long)]
         json: bool,
         /// Clear the persisted local usage ledger.
         #[arg(long)]
         reset: bool,
+        /// Skip live upstream quotaGroup queries and show only the local usage ledger.
+        #[arg(long, alias = "no-upstream")]
+        offline: bool,
     },
     /// Check for stable updates and print platform-appropriate upgrade instructions (no silent install).
     Update(update::UpdateArgs),
@@ -383,7 +391,10 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
     }
     let cmd = subcommand.as_deref().and_then(|s| s.to_str());
     let replace = cmd == Some("configure") || (cmd == Some("doctor") && preview);
-    let config = if matches!(cmd, Some("configure" | "disconnect" | "down" | "update")) {
+    let config = if matches!(
+        cmd,
+        Some("configure" | "disconnect" | "down" | "update" | "import-magpie")
+    ) {
         None
     } else {
         match setup::load() {
@@ -487,6 +498,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             }
             code
         }
+        Command::ImportMagpie(args) => done(import::run(args, cli.home)),
         Command::Up => {
             let code = done(background::run(Command::Up, cli.home).map_err(|e| e.to_string()));
             if code == ExitCode::SUCCESS {
@@ -571,8 +583,12 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Command::Price { command } => done(pricing::run_price(command)),
         Command::Share { command } => done(share::run_share(command)),
         Command::Key { command } => done(share::run_key(command)),
-        Command::Quota { json, reset } => {
-            let code = done(ledger::run_quota(json, reset));
+        Command::Quota {
+            json,
+            reset,
+            offline,
+        } => {
+            let code = done(ledger::run_quota(json, reset, !offline));
             if code == ExitCode::SUCCESS && !json && !reset {
                 update::maybe_notify_cli_stderr();
             }
@@ -1020,6 +1036,7 @@ struct PreparedCandidate {
     provider_name: String,
     group_name: Option<String>,
     model: String,
+    key_slot: Option<(usize, usize)>,
     target: Url,
     path: String,
     mode: Option<bridge::Mode>,
@@ -1071,7 +1088,7 @@ fn rewrite_model(body: &Bytes, new_model: &str, ensure_chat_stream_usage: bool) 
     Some(v.to_string().into())
 }
 
-fn prepare_candidate(
+fn prepare_candidates_for_target(
     route: &str,
     path: &str,
     original_body: &Bytes,
@@ -1079,10 +1096,54 @@ fn prepare_candidate(
     idem: Option<&HeaderValue>,
     cand: &registry::Candidate,
     sessions: &sessions::SessionStore,
+) -> Result<Vec<PreparedCandidate>, PrepError> {
+    let keys = cand.provider.resolve_api_keys();
+    if keys.len() <= 1 {
+        let single = prepare_candidate_with_key(
+            route,
+            path,
+            original_body,
+            client_headers,
+            idem,
+            cand,
+            sessions,
+            keys.into_iter().next(),
+            None,
+        )?;
+        return Ok(vec![single]);
+    }
+    let total = keys.len();
+    let mut out = Vec::with_capacity(total);
+    for (idx, key) in keys.into_iter().enumerate() {
+        out.push(prepare_candidate_with_key(
+            route,
+            path,
+            original_body,
+            client_headers,
+            idem,
+            cand,
+            sessions,
+            Some(key),
+            Some((idx + 1, total)),
+        )?);
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_candidate_with_key(
+    route: &str,
+    path: &str,
+    original_body: &Bytes,
+    client_headers: &HeaderMap,
+    idem: Option<&HeaderValue>,
+    cand: &registry::Candidate,
+    sessions: &sessions::SessionStore,
+    provider_key: Option<String>,
+    key_slot: Option<(usize, usize)>,
 ) -> Result<PreparedCandidate, PrepError> {
     let target = cand.provider.parsed_url().ok_or(PrepError::Translate)?;
     if let Some((_, gemini_streaming)) = gemini::parse_route(route) {
-        let provider_key = cand.provider.resolve_api_key();
         return match cand.provider.protocol {
             registry::Protocol::Anthropic => {
                 if cand.provider.auth == registry::AuthMode::Passthrough {
@@ -1097,6 +1158,7 @@ fn prepare_candidate(
                     provider_name: cand.provider.name.clone(),
                     group_name: cand.group.clone(),
                     model: cand.model.clone(),
+                    key_slot,
                     target,
                     path: "/v1/messages".to_owned(),
                     mode: Some(bridge::Mode::GeminiToMessages),
@@ -1124,6 +1186,7 @@ fn prepare_candidate(
                     provider_name: cand.provider.name.clone(),
                     group_name: cand.group.clone(),
                     model: cand.model.clone(),
+                    key_slot,
                     target,
                     path: "/v1/chat/completions".to_owned(),
                     mode: Some(bridge::Mode::GeminiToChat),
@@ -1142,7 +1205,6 @@ fn prepare_candidate(
         );
     let rewritten = rewrite_model(original_body, &cand.model, ensure_chat_stream_usage)
         .ok_or(PrepError::Translate)?;
-    let provider_key = cand.provider.resolve_api_key();
 
     match (route, cand.provider.protocol) {
         ("/v1/messages", registry::Protocol::Anthropic) => {
@@ -1159,6 +1221,7 @@ fn prepare_candidate(
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
+                key_slot,
                 target,
                 path: path.to_owned(),
                 mode: None,
@@ -1184,6 +1247,7 @@ fn prepare_candidate(
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
+                key_slot,
                 target,
                 path: path.to_owned(),
                 mode: None,
@@ -1206,6 +1270,7 @@ fn prepare_candidate(
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
+                key_slot,
                 target,
                 path: path.to_owned(),
                 mode: None,
@@ -1233,6 +1298,7 @@ fn prepare_candidate(
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
+                key_slot,
                 target,
                 path: "/v1/chat/completions".to_owned(),
                 mode: Some(bridge::Mode::MessagesToChat),
@@ -1260,6 +1326,7 @@ fn prepare_candidate(
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
+                key_slot,
                 target,
                 path: "/v1/responses".to_owned(),
                 mode: Some(bridge::Mode::MessagesToResponses),
@@ -1282,6 +1349,7 @@ fn prepare_candidate(
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
+                key_slot,
                 target,
                 path: "/v1/messages".to_owned(),
                 mode: Some(bridge::Mode::ChatToMessages),
@@ -1305,6 +1373,7 @@ fn prepare_candidate(
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
+                key_slot,
                 target,
                 path: "/v1/messages".to_owned(),
                 mode: Some(bridge::Mode::ResponsesToMessages),
@@ -1316,6 +1385,32 @@ fn prepare_candidate(
         }
         _ => Err(PrepError::Translate),
     }
+}
+
+fn find_provider_for_bare_model<'a>(
+    reg: &'a registry::Registry,
+    route: &str,
+    model: &str,
+) -> Option<&'a registry::Provider> {
+    let proto_rank = |p: registry::Protocol| -> u8 {
+        match (route, p) {
+            ("/v1/messages", registry::Protocol::Anthropic) => 0,
+            ("/v1/responses", registry::Protocol::OpenaiResponses) => 0,
+            ("/v1/responses", registry::Protocol::Openai) => 1,
+            ("/v1/chat/completions", registry::Protocol::Openai) => 0,
+            ("/v1/chat/completions", registry::Protocol::OpenaiResponses) => 1,
+            _ => 2,
+        }
+    };
+    reg.providers
+        .values()
+        .filter(|p| p.enabled && p.models.iter().any(|m| m == model))
+        .min_by(|a, b| {
+            proto_rank(a.protocol)
+                .cmp(&proto_rank(b.protocol))
+                .then_with(|| a.priority.cmp(&b.priority))
+                .then_with(|| a.name.cmp(&b.name))
+        })
 }
 
 fn infer_agent(route: &str) -> &'static str {
@@ -1879,6 +1974,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             && let Some(bound) = reg.agent_routes.get("gemini")
         {
             Some(bound.clone())
+        } else if let Some(m) = normalized_model
+            && !m.contains('/')
+            && let Some(prov) = find_provider_for_bare_model(reg, route, m)
+        {
+            Some(format!("{}/{m}", prov.name))
         } else {
             None
         };
@@ -1919,7 +2019,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     let mut skipped_targets = Vec::new();
                     let mut first_err: Option<PrepError> = None;
                     for cand in &candidates {
-                        match prepare_candidate(
+                        match prepare_candidates_for_target(
                             route,
                             path,
                             &body,
@@ -1928,7 +2028,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             cand,
                             &state.sessions,
                         ) {
-                            Ok(p) => prepared.push(p),
+                            Ok(mut list) => prepared.append(&mut list),
                             Err(e) => {
                                 let (code, detail) = e.describe();
                                 paths::write_stderr_line(json!({
@@ -2087,27 +2187,51 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 match sent {
                     Ok(response) => {
                         let status_code = response.status().as_u16();
-                        let (response, reason) = if (is_group || allow_5xx_replay) && next.is_some()
+                        let next_is_same_provider_key = next.is_some_and(|n| {
+                            n.provider_name == cand.provider_name && n.key_slot != cand.key_slot
+                        });
+                        let (response, reason) = if (is_group
+                            || allow_5xx_replay
+                            || next_is_same_provider_key)
+                            && next.is_some()
                         {
-                            routes::classify(response).await
+                            routes::classify_for_failover(response, next_is_same_provider_key).await
                         } else {
                             (response, None)
                         };
                         if let (Some(next_cand), Some(reason)) = (next, reason) {
-                            let can_failover = if is_group {
+                            let can_failover = if next_is_same_provider_key
+                                && matches!(
+                                    reason,
+                                    "http_429" | "quota_exhausted" | "http_401" | "http_403"
+                                ) {
+                                true
+                            } else if is_group {
                                 is_safe_unprocessed_failover(reason) || allow_5xx_replay
                             } else {
                                 allow_5xx_replay
                             };
                             if can_failover {
                                 state.usage_ledger.record_failover(&cand_ctx, status_code);
+                                let from_label = match cand.key_slot {
+                                    Some((slot, total)) if next_is_same_provider_key => {
+                                        format!("{}#key{slot}/{total}", cand.provider_name)
+                                    }
+                                    _ => cand.provider_name.clone(),
+                                };
+                                let to_label = match next_cand.key_slot {
+                                    Some((slot, total)) if next_is_same_provider_key => {
+                                        format!("{}#key{slot}/{total}", next_cand.provider_name)
+                                    }
+                                    _ => next_cand.provider_name.clone(),
+                                };
                                 state.history.lock().unwrap().change_named(
                                     &cand.target,
                                     &next_cand.target,
                                     reason,
                                     cand.group_name.as_deref(),
-                                    &cand.provider_name,
-                                    &next_cand.provider_name,
+                                    &from_label,
+                                    &to_label,
                                 );
                                 idx += 1;
                                 local_attempts = 0;
@@ -2134,14 +2258,27 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 format!("backup_skipped:{}", skipped_targets.join(",")),
                             ));
                         }
+                        if let Some((slot, total)) = cand.key_slot {
+                            failover_diag_headers
+                                .push(("x-magpie-key-slot", format!("{slot}/{total}")));
+                        }
                         state.history.lock().unwrap().current = Some(cand.target.to_string());
                         break (response, idx, cand_ctx);
                     }
                     Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
                     Err(err) => {
-                        if let Some(next_cand) = next
+                        let next_distinct_idx = if err.is_connect() {
+                            prepared[(idx + 1)..]
+                                .iter()
+                                .position(|c| c.target != cand.target)
+                                .map(|off| idx + 1 + off)
+                        } else {
+                            next.map(|_| idx + 1)
+                        };
+                        if let Some(next_i) = next_distinct_idx
                             && (err.is_connect() || (allow_5xx_replay && err.is_timeout()))
                         {
+                            let next_cand = &prepared[next_i];
                             let reason = if err.is_timeout() {
                                 "timeout"
                             } else {
@@ -2156,7 +2293,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 &cand.provider_name,
                                 &next_cand.provider_name,
                             );
-                            idx += 1;
+                            idx = next_i;
                             local_attempts = 0;
                             continue;
                         }
