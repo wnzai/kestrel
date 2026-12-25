@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag whose Android APK should be verified (e.g. v0.9.10). Leave empty for a dry build.
+        description: Release tag whose Android APK should be verified (e.g. v0.9.11). Leave empty for a dry build.
         required: false
   push:
     tags:

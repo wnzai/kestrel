@@ -701,7 +701,8 @@ pub fn save(reg: &Registry) -> Result<PathBuf, String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let data = serde_json::to_vec_pretty(reg).map_err(|e| e.to_string())?;
-    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    let mut tmp =
+        NamedTempFile::new_in(dir).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -709,10 +710,15 @@ pub fn save(reg: &Registry) -> Result<PathBuf, String> {
             .as_file()
             .set_permissions(fs::Permissions::from_mode(0o600));
     }
-    tmp.write_all(&data).map_err(|e| e.to_string())?;
-    tmp.write_all(b"\n").map_err(|e| e.to_string())?;
-    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
-    tmp.persist(&path).map_err(|e| e.to_string())?;
+    tmp.write_all(&data)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    tmp.write_all(b"\n")
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    tmp.as_file()
+        .sync_all()
+        .map_err(|e| format!("cannot sync {}: {e}", path.display()))?;
+    tmp.persist(&path)
+        .map_err(|e| format!("cannot write {}: {}", path.display(), e.error))?;
     Ok(path)
 }
 

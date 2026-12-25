@@ -5,12 +5,12 @@
 //! - `<config_dir>/usage-state.json`: aggregated counters for fast `quota` & `/api/status` queries
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs::{self, OpenOptions},
     io::{self, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::Duration,
 };
 
@@ -193,6 +193,8 @@ struct WindowRecord {
     cost_usd: f64,
 }
 
+const MAX_PENDING_JSONL: usize = 4_096;
+
 struct FileLockGuard<'a>(&'a fs::File);
 
 impl<'a> FileLockGuard<'a> {
@@ -205,6 +207,31 @@ impl<'a> FileLockGuard<'a> {
 impl Drop for FileLockGuard<'_> {
     fn drop(&mut self) {
         let _ = fs2::FileExt::unlock(self.0);
+    }
+}
+
+struct LazyFileLockGuard<'a>(MutexGuard<'a, Option<fs::File>>);
+
+impl<'a> LazyFileLockGuard<'a> {
+    fn acquire(slot: &'a Mutex<Option<fs::File>>, lock_path: Option<&Path>) -> Option<Self> {
+        let mut guard = slot.lock().ok()?;
+        if guard.is_none()
+            && let Some(path) = lock_path
+            && let Ok(file) = open_lock_file(path)
+        {
+            *guard = Some(file);
+        }
+        let file = guard.as_ref()?;
+        fs2::FileExt::lock_exclusive(file).ok()?;
+        Some(Self(guard))
+    }
+}
+
+impl Drop for LazyFileLockGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(file) = self.0.as_ref() {
+            let _ = fs2::FileExt::unlock(file);
+        }
     }
 }
 
@@ -278,30 +305,37 @@ struct LedgerState {
     snapshot: LedgerSnapshot,
     window_events: Vec<WindowRecord>,
     seen_epoch: u64,
+    pending_jsonl: VecDeque<String>,
+    state_dirty: bool,
 }
 
 pub struct UsageLedger {
     jsonl_path: Option<PathBuf>,
     state_path: Option<PathBuf>,
     epoch_path: Option<PathBuf>,
-    lock_file: Option<fs::File>,
+    lock_path: Option<PathBuf>,
+    lock_file: Mutex<Option<fs::File>>,
     state: Mutex<LedgerState>,
 }
 
 impl UsageLedger {
     pub fn open(config_dir: Option<PathBuf>) -> Self {
-        let (jsonl_path, state_path, epoch_path, lock_file) = match config_dir {
-            Some(dir) if dir_usable(&dir) => (
-                Some(dir.join("usage.jsonl")),
-                Some(dir.join("usage-state.json")),
-                Some(dir.join("usage-reset.epoch")),
-                open_lock_file(&dir.join("usage.lock")).ok(),
-            ),
-            _ => (None, None, None, None),
+        let (jsonl_path, state_path, epoch_path, lock_path, lock_file) = match config_dir {
+            Some(dir) if dir_usable(&dir) => {
+                let lock_path = dir.join("usage.lock");
+                let lock_file = open_lock_file(&lock_path).ok();
+                (
+                    Some(dir.join("usage.jsonl")),
+                    Some(dir.join("usage-state.json")),
+                    Some(dir.join("usage-reset.epoch")),
+                    Some(lock_path),
+                    lock_file,
+                )
+            }
+            _ => (None, None, None, None, None),
         };
-        let _guard = lock_file
-            .as_ref()
-            .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
+        let lock_file = Mutex::new(lock_file);
+        let _guard = LazyFileLockGuard::acquire(&lock_file, lock_path.as_deref());
         let seen_epoch = read_reset_epoch(epoch_path.as_deref());
         let snapshot = load_snapshot(state_path.as_deref(), jsonl_path.as_deref());
         let window_events = load_window_events(jsonl_path.as_deref());
@@ -310,11 +344,14 @@ impl UsageLedger {
             jsonl_path,
             state_path,
             epoch_path,
+            lock_path,
             lock_file,
             state: Mutex::new(LedgerState {
                 snapshot,
                 window_events,
                 seen_epoch,
+                pending_jsonl: VecDeque::new(),
+                state_dirty: false,
             }),
         }
     }
@@ -324,18 +361,101 @@ impl UsageLedger {
         if disk_epoch != state.seen_epoch {
             state.snapshot = LedgerSnapshot::default();
             state.window_events.clear();
+            state.pending_jsonl.clear();
+            state.state_dirty = false;
             state.seen_epoch = disk_epoch;
+        }
+    }
+
+    fn persist_state(&self, state: &mut LedgerState, new_line: Option<String>, log_errors: bool) {
+        let had_new = new_line.is_some();
+        if let Some(jsonl) = &self.jsonl_path {
+            if let Some(line) = new_line {
+                if state.pending_jsonl.len() >= MAX_PENDING_JSONL {
+                    state.pending_jsonl.pop_front();
+                }
+                state.pending_jsonl.push_back(line);
+            }
+            if !state.pending_jsonl.is_empty() {
+                match OpenOptions::new().create(true).append(true).open(jsonl) {
+                    Ok(mut file) => {
+                        while let Some(line) = state.pending_jsonl.front() {
+                            match writeln!(file, "{line}") {
+                                Ok(()) => {
+                                    state.pending_jsonl.pop_front();
+                                }
+                                Err(err) => {
+                                    state.state_dirty = true;
+                                    if log_errors {
+                                        eprintln!(
+                                            "{}",
+                                            json!({
+                                                "event": "usage_ledger_write_failed",
+                                                "file": "usage.jsonl",
+                                                "path": jsonl.display().to_string(),
+                                                "error": err.to_string(),
+                                                "pending_events": state.pending_jsonl.len(),
+                                            })
+                                        );
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        let _ = file.flush();
+                    }
+                    Err(err) => {
+                        state.state_dirty = true;
+                        if log_errors {
+                            eprintln!(
+                                "{}",
+                                json!({
+                                    "event": "usage_ledger_write_failed",
+                                    "file": "usage.jsonl",
+                                    "path": jsonl.display().to_string(),
+                                    "error": err.to_string(),
+                                    "pending_events": state.pending_jsonl.len(),
+                                })
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(state_path) = &self.state_path
+            && (had_new || state.state_dirty)
+        {
+            match write_snapshot(state_path, &state.snapshot) {
+                Ok(()) => {
+                    state.state_dirty = false;
+                }
+                Err(err) => {
+                    state.state_dirty = true;
+                    if log_errors {
+                        eprintln!(
+                            "{}",
+                            json!({
+                                "event": "usage_ledger_write_failed",
+                                "file": "usage-state.json",
+                                "path": state_path.display().to_string(),
+                                "error": err.to_string(),
+                            })
+                        );
+                    }
+                }
+            }
         }
     }
 
     fn sync_for_read(&self, state: &mut LedgerState) {
         let disk_epoch = read_reset_epoch(self.epoch_path.as_deref());
-        if disk_epoch != state.seen_epoch {
-            let _guard = self
-                .lock_file
-                .as_ref()
-                .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
+        let needs_flush = !state.pending_jsonl.is_empty() || state.state_dirty;
+        if disk_epoch != state.seen_epoch || needs_flush {
+            let _guard = LazyFileLockGuard::acquire(&self.lock_file, self.lock_path.as_deref());
             self.apply_reset_if_epoch_changed(state);
+            if !state.pending_jsonl.is_empty() || state.state_dirty {
+                self.persist_state(state, None, false);
+            }
         }
     }
 
@@ -462,10 +582,7 @@ impl UsageLedger {
 
     fn record_event(&self, ev: UsageEvent) {
         let mut state = self.state.lock().expect("usage ledger poisoned");
-        let _file_guard = self
-            .lock_file
-            .as_ref()
-            .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
+        let _file_guard = LazyFileLockGuard::acquire(&self.lock_file, self.lock_path.as_deref());
         self.apply_reset_if_epoch_changed(&mut state);
 
         let tokens = ev.input_tokens.saturating_add(ev.output_tokens);
@@ -484,15 +601,8 @@ impl UsageLedger {
             });
         }
         state.snapshot.apply(&ev);
-        if let Some(jsonl) = &self.jsonl_path
-            && let Ok(line) = serde_json::to_string(&ev)
-            && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(jsonl)
-        {
-            let _ = writeln!(file, "{line}");
-        }
-        if let Some(state_path) = &self.state_path {
-            let _ = write_snapshot(state_path, &state.snapshot);
-        }
+        let new_line = serde_json::to_string(&ev).ok();
+        self.persist_state(&mut state, new_line, true);
     }
 
     pub fn snapshot(&self) -> LedgerSnapshot {
@@ -573,24 +683,38 @@ fn dir_usable(dir: &Path) -> bool {
     fs::create_dir_all(dir).is_ok()
 }
 
+fn replay_jsonl(jsonl_path: &Path) -> Option<LedgerSnapshot> {
+    let text = fs::read_to_string(jsonl_path).ok()?;
+    let mut snap = LedgerSnapshot::default();
+    for line in text.lines() {
+        if let Ok(ev) = serde_json::from_str::<UsageEvent>(line) {
+            snap.apply(&ev);
+        }
+    }
+    Some(snap)
+}
+
 fn load_snapshot(state_path: Option<&Path>, jsonl_path: Option<&Path>) -> LedgerSnapshot {
     if let Some(path) = state_path
         && let Ok(text) = fs::read_to_string(path)
         && let Ok(snap) = serde_json::from_str::<LedgerSnapshot>(&text)
     {
+        // If `usage.jsonl` was appended after `usage-state.json` (for example while
+        // atomic temp-file replacement failed in a read-only directory), replay the
+        // newer JSONL log so `quota` reflects all persisted events.
+        if let Some(jsonl) = jsonl_path
+            && let (Ok(state_meta), Ok(jsonl_meta)) = (fs::metadata(path), fs::metadata(jsonl))
+            && let (Ok(state_mtime), Ok(jsonl_mtime)) =
+                (state_meta.modified(), jsonl_meta.modified())
+            && jsonl_mtime > state_mtime
+            && let Some(replayed) = replay_jsonl(jsonl)
+            && replayed.totals.requests >= snap.totals.requests
+        {
+            return replayed;
+        }
         return snap;
     }
-    let mut snap = LedgerSnapshot::default();
-    if let Some(path) = jsonl_path
-        && let Ok(text) = fs::read_to_string(path)
-    {
-        for line in text.lines() {
-            if let Ok(ev) = serde_json::from_str::<UsageEvent>(line) {
-                snap.apply(&ev);
-            }
-        }
-    }
-    snap
+    jsonl_path.and_then(replay_jsonl).unwrap_or_default()
 }
 
 fn write_snapshot(path: &Path, snap: &LedgerSnapshot) -> io::Result<()> {
@@ -943,5 +1067,84 @@ mod tests {
         assert_eq!(mem.totals.requests, jsonl_count);
         assert_eq!(mem.totals.input_tokens, mem.totals.requests * 10);
         assert_eq!(mem.totals.output_tokens, mem.totals.requests * 5);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_dir_preserves_existing_files_and_recovers_pending_jsonl_and_lock() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = RecordContext {
+            provider: "mock".into(),
+            group: None,
+            agent: "claude".into(),
+            caller: None,
+            model: Some("m".into()),
+            route: "/v1/messages".into(),
+            input_bytes: 64,
+            price: None,
+        };
+
+        // Case 1: Start ledger while directory is already read-only (555), no lock or jsonl yet.
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let ledger = UsageLedger::open(Some(dir.path().to_path_buf()));
+        ledger.record_completion(&ctx, 200, false, 32, Some(10), Some(5));
+        assert_eq!(ledger.snapshot().totals.requests, 1);
+        assert!(!dir.path().join("usage.lock").exists());
+
+        // Restore write permission; next read or record must lazily acquire usage.lock and flush pending JSONL + state.
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        ledger.record_completion(&ctx, 200, false, 32, Some(10), Some(5));
+        assert!(dir.path().join("usage.lock").exists());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("usage.jsonl"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
+        let disk = load_snapshot(
+            Some(&dir.path().join("usage-state.json")),
+            Some(&dir.path().join("usage.jsonl")),
+        );
+        assert_eq!(disk.totals.requests, 2);
+
+        // External reset must now coordinate cleanly through the lazily-acquired lock.
+        reset_ledger_dir(dir.path()).unwrap();
+        ledger.record_completion(&ctx, 200, false, 32, Some(10), Some(5));
+        assert_eq!(ledger.snapshot().totals.requests, 1);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("usage.jsonl"))
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+
+        // Case 2: Existing directory & files become read-only mid-run; no corruption, full recovery on 755.
+        let jsonl_path = dir.path().join("usage.jsonl");
+        let state_path = dir.path().join("usage-state.json");
+        let state_before = fs::read(&state_path).unwrap();
+        let jsonl_before = fs::read(&jsonl_path).unwrap();
+
+        fs::set_permissions(&jsonl_path, fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+
+        ledger.record_completion(&ctx, 200, false, 32, Some(10), Some(5));
+        assert_eq!(fs::read(&state_path).unwrap(), state_before);
+        assert_eq!(fs::read(&jsonl_path).unwrap(), jsonl_before);
+
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&jsonl_path, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        // Even a read (`snapshot()`) heals pending disk writes immediately.
+        let healed = ledger.snapshot();
+        assert_eq!(healed.totals.requests, 2);
+        assert_eq!(fs::read_to_string(&jsonl_path).unwrap().lines().count(), 2);
+        let disk_healed = load_snapshot(Some(&state_path), Some(&jsonl_path));
+        assert_eq!(disk_healed.totals.requests, 2);
     }
 }
