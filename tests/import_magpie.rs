@@ -1243,3 +1243,128 @@ async fn upstream_quota_rejects_oversized_body_with_readable_error() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn openai_chat_sse_clean_eof_without_finish_reason_or_done_counts_as_error_with_zero_tokens()
+{
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    let attempt = Arc::new(AtomicUsize::new(0));
+    let attempt_c = Arc::clone(&attempt);
+
+    let upstream = tokio::spawn(async move {
+        let app = Router::new().fallback(move |_req: Request| {
+            let attempt = Arc::clone(&attempt_c);
+            async move {
+                let n = attempt.fetch_add(1, Ordering::SeqCst) + 1;
+                let stream = async_stream::stream! {
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n"
+                    ));
+                    if n == 1 {
+                        // Clean EOF right after first delta chunk: no finish_reason, no [DONE].
+                        return;
+                    }
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\n"
+                    ));
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":6,\"total_tokens\":20}}\n\n"
+                    ));
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"data: [DONE]\n\n"));
+                };
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from_stream(stream))
+                    .unwrap()
+            }
+        });
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "sse-oai",
+            "--protocol",
+            "openai",
+            "--base-url",
+            &format!("http://{upstream_addr}"),
+            "--api-key",
+            "sk-oai-sse",
+            "--models",
+            "gpt-4o",
+        ],
+        &[],
+    );
+
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--upstream", &format!("http://{upstream_addr}")],
+        &[],
+    )
+    .await;
+    let client = http_client();
+
+    // Attempt 1: clean EOF right after first chunk (no finish_reason, no [DONE]).
+    let resp1 = client
+        .post(gw.url("/v1/chat/completions"))
+        .header("authorization", "Bearer local")
+        .json(&json!({
+            "model": "sse-oai/gpt-4o",
+            "stream": true,
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp1.status(), StatusCode::OK);
+    let _ = resp1.bytes().await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let mid_q: Value =
+        serde_json::from_str(&run_ok(home.path(), &["quota", "--json"], &[])).unwrap();
+    assert_eq!(mid_q["totals"]["requests"], 1, "{mid_q}");
+    assert_eq!(mid_q["totals"]["success"], 0, "{mid_q}");
+    assert_eq!(mid_q["totals"]["errors"], 1, "{mid_q}");
+    assert_eq!(
+        mid_q["totals"]["input_tokens"], 0,
+        "truncated OpenAI chat SSE must not bill estimated input tokens: {mid_q}"
+    );
+    assert_eq!(
+        mid_q["totals"]["output_tokens"], 0,
+        "truncated OpenAI chat SSE must not bill estimated output tokens: {mid_q}"
+    );
+
+    // Attempt 2: complete stream with finish_reason + usage + [DONE].
+    let resp2 = client
+        .post(gw.url("/v1/chat/completions"))
+        .header("authorization", "Bearer local")
+        .json(&json!({
+            "model": "sse-oai/gpt-4o",
+            "stream": true,
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let body2 = resp2.text().await.unwrap();
+    assert!(body2.contains("Hel") && body2.contains("lo") && body2.contains("[DONE]"));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let final_q: Value =
+        serde_json::from_str(&run_ok(home.path(), &["quota", "--json"], &[])).unwrap();
+    assert_eq!(final_q["totals"]["requests"], 2, "{final_q}");
+    assert_eq!(final_q["totals"]["success"], 1, "{final_q}");
+    assert_eq!(final_q["totals"]["errors"], 1, "{final_q}");
+    assert_eq!(final_q["totals"]["input_tokens"], 14, "{final_q}");
+    assert_eq!(final_q["totals"]["output_tokens"], 6, "{final_q}");
+
+    drop(gw);
+    upstream.abort();
+}

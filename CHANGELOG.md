@@ -5,6 +5,23 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-25
+
+### Added
+
+- **Pure-Rust official OAuth subscription accounts (`magpie-rust auth import|status|refresh`, `src/oauth.rs`, `src/import.rs`, `src/lib.rs`)**: Imports official CLI OAuth credentials from Codex (`~/.codex/auth.json`), Claude (`~/.claude/.credentials.json`), Gemini (`~/.gemini/oauth_creds.json`), and original Magpie (`~/.config/magpie/logins.json`) into `0600` `magpie.json` with `--dry-run`, `--overwrite`, and `--json`, strictly redacting tokens, account IDs, and emails from stdout/stderr/status/logs. Performs proactive near-expiry refresh and reactive single-flight `401` refresh behind a per-provider async mutex with atomic `0600` writeback.
+- **Hybrid subscription-first + API Key fallback failover (`src/lib.rs`, `src/registry.rs`)**: Routing groups can place OAuth subscription providers ahead of API Key providers; `429`/quota exhaustion or refresh errors cleanly fail over to the API Key fallback with accurate `x-magpie-provider` attribution and split quota accounting, automatically returning to the subscription account once it recovers.
+- **ChatGPT Codex OAuth backend forwarding (`src/oauth.rs`, `src/lib.rs`, `src/bridge.rs`)**: Shapes `/v1/responses` and cross-protocol Claude Code `/v1/messages` requests for ChatGPT's Codex backend (`Authorization: Bearer`, `ChatGPT-Account-Id`, `OpenAI-Beta`, `originator`), handling both streaming and non-streaming responses.
+- **Install-channel-aware update checks (`src/update.rs`)**: Detects Homebrew, Cargo, install-script, Windows ZIP, and Desktop install channels to print matching upgrade commands without silent updates.
+
+### Fixed
+
+- **Treat truncated OpenAI `/v1/chat/completions` SSE streams as incomplete (`src/sse.rs`, `src/lib.rs`)**: Added `sse::Mode::ChatCompletions` so OpenAI chat SSE streams that close cleanly after partial chunks without a `finish_reason`, `data: [DONE]`, or error event fail with `incomplete_chat_stream` and record `errors += 1` with zero billed/estimated tokens instead of counting as `success` with estimated output tokens.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 32 → 33, `versionName=0.11.0`), `scripts/install.sh`, website, and 8-language READMEs to `0.11.0`.
+
 ## [0.10.1] - 2026-12-25
 
 ### Fixed
