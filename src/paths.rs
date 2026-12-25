@@ -6,6 +6,7 @@ use std::{
 
 /// Extracts the underlying OS error from `tempfile`'s `PathError`-wrapped `io::Error`
 /// so user-facing errors report only the target path and OS error, never `.tmp*` paths.
+#[allow(dead_code)]
 pub(crate) fn strip_temp_path(err: &io::Error) -> io::Error {
     if let Some(code) = err.raw_os_error() {
         return io::Error::from_raw_os_error(code);
