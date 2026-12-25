@@ -693,7 +693,7 @@ pub fn from_anthropic_stream(
         let mut active_tool: Option<(String, String, String)> = None; // (id, name, json_buf)
 
         while let Some(item) = events.next().await {
-            let chunk = match item {
+            let mut chunk = match item {
                 Ok(c) => c,
                 Err(e) => {
                     yield Err(e);
@@ -707,7 +707,7 @@ pub fn from_anthropic_stream(
             if let Some(o) = tokens.output() {
                 output_tokens = o;
             }
-            let Some(v) = sse_data_json(&chunk.bytes) else {
+            let Some(v) = chunk.parsed.take().or_else(|| sse_data_json(&chunk.bytes)) else {
                 continue;
             };
             match v.get("type").and_then(V::as_str) {
@@ -819,6 +819,7 @@ pub fn from_anthropic_stream(
                         bytes: Bytes::from(format!("data: {payload}\n\n")),
                         tokens,
                         completed_response: None,
+                        parsed: None,
                     });
                 }
                 _ => {}
@@ -840,7 +841,7 @@ pub fn from_openai_chat_stream(
             std::collections::BTreeMap::new();
 
         while let Some(item) = events.next().await {
-            let chunk = match item {
+            let mut chunk = match item {
                 Ok(c) => c,
                 Err(e) => {
                     yield Err(e);
@@ -854,7 +855,7 @@ pub fn from_openai_chat_stream(
             if let Some(o) = tokens.output() {
                 output_tokens = o;
             }
-            let Some(v) = sse_data_json(&chunk.bytes) else {
+            let Some(v) = chunk.parsed.take().or_else(|| sse_data_json(&chunk.bytes)) else {
                 continue;
             };
             if let Some(u) = v.get("usage").filter(|x| x.is_object()) {

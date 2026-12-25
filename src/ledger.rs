@@ -11,7 +11,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,10 @@ pub struct LedgerSnapshot {
     pub by_target: BTreeMap<String, Bucket>,
     #[serde(default)]
     pub by_caller: BTreeMap<String, Bucket>,
+    /// Byte length of `usage.jsonl` when this snapshot was persisted, allowing
+    /// O(1) exact staleness detection after a crash even within the same mtime tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) jsonl_bytes: Option<u64>,
 }
 
 impl LedgerSnapshot {
@@ -194,6 +198,10 @@ struct WindowRecord {
 }
 
 const MAX_PENDING_JSONL: usize = 4_096;
+/// Coalesce atomic `usage-state.json` rewrites under burst load while keeping
+/// `usage.jsonl` immediately durable on every event and flushing `usage-state.json`
+/// immediately on first write, post-reset, status/quota reads, and shutdown.
+const STATE_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 
 struct FileLockGuard<'a>(&'a fs::File);
 
@@ -308,6 +316,8 @@ struct LedgerState {
     seen_epoch: u64,
     pending_jsonl: VecDeque<String>,
     state_dirty: bool,
+    last_state_flush: Option<Instant>,
+    jsonl_bytes_on_disk: Option<u64>,
 }
 
 pub struct UsageLedger {
@@ -340,6 +350,10 @@ impl UsageLedger {
         let seen_epoch = read_reset_epoch(epoch_path.as_deref());
         let snapshot = load_snapshot(state_path.as_deref(), jsonl_path.as_deref());
         let window_events = load_window_events(jsonl_path.as_deref());
+        let jsonl_bytes_on_disk = jsonl_path
+            .as_deref()
+            .and_then(|p| fs::metadata(p).ok())
+            .map(|m| m.len());
         drop(_guard);
         Self {
             jsonl_path,
@@ -353,6 +367,8 @@ impl UsageLedger {
                 seen_epoch,
                 pending_jsonl: VecDeque::new(),
                 state_dirty: false,
+                last_state_flush: None,
+                jsonl_bytes_on_disk,
             }),
         }
     }
@@ -364,11 +380,19 @@ impl UsageLedger {
             state.window_events.clear();
             state.pending_jsonl.clear();
             state.state_dirty = false;
+            state.last_state_flush = None;
+            state.jsonl_bytes_on_disk = Some(0);
             state.seen_epoch = disk_epoch;
         }
     }
 
-    fn persist_state(&self, state: &mut LedgerState, new_line: Option<String>, log_errors: bool) {
+    fn persist_state(
+        &self,
+        state: &mut LedgerState,
+        new_line: Option<String>,
+        log_errors: bool,
+        force_state_flush: bool,
+    ) {
         let had_new = new_line.is_some();
         if let Some(jsonl) = &self.jsonl_path {
             if let Some(line) = new_line {
@@ -388,12 +412,17 @@ impl UsageLedger {
                             match file.write_all(&buf).and_then(|()| file.flush()) {
                                 Ok(()) => {
                                     state.pending_jsonl.pop_front();
+                                    if let Some(len) = orig_len {
+                                        state.jsonl_bytes_on_disk =
+                                            Some(len.saturating_add(buf.len() as u64));
+                                    }
                                 }
                                 Err(err) => {
                                     // Roll back any partial write (e.g. ENOSPC crossing a block
                                     // boundary) so `usage.jsonl` never ends with a truncated line.
                                     if let Some(len) = orig_len {
                                         let _ = file.set_len(len);
+                                        state.jsonl_bytes_on_disk = Some(len);
                                     }
                                     state.state_dirty = true;
                                     if log_errors {
@@ -425,12 +454,22 @@ impl UsageLedger {
                 }
             }
         }
+        if had_new {
+            state.state_dirty = true;
+        }
+        let due_for_flush = force_state_flush
+            || state
+                .last_state_flush
+                .is_none_or(|last| last.elapsed() >= STATE_FLUSH_INTERVAL);
         if let Some(state_path) = &self.state_path
-            && (had_new || state.state_dirty)
+            && state.state_dirty
+            && due_for_flush
         {
+            state.snapshot.jsonl_bytes = state.jsonl_bytes_on_disk;
             match write_snapshot(state_path, &state.snapshot) {
                 Ok(()) => {
                     state.state_dirty = false;
+                    state.last_state_flush = Some(Instant::now());
                 }
                 Err(err) => {
                     state.state_dirty = true;
@@ -447,6 +486,14 @@ impl UsageLedger {
         }
     }
 
+    fn sync_epoch_only(&self, state: &mut LedgerState) {
+        let disk_epoch = read_reset_epoch(self.epoch_path.as_deref());
+        if disk_epoch != state.seen_epoch {
+            let _guard = LazyFileLockGuard::acquire(&self.lock_file, self.lock_path.as_deref());
+            self.apply_reset_if_epoch_changed(state);
+        }
+    }
+
     fn sync_for_read(&self, state: &mut LedgerState) {
         let disk_epoch = read_reset_epoch(self.epoch_path.as_deref());
         let needs_flush = !state.pending_jsonl.is_empty() || state.state_dirty;
@@ -454,7 +501,7 @@ impl UsageLedger {
             let _guard = LazyFileLockGuard::acquire(&self.lock_file, self.lock_path.as_deref());
             self.apply_reset_if_epoch_changed(state);
             if !state.pending_jsonl.is_empty() || state.state_dirty {
-                self.persist_state(state, None, false);
+                self.persist_state(state, None, false, true);
             }
         }
     }
@@ -546,7 +593,7 @@ impl UsageLedger {
     /// Returns `(total_tokens, total_requests)` for `<provider>/<model>` (used by `usage` routing).
     pub fn target_usage(&self, provider: &str, model: &str) -> (u64, u64) {
         let mut state = self.state.lock().expect("usage ledger poisoned");
-        self.sync_for_read(&mut state);
+        self.sync_epoch_only(&mut state);
         let key = format!("{provider}/{model}");
         if let Some(b) = state.snapshot.by_target.get(&key) {
             return (b.input_tokens.saturating_add(b.output_tokens), b.requests);
@@ -557,7 +604,7 @@ impl UsageLedger {
     /// Returns total tokens consumed by `provider` since `window_start_ms` (used by `pace` routing).
     pub fn provider_window_usage(&self, provider: &str, window_start_ms: u128) -> u64 {
         let mut state = self.state.lock().expect("usage ledger poisoned");
-        self.sync_for_read(&mut state);
+        self.sync_epoch_only(&mut state);
         state
             .window_events
             .iter()
@@ -568,7 +615,7 @@ impl UsageLedger {
     /// Returns `(total_tokens, total_cost_usd)` consumed by `caller` since `window_start_ms`.
     pub fn caller_window_usage(&self, caller: &str, window_start_ms: u128) -> (u64, f64) {
         let mut state = self.state.lock().expect("usage ledger poisoned");
-        self.sync_for_read(&mut state);
+        self.sync_epoch_only(&mut state);
         let mut tokens = 0u64;
         let mut cost = 0.0f64;
         for e in &state.window_events {
@@ -602,7 +649,7 @@ impl UsageLedger {
         }
         state.snapshot.apply(&ev);
         let new_line = serde_json::to_string(&ev).ok();
-        self.persist_state(&mut state, new_line, true);
+        self.persist_state(&mut state, new_line, true, false);
     }
 
     pub fn snapshot(&self) -> LedgerSnapshot {
@@ -623,6 +670,20 @@ impl UsageLedger {
             "jsonl_path": self.jsonl_path.as_ref().map(|p| p.display().to_string()),
             "state_path": self.state_path.as_ref().map(|p| p.display().to_string()),
         })
+    }
+}
+
+impl Drop for UsageLedger {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock()
+            && (!state.pending_jsonl.is_empty() || state.state_dirty)
+        {
+            let _guard = LazyFileLockGuard::acquire(&self.lock_file, self.lock_path.as_deref());
+            self.apply_reset_if_epoch_changed(&mut state);
+            if !state.pending_jsonl.is_empty() || state.state_dirty {
+                self.persist_state(&mut state, None, false, true);
+            }
+        }
     }
 }
 
@@ -700,18 +761,26 @@ fn load_snapshot(state_path: Option<&Path>, jsonl_path: Option<&Path>) -> Ledger
         && let Ok(text) = fs::read_to_string(path)
         && let Ok(snap) = serde_json::from_str::<LedgerSnapshot>(&text)
     {
-        // If `usage.jsonl` was appended after `usage-state.json` (for example while
-        // atomic temp-file replacement failed in a read-only directory), replay the
-        // newer JSONL log so `quota` reflects all persisted events.
+        // If `usage.jsonl` grew after `usage-state.json` was written (e.g. burst coalescing
+        // interrupted by SIGKILL, or atomic temp-file replacement failed in a read-only dir),
+        // replay `usage.jsonl` so `quota` reflects every persisted event.
         if let Some(jsonl) = jsonl_path
             && let (Ok(state_meta), Ok(jsonl_meta)) = (fs::metadata(path), fs::metadata(jsonl))
-            && let (Ok(state_mtime), Ok(jsonl_mtime)) =
-                (state_meta.modified(), jsonl_meta.modified())
-            && jsonl_mtime > state_mtime
-            && let Some(replayed) = replay_jsonl(jsonl)
-            && replayed.totals.requests >= snap.totals.requests
         {
-            return replayed;
+            let bytes_behind = snap
+                .jsonl_bytes
+                .is_some_and(|recorded| jsonl_meta.len() > recorded);
+            let mtime_newer = state_meta
+                .modified()
+                .ok()
+                .zip(jsonl_meta.modified().ok())
+                .is_some_and(|(sm, jm)| jm > sm);
+            if (bytes_behind || mtime_newer)
+                && let Some(replayed) = replay_jsonl(jsonl)
+                && replayed.totals.requests >= snap.totals.requests
+            {
+                return replayed;
+            }
         }
         return snap;
     }
@@ -1164,5 +1233,47 @@ mod tests {
         assert_eq!(fs::read_to_string(&jsonl_path).unwrap().lines().count(), 2);
         let disk_healed = load_snapshot(Some(&state_path), Some(&jsonl_path));
         assert_eq!(disk_healed.totals.requests, 2);
+    }
+
+    #[test]
+    fn burst_coalescing_recovers_exact_counts_from_jsonl_bytes_and_flushes_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = RecordContext {
+            provider: "anthropic".into(),
+            group: None,
+            agent: "claude".into(),
+            caller: None,
+            model: Some("claude-sonnet-4-6".into()),
+            route: "/v1/messages".into(),
+            input_bytes: 128,
+            price: None,
+        };
+        let state_path = dir.path().join("usage-state.json");
+        let jsonl_path = dir.path().join("usage.jsonl");
+
+        {
+            let ledger = UsageLedger::open(Some(dir.path().to_path_buf()));
+            for _ in 0..50 {
+                ledger.record_completion(&ctx, 200, false, 64, Some(10), Some(5));
+            }
+            // Even before `snapshot()` or `Drop`, `usage.jsonl` has all 50 events and
+            // `load_snapshot` detects the byte-length delta and replays exact counts.
+            assert_eq!(fs::read_to_string(&jsonl_path).unwrap().lines().count(), 50);
+            let crash_recovered = load_snapshot(Some(&state_path), Some(&jsonl_path));
+            assert_eq!(crash_recovered.totals.requests, 50);
+            assert_eq!(crash_recovered.totals.input_tokens, 500);
+            assert_eq!(crash_recovered.totals.output_tokens, 250);
+        }
+
+        // After `Drop`, `usage-state.json` itself must be flushed and up to date.
+        let flushed: LedgerSnapshot =
+            serde_json::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
+        assert_eq!(flushed.totals.requests, 50);
+        assert_eq!(flushed.totals.input_tokens, 500);
+        assert_eq!(flushed.totals.output_tokens, 250);
+        assert_eq!(
+            flushed.jsonl_bytes,
+            Some(fs::metadata(&jsonl_path).unwrap().len())
+        );
     }
 }

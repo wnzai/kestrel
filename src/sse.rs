@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     io,
 };
@@ -387,7 +388,8 @@ fn finish_event(
     report_error: &impl Fn(&'static str),
 ) -> io::Result<Chunk> {
     let event = Bytes::from(std::mem::take(event));
-    let mut data = Vec::new();
+    // Fast path: avoid heap allocation when an SSE event carries a single `data:` line.
+    let mut data: Option<Cow<'_, [u8]>> = None;
     let mut event_name = None;
     let fields = event.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&event);
     for line in fields.split(|byte| matches!(byte, b'\r' | b'\n')) {
@@ -403,15 +405,23 @@ fn finish_event(
                 Err(_) => {}
             }
         } else if let Some(value) = line.strip_prefix(b"data:") {
-            data.extend_from_slice(value.strip_prefix(b" ").unwrap_or(value));
-            data.push(b'\n');
+            let trimmed = value.strip_prefix(b" ").unwrap_or(value);
+            match &mut data {
+                None => data = Some(Cow::Borrowed(trimmed)),
+                Some(existing) => {
+                    let buf = existing.to_mut();
+                    buf.push(b'\n');
+                    buf.extend_from_slice(trimmed);
+                }
+            }
         }
     }
+    let data = data.as_deref().unwrap_or(&[]);
     if mode == Mode::Responses {
         if data.is_empty() {
             return Ok(event.into());
         }
-        let Ok(chunk) = serde_json::from_slice::<Value>(&data) else {
+        let Ok(chunk) = serde_json::from_slice::<Value>(data) else {
             let reason = "invalid_responses_sse";
             report_error(reason);
             return Err(io::Error::other(reason));
@@ -426,17 +436,19 @@ fn finish_event(
         )
         .then(|| chunk.get("response").cloned())
         .flatten();
+        let tokens = Tokens::from_json(&chunk);
         return Ok(Chunk {
             bytes: event,
-            tokens: Tokens::from_json(&chunk),
+            tokens,
             completed_response,
+            parsed: Some(chunk),
         });
     }
     if mode == Mode::Messages {
         if matches!(event_name, Some("message_stop" | "error")) {
             messages.terminated = true;
         }
-        let Ok(chunk) = serde_json::from_slice::<Value>(&data) else {
+        let Ok(chunk) = serde_json::from_slice::<Value>(data) else {
             return Ok(event.into());
         };
         if matches!(
@@ -445,13 +457,15 @@ fn finish_event(
         ) {
             messages.terminated = true;
         }
+        let tokens = Tokens::from_json(&chunk);
         return Ok(Chunk {
             bytes: event,
-            tokens: Tokens::from_json(&chunk),
+            tokens,
             completed_response: None,
+            parsed: Some(chunk),
         });
     }
-    let Ok(chunk) = serde_json::from_slice::<Value>(&data) else {
+    let Ok(chunk) = serde_json::from_slice::<Value>(data) else {
         return Ok(event.into());
     };
     if let Some(choices) = chunk["choices"].as_array() {
@@ -480,10 +494,12 @@ fn finish_event(
             }
         }
     }
+    let tokens = Tokens::from_json(&chunk);
     Ok(Chunk {
         bytes: event,
-        tokens: Tokens::from_json(&chunk),
+        tokens,
         completed_response: None,
+        parsed: Some(chunk),
     })
 }
 

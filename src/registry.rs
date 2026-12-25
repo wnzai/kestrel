@@ -9,7 +9,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -464,7 +464,7 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
 /// Live-reloading registry store used by the running gateway.
 pub struct RegistryStore {
     path: Option<PathBuf>,
-    state: Mutex<(Option<FileStamp>, Registry)>,
+    state: Mutex<(Option<FileStamp>, Arc<Registry>)>,
     rr_counters: Mutex<HashMap<String, u64>>,
 }
 
@@ -476,28 +476,28 @@ impl RegistryStore {
         };
         Ok(Self {
             path,
-            state: Mutex::new((stamp, registry)),
+            state: Mutex::new((stamp, Arc::new(registry))),
             rr_counters: Mutex::new(HashMap::new()),
         })
     }
 
-    pub fn snapshot(&self) -> Registry {
+    pub fn snapshot(&self) -> Arc<Registry> {
         let mut guard = self.state.lock().expect("registry lock poisoned");
         if let Some(path) = &self.path {
             let current_stamp = file_stamp(path);
             if current_stamp != guard.0 {
                 match load_with_stamp(path) {
                     Ok((new_stamp, reg)) => {
-                        *guard = (new_stamp, reg);
+                        *guard = (new_stamp, Arc::new(reg));
                     }
                     Err(_) if current_stamp.is_none() => {
-                        *guard = (None, Registry::default());
+                        *guard = (None, Arc::new(Registry::default()));
                     }
                     Err(_) => {}
                 }
             }
         }
-        guard.1.clone()
+        Arc::clone(&guard.1)
     }
 
     /// Resolves a `group/<name>` or `<provider>/<model>` spec into ordered candidates.
@@ -508,12 +508,24 @@ impl RegistryStore {
 
     /// Resolves a `group/<name>` or `<provider>/<model>` spec into ordered candidates,
     /// using the live usage ledger when the group strategy is `usage` (least-used first).
+    #[cfg(test)]
     pub fn resolve_with_usage(
         &self,
         spec: &str,
         usage: Option<&crate::ledger::UsageLedger>,
     ) -> Result<Option<(Vec<Candidate>, bool)>, &'static str> {
         let reg = self.snapshot();
+        self.resolve_in_registry(&reg, spec, usage)
+    }
+
+    /// Resolves a `group/<name>` or `<provider>/<model>` spec using an already-acquired
+    /// registry snapshot, avoiding duplicate lock acquisition and `stat()` syscalls on the hot path.
+    pub fn resolve_in_registry(
+        &self,
+        reg: &Registry,
+        spec: &str,
+        usage: Option<&crate::ledger::UsageLedger>,
+    ) -> Result<Option<(Vec<Candidate>, bool)>, &'static str> {
         if let Some(group_name) = spec.strip_prefix("group/") {
             let Some(group) = reg.groups.get(group_name) else {
                 return Err("unknown_route_group");
@@ -1654,7 +1666,7 @@ mod tests {
 
         let store = RegistryStore {
             path: None,
-            state: Mutex::new((None, reg)),
+            state: Mutex::new((None, Arc::new(reg))),
             rr_counters: Mutex::new(HashMap::new()),
         };
 
@@ -1782,7 +1794,7 @@ mod tests {
 
         let store = RegistryStore {
             path: None,
-            state: Mutex::new((None, reg)),
+            state: Mutex::new((None, Arc::new(reg))),
             rr_counters: Mutex::new(HashMap::new()),
         };
 
