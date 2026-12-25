@@ -5,6 +5,18 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-25
+
+### Fixed
+
+- **Truncated non-streaming JSON body guard (`src/lib.rs`, `src/bridge.rs`, `src/gemini.rs`, #62)**: Buffered and validated non-streaming 2xx JSON responses across same-protocol (`/v1/messages`, `/v1/chat/completions`, `/v1/responses`) and all cross-protocol bridge routes using a unified validator. Truncated responses closed cleanly with `Connection: close` (no `Content-Length`) or mismatched `Content-Length` now return `502 Bad Gateway` (`invalid_upstream_json` / `upstream_body_error`), record an error with `0` tokens and `$0` cost instead of `success: 1` with estimated tokens, and follow existing failover replay rules (`--failover-on-5xx` / `--shared-idempotency` + `Idempotency-Key` / `GET`/`HEAD`) without replaying succeeded responses.
+- **Failover group HTTP 429 `Retry-After` account cooldowns (`src/observability.rs`, `src/lib.rs`, `src/status.rs`, `src/ledger.rs`, `src/background.rs`, #62)**: Parsed RFC 9110 `Retry-After` headers (delay-seconds and IMF-fixdate / RFC 850 / asctime HTTP-dates, capped at `3600s`) on HTTP 429 responses to cool down and skip rate-limited accounts in failover and multi-key groups until automatic expiry recovery. When all accounts in a group are cooling down, the gateway returns `429 Too Many Requests` immediately with the shortest remaining `Retry-After`, and exposes active cooldowns in `/api/status`, `/api/quota`, `magpie-rust status`, and `magpie-rust quota`.
+- **Prompt cache pricing verification & bridged cache token preservation (`src/pricing.rs`, `src/lib.rs`, `tests/audit_regressions.rs`, #62)**: Verified prompt cache read (`0.1×` Anthropic/DeepSeek/GPT-5) and cache creation (`1.25×` Anthropic) ledger math with unit and end-to-end regression tests, and preserved upstream cache read/write token counts across non-streaming cross-protocol bridge responses.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 34 → 35, `versionName=0.12.1`), `scripts/install.sh`, website, and 8-language READMEs to `0.12.1`.
+
 ## [0.12.0] - 2026-12-25
 
 ### Added
