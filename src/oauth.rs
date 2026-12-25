@@ -1051,8 +1051,7 @@ impl OAuthManager {
             }
         }
         if let Some(path) = self.registry_path.as_deref()
-            && let Ok(text) = fs::read_to_string(path)
-            && let Ok(reg) = serde_json::from_str::<registry::Registry>(&text)
+            && let Ok(reg) = registry::load_from_path(path)
             && let Some(prov) = reg.providers.get(provider_name)
             && let Some(oauth) = &prov.oauth
         {

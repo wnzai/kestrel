@@ -10,7 +10,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -810,8 +810,91 @@ pub fn load_default_upstream() -> Result<Option<String>, String> {
     Ok(reg.primary_provider().map(|p| p.base_url.clone()))
 }
 
-fn load_with_stamp(path: &Path) -> Result<(Option<FileStamp>, Registry), String> {
-    match fs::read_to_string(path) {
+const WINDOWS_FS_MAX_RETRIES: usize = 15;
+
+fn is_transient_windows_fs_error(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::PermissionDenied || matches!(err.raw_os_error(), Some(5 | 32))
+}
+
+fn windows_retry_delay(attempt: usize) -> Duration {
+    // Short bounded backoff: 5, 10, 15, 20, 20, ... ms (~270 ms max across 15 retries).
+    Duration::from_millis((((attempt + 1) as u64) * 5).min(20))
+}
+
+fn target_is_readonly(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.permissions().readonly())
+}
+
+fn retry_persist_loop<T, F>(
+    mut tmp: T,
+    max_retries: usize,
+    should_retry: impl Fn(&io::Error) -> bool,
+    delay_for: impl Fn(usize) -> Duration,
+    mut attempt_persist: F,
+) -> Result<(), io::Error>
+where
+    F: FnMut(T) -> Result<(), (T, io::Error)>,
+{
+    let mut attempt = 0;
+    loop {
+        match attempt_persist(tmp) {
+            Ok(()) => return Ok(()),
+            Err((returned_tmp, err)) => {
+                if attempt < max_retries && should_retry(&err) {
+                    tmp = returned_tmp;
+                    std::thread::sleep(delay_for(attempt));
+                    attempt += 1;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+}
+
+fn retry_read_loop<F>(
+    max_retries: usize,
+    should_retry: impl Fn(&io::Error) -> bool,
+    delay_for: impl Fn(usize) -> Duration,
+    mut attempt_read: F,
+) -> io::Result<String>
+where
+    F: FnMut() -> io::Result<String>,
+{
+    let mut attempt = 0;
+    loop {
+        match attempt_read() {
+            Ok(text) => return Ok(text),
+            Err(err) => {
+                if attempt < max_retries && should_retry(&err) {
+                    std::thread::sleep(delay_for(attempt));
+                    attempt += 1;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+}
+
+/// Best-effort shared lock on `magpie.lock` for concurrent readers.
+/// Never creates files or directories, and silently falls back to an unlocked
+/// read if `magpie.lock` does not exist or the directory is read-only.
+fn try_lock_shared_registry_dir(dir: &Path) -> Option<RegistryLockGuard> {
+    let lock_path = dir.join("magpie.lock");
+    let file = OpenOptions::new().read(true).open(&lock_path).ok()?;
+    fs2::FileExt::lock_shared(&file).ok()?;
+    Some(RegistryLockGuard(file))
+}
+
+fn load_with_stamp_unlocked(path: &Path) -> Result<(Option<FileStamp>, Registry), String> {
+    let read_res = retry_read_loop(
+        WINDOWS_FS_MAX_RETRIES,
+        |err| cfg!(windows) && is_transient_windows_fs_error(err),
+        windows_retry_delay,
+        || fs::read_to_string(path),
+    );
+    match read_res {
         Ok(text) => {
             let stamp = file_stamp(path);
             let reg: Registry = serde_json::from_str(&text).map_err(|e| {
@@ -827,11 +910,20 @@ fn load_with_stamp(path: &Path) -> Result<(Option<FileStamp>, Registry), String>
     }
 }
 
+fn load_with_stamp(path: &Path) -> Result<(Option<FileStamp>, Registry), String> {
+    let _shared = path.parent().and_then(try_lock_shared_registry_dir);
+    load_with_stamp_unlocked(path)
+}
+
+pub fn load_from_path(path: &Path) -> Result<Registry, String> {
+    load_with_stamp(path).map(|(_, reg)| reg)
+}
+
 pub fn load() -> Result<Registry, String> {
     let Some(path) = registry_path() else {
         return Ok(Registry::default());
     };
-    load_with_stamp(&path).map(|(_, reg)| reg)
+    load_from_path(&path)
 }
 
 struct RegistryLockGuard(fs::File);
@@ -842,7 +934,7 @@ impl Drop for RegistryLockGuard {
     }
 }
 
-fn lock_registry_dir(dir: &Path) -> Result<RegistryLockGuard, String> {
+fn lock_registry_dir(dir: &Path, target_path: &Path) -> Result<RegistryLockGuard, String> {
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let lock_path = dir.join("magpie.lock");
     let lock_file = OpenOptions::new()
@@ -851,7 +943,7 @@ fn lock_registry_dir(dir: &Path) -> Result<RegistryLockGuard, String> {
         .read(true)
         .write(true)
         .open(&lock_path)
-        .map_err(|e| format!("cannot open lock {}: {e}", lock_path.display()))?;
+        .map_err(|e| format!("cannot write {}: {e}", target_path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -870,8 +962,8 @@ where
     F: FnOnce(&mut Registry) -> Result<(bool, T), String>,
 {
     let dir = path.parent().unwrap_or(Path::new("."));
-    let _guard = lock_registry_dir(dir)?;
-    let (_, mut reg) = load_with_stamp(path)?;
+    let _guard = lock_registry_dir(dir, path)?;
+    let (_, mut reg) = load_with_stamp_unlocked(path)?;
     let (dirty, out) = mutate(&mut reg)?;
     if dirty {
         save_to_path(path, &reg)?;
@@ -896,7 +988,7 @@ pub fn save(reg: &Registry) -> Result<PathBuf, String> {
         "cannot find a config directory: set HOME, XDG_CONFIG_HOME, or MAGPIE_RUST_CONFIG",
     )?;
     let dir = path.parent().unwrap_or(Path::new("."));
-    let _guard = lock_registry_dir(dir)?;
+    let _guard = lock_registry_dir(dir, &path)?;
     save_to_path(&path, reg)
 }
 
@@ -939,13 +1031,18 @@ pub fn save_to_path(path: &Path, reg: &Registry) -> Result<PathBuf, String> {
             crate::paths::strip_temp_path(&e)
         )
     })?;
-    tmp.persist(path).map_err(|e| {
-        format!(
-            "cannot write {}: {}",
-            path.display(),
-            crate::paths::strip_temp_path(&e.error)
-        )
-    })?;
+    retry_persist_loop(
+        tmp,
+        WINDOWS_FS_MAX_RETRIES,
+        |err| cfg!(windows) && is_transient_windows_fs_error(err) && !target_is_readonly(path),
+        windows_retry_delay,
+        |file| {
+            file.persist(path)
+                .map(|_| ())
+                .map_err(|e| (e.file, crate::paths::strip_temp_path(&e.error)))
+        },
+    )
+    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(path.to_path_buf())
 }
 
@@ -2090,5 +2187,203 @@ mod tests {
             "monthly_big"
         };
         assert_eq!(pace_cands[0].provider.name, expected);
+    }
+
+    #[test]
+    fn persist_and_read_retry_recover_from_transient_windows_errors() {
+        let mut persist_calls = 0usize;
+        let res = retry_persist_loop(
+            "temp-payload".to_owned(),
+            WINDOWS_FS_MAX_RETRIES,
+            is_transient_windows_fs_error,
+            |_| Duration::from_millis(0),
+            |payload| {
+                assert_eq!(payload, "temp-payload");
+                persist_calls += 1;
+                match persist_calls {
+                    1 => Err((
+                        payload,
+                        io::Error::new(io::ErrorKind::PermissionDenied, "busy"),
+                    )),
+                    2 => Err((payload, io::Error::from_raw_os_error(5))),
+                    3 => Err((payload, io::Error::from_raw_os_error(32))),
+                    _ => Ok(()),
+                }
+            },
+        );
+        assert!(
+            res.is_ok(),
+            "transient persist errors should recover: {res:?}"
+        );
+        assert_eq!(persist_calls, 4);
+
+        let mut read_calls = 0usize;
+        let read_res = retry_read_loop(
+            WINDOWS_FS_MAX_RETRIES,
+            is_transient_windows_fs_error,
+            |_| Duration::from_millis(0),
+            || {
+                read_calls += 1;
+                match read_calls {
+                    1 => Err(io::Error::from_raw_os_error(5)),
+                    2 => Err(io::Error::from_raw_os_error(32)),
+                    _ => Ok("{\"schema_version\":1}".to_owned()),
+                }
+            },
+        );
+        assert_eq!(read_res.unwrap(), "{\"schema_version\":1}");
+        assert_eq!(read_calls, 3);
+    }
+
+    #[test]
+    fn persist_retry_short_circuits_on_non_transient_or_readonly_and_bounds_retries() {
+        // Non-transient error fails immediately on attempt 1.
+        let mut non_transient_calls = 0usize;
+        let err = retry_persist_loop(
+            (),
+            WINDOWS_FS_MAX_RETRIES,
+            is_transient_windows_fs_error,
+            |_| Duration::from_millis(0),
+            |t| {
+                non_transient_calls += 1;
+                Err((t, io::Error::new(io::ErrorKind::NotFound, "missing")))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(non_transient_calls, 1);
+
+        // Read-only target file short-circuits retry immediately (zero retries).
+        let dir = tempfile::tempdir().unwrap();
+        let ro_file = dir.path().join("magpie.json");
+        fs::write(&ro_file, "{}\n").unwrap();
+        let mut perms = fs::metadata(&ro_file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_file, perms).unwrap();
+        assert!(target_is_readonly(&ro_file));
+
+        let mut ro_calls = 0usize;
+        let err = retry_persist_loop(
+            (),
+            WINDOWS_FS_MAX_RETRIES,
+            |e| is_transient_windows_fs_error(e) && !target_is_readonly(&ro_file),
+            |_| Duration::from_millis(0),
+            |t| {
+                ro_calls += 1;
+                Err((t, io::Error::from_raw_os_error(5)))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(5));
+        assert_eq!(ro_calls, 1);
+
+        // Restore write permission so TempDir cleanup succeeds on Windows.
+        #[allow(clippy::permissions_set_readonly_false)]
+        {
+            let mut rw = fs::metadata(&ro_file).unwrap().permissions();
+            rw.set_readonly(false);
+            fs::set_permissions(&ro_file, rw).unwrap();
+        }
+
+        // Persistent transient errors stop after exactly max_retries + 1 attempts.
+        let mut exhaust_calls = 0usize;
+        let err = retry_persist_loop(
+            (),
+            3,
+            is_transient_windows_fs_error,
+            |_| Duration::from_millis(0),
+            |t| {
+                exhaust_calls += 1;
+                Err((t, io::Error::from_raw_os_error(32)))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(32));
+        assert_eq!(exhaust_calls, 4);
+    }
+
+    #[test]
+    fn shared_lock_reads_succeed_in_readonly_dir_and_under_concurrent_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("magpie.json");
+
+        // Concurrent readers (RegistryStore::snapshot + load_from_path) and writers (update_at)
+        // never deadlock and preserve every update.
+        save_to_path(&path, &Registry::default()).unwrap();
+        let store = Arc::new(RegistryStore::open(Some(path.clone())).unwrap());
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let reader_store = Arc::clone(&store);
+        let reader_path = path.clone();
+        let reader_stop = Arc::clone(&stop);
+        let reader = std::thread::spawn(move || {
+            let mut reads = 0usize;
+            while !reader_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = reader_store.snapshot();
+                let _ = load_from_path(&reader_path).unwrap();
+                reads += 1;
+            }
+            reads
+        });
+
+        for i in 0..16 {
+            update_at(&path, |reg| {
+                reg.providers.insert(
+                    format!("p-{i}"),
+                    Provider {
+                        name: format!("p-{i}"),
+                        protocol: Protocol::Openai,
+                        base_url: "http://127.0.0.1:19999".into(),
+                        auth: AuthMode::ApiKey,
+                        api_key: Some(format!("sk-{i}")),
+                        api_keys: Vec::new(),
+                        api_key_env: None,
+                        oauth: None,
+                        models: vec!["m".into()],
+                        priority: 100,
+                        weight: 1,
+                        enabled: true,
+                        quota_limit: None,
+                        quota_reset: None,
+                        quota_groups: Vec::new(),
+                    },
+                );
+                Ok((true, ()))
+            })
+            .unwrap();
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let reads = reader.join().unwrap();
+        assert!(reads > 0);
+        assert_eq!(store.snapshot().providers.len(), 16);
+
+        // Read-only directory without magpie.lock remains readable without creating lock files.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ro_dir = dir.path().join("ro-no-lock");
+            fs::create_dir_all(&ro_dir).unwrap();
+            let ro_path = ro_dir.join("magpie.json");
+            save_to_path(&ro_path, &Registry::default()).unwrap();
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+            assert!(load_from_path(&ro_path).is_ok());
+            assert!(!ro_dir.join("magpie.lock").exists());
+            let write_err = update_at(&ro_path, |reg| {
+                reg.privacy_enabled = true;
+                Ok((true, ()))
+            })
+            .unwrap_err();
+            let expected_prefix = format!("cannot write {}: ", ro_path.display());
+            let suffix = write_err
+                .strip_prefix(&expected_prefix)
+                .unwrap_or_else(|| panic!("unexpected read-only error: {write_err}"));
+            assert!(
+                !suffix.contains(".tmp") && !suffix.contains("at path"),
+                "leaked temp path in error suffix: {write_err}"
+            );
+
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 }
