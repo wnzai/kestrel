@@ -3285,3 +3285,227 @@ async fn slow_upstream_header_timeout_returns_readable_504_without_replay() {
     slow_srv.abort();
     backup_srv.abort();
 }
+
+#[tokio::test]
+async fn quota_reset_while_gateway_running_clears_memory_and_survives_concurrent_traffic() {
+    use axum::routing::post;
+
+    // Include Chinese characters and spaces in HOME to cover non-ASCII lock/epoch paths.
+    let base_tmp = tempfile::Builder::new()
+        .prefix("测试 quota 重置 ")
+        .tempdir()
+        .unwrap();
+    let home = base_tmp.path();
+
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_url = format!("http://{}", upstream_listener.local_addr().unwrap());
+    let upstream_srv = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/messages",
+            post(|Json(body): Json<Value>| async move {
+                let model = body["model"].as_str().unwrap_or("m");
+                if model == "fail-model" {
+                    return (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        Json(json!({"type": "error", "error": {"type": "invalid_request_error", "message": "boom"}})),
+                    )
+                        .into_response();
+                }
+                Json(json!({
+                    "id": "msg_ok",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": model,
+                    "content": [{"type": "text", "text": "ok"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 10, "output_tokens": 5}
+                }))
+                .into_response()
+            }),
+        );
+        axum::serve(upstream_listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home,
+        &[
+            "provider",
+            "add",
+            "m1",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &upstream_url,
+            "--api-key",
+            "sk-m1",
+            "--models",
+            "fail-model,ok-model,phase1,phase2",
+        ],
+        &[],
+    );
+
+    let gw = RunningGateway::start(home, &["--duplicate-window-ms", "0"], &[]).await;
+    let client = http_client();
+
+    // Part 1: exact reproduction — 2 failing requests -> quota --reset -> 1 succeeding request.
+    for _ in 0..2 {
+        let resp = client
+            .post(gw.url("/v1/messages"))
+            .header("anthropic-version", "2023-06-01")
+            .header("x-api-key", "local")
+            .json(&json!({"model": "m1/fail-model", "max_tokens": 8, "messages": [{"role": "user", "content": "err"}]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let q_before: Value = serde_json::from_str(&run_ok(home, &["quota", "--json"], &[])).unwrap();
+    assert_eq!(q_before["totals"]["requests"], 2, "{q_before}");
+    assert_eq!(q_before["totals"]["errors"], 2, "{q_before}");
+
+    let reset_out = run_ok(home, &["quota", "--reset"], &[]);
+    assert!(
+        reset_out.contains("Cleared local usage ledger."),
+        "{reset_out}"
+    );
+
+    // Immediately after reset (before any new request), both quota --json and /api/status are empty.
+    let q_empty: Value = serde_json::from_str(&run_ok(home, &["quota", "--json"], &[])).unwrap();
+    assert_eq!(q_empty["totals"]["requests"], 0, "{q_empty}");
+    let status_empty: Value = client
+        .get(gw.url("/api/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        status_empty["usage_ledger"]["totals"]["requests"], 0,
+        "{status_empty}"
+    );
+
+    // Send 1 new request: ledger must have ONLY this 1 request (no resurrection of old 2 errors).
+    let resp_after = client
+        .post(gw.url("/v1/messages"))
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", "local")
+        .json(&json!({"model": "m1/ok-model", "max_tokens": 8, "messages": [{"role": "user", "content": "ok"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp_after.status(), 200);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let q_after: Value = serde_json::from_str(&run_ok(home, &["quota", "--json"], &[])).unwrap();
+    assert_eq!(q_after["totals"]["requests"], 1, "{q_after}");
+    assert_eq!(q_after["totals"]["success"], 1, "{q_after}");
+    assert_eq!(q_after["totals"]["errors"], 0, "{q_after}");
+    assert_eq!(q_after["totals"]["input_tokens"], 10, "{q_after}");
+    assert_eq!(q_after["totals"]["output_tokens"], 5, "{q_after}");
+    let jsonl_path = q_after["jsonl_path"].as_str().unwrap();
+    assert_eq!(
+        fs::read_to_string(jsonl_path).unwrap().lines().count(),
+        1,
+        "usage.jsonl must contain only the single post-reset event"
+    );
+
+    // Part 2: concurrent requests interleaved with quota --reset, followed by post-reset requests.
+    let mut handles = Vec::new();
+    for i in 0..40 {
+        let c = client.clone();
+        let url = gw.url("/v1/messages");
+        handles.push(tokio::spawn(async move {
+            let r = c
+                .post(url)
+                .header("anthropic-version", "2023-06-01")
+                .header("x-api-key", "local")
+                .json(&json!({"model": "m1/phase1", "max_tokens": 8, "messages": [{"role": "user", "content": format!("c-{i}")}]}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 200);
+            let _ = r.bytes().await.unwrap();
+        }));
+    }
+    let home_reset = home.to_path_buf();
+    let reset_task = tokio::task::spawn_blocking(move || {
+        for _ in 0..3 {
+            run_ok(&home_reset, &["quota", "--reset"], &[]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    for h in handles {
+        h.await.unwrap();
+    }
+    reset_task.await.unwrap();
+
+    // Send 10 cleanly-separated post-reset requests (`phase2`); none may be lost or double-counted.
+    let mut post_handles = Vec::new();
+    for i in 0..10 {
+        let c = client.clone();
+        let url = gw.url("/v1/messages");
+        post_handles.push(tokio::spawn(async move {
+            let r = c
+                .post(url)
+                .header("anthropic-version", "2023-06-01")
+                .header("x-api-key", "local")
+                .json(&json!({"model": "m1/phase2", "max_tokens": 8, "messages": [{"role": "user", "content": format!("p2-{i}")}]}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 200);
+            let _ = r.bytes().await.unwrap();
+        }));
+    }
+    for h in post_handles {
+        h.await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let q_conc: Value = serde_json::from_str(&run_ok(home, &["quota", "--json"], &[])).unwrap();
+    let status_conc: Value = client
+        .get(gw.url("/api/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let total_reqs = q_conc["totals"]["requests"].as_u64().unwrap();
+    let p1_reqs = q_conc["by_target"]["m1/phase1"]["requests"]
+        .as_u64()
+        .unwrap_or(0);
+    let p2_reqs = q_conc["by_target"]["m1/phase2"]["requests"]
+        .as_u64()
+        .unwrap_or(0);
+    let jsonl_lines = fs::read_to_string(jsonl_path).unwrap().lines().count() as u64;
+
+    assert_eq!(
+        p2_reqs, 10,
+        "all 10 post-reset requests must be counted exactly once: {q_conc}"
+    );
+    assert!(
+        p1_reqs <= 40,
+        "phase1 count cannot exceed sent requests: {q_conc}"
+    );
+    assert_eq!(
+        total_reqs,
+        p1_reqs + p2_reqs,
+        "totals must match phase1 + phase2: {q_conc}"
+    );
+    assert_eq!(
+        total_reqs, jsonl_lines,
+        "usage-state.json must match usage.jsonl line count"
+    );
+    assert_eq!(
+        status_conc["usage_ledger"]["totals"]["requests"].as_u64(),
+        Some(total_reqs),
+        "/api/status must match quota --json"
+    );
+    assert_eq!(q_conc["totals"]["input_tokens"], total_reqs * 10);
+    assert_eq!(q_conc["totals"]["output_tokens"], total_reqs * 5);
+
+    upstream_srv.abort();
+}

@@ -5,6 +5,16 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-25
+
+### Fixed
+
+- **Synchronize `magpie-rust quota --reset` with a running gateway (`src/ledger.rs`)**: `quota --reset` now acquires an exclusive `usage.lock`, bumps an atomic `usage-reset.epoch` file, and removes `usage.jsonl` / `usage-state.json`. The running gateway checks the epoch under the same lock before recording events or serving `/api/status` and quota queries, clearing its in-memory ledger and rolling window events so stale pre-reset counts are never resurrected and concurrent requests around a reset are never lost or double-counted.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 26 → 27, `versionName=0.9.10`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.10`.
+
 ## [0.9.9] - 2026-12-25
 
 ### Fixed
