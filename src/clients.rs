@@ -240,13 +240,30 @@ fn patch(
             return Ok(installed.into_bytes());
         }
         if let Some(m) = target {
-            doc["model"] = toml_edit::value(m);
+            if !m.ends_with("/*") {
+                doc["model"] = toml_edit::value(m);
+            }
             doc["model_provider"] = toml_edit::value("magpie-rust");
-            doc["model_providers"]["magpie-rust"]["name"] = toml_edit::value("Magpie-Rust");
-            doc["model_providers"]["magpie-rust"]["base_url"] =
-                toml_edit::value(format!("{base}/v1"));
-            doc["model_providers"]["magpie-rust"]["wire_api"] = toml_edit::value("responses");
-            doc["model_providers"]["magpie-rust"]["requires_openai_auth"] = toml_edit::value(false);
+            if !doc.contains_key("model_providers") {
+                let mut mp = toml_edit::Table::new();
+                mp.set_implicit(true);
+                doc["model_providers"] = toml_edit::Item::Table(mp);
+            }
+            if let Some(mp_table) = doc["model_providers"].as_table_mut() {
+                let mut entry = toml_edit::Table::new();
+                entry["name"] = toml_edit::value("Magpie-Rust");
+                entry["base_url"] = toml_edit::value(format!("{base}/v1"));
+                entry["wire_api"] = toml_edit::value("responses");
+                entry["requires_openai_auth"] = toml_edit::value(false);
+                mp_table.insert("magpie-rust", toml_edit::Item::Table(entry));
+            } else {
+                doc["model_providers"]["magpie-rust"]["name"] = toml_edit::value("Magpie-Rust");
+                doc["model_providers"]["magpie-rust"]["base_url"] =
+                    toml_edit::value(format!("{base}/v1"));
+                doc["model_providers"]["magpie-rust"]["wire_api"] = toml_edit::value("responses");
+                doc["model_providers"]["magpie-rust"]["requires_openai_auth"] =
+                    toml_edit::value(false);
+            }
         } else {
             doc["openai_base_url"] = toml_edit::value(format!("{base}/v1"));
         }
@@ -295,8 +312,8 @@ fn patch(
     let claude_has_cred = doc.get("env").and_then(Value::as_object).is_some_and(|e| {
         e.contains_key("ANTHROPIC_API_KEY") || e.contains_key("ANTHROPIC_AUTH_TOKEN")
     });
-    let mut set = |keys: &[&str], value: Value| -> io::Result<()> {
-        let mut node = &mut doc;
+    fn set_path(doc: &mut Value, keys: &[&str], value: Value) -> io::Result<()> {
+        let mut node = doc;
         for k in keys {
             node = node
                 .as_object_mut()
@@ -306,22 +323,77 @@ fn patch(
         }
         *node = value;
         Ok(())
-    };
+    }
     if name == "claude" {
-        set(&["env", "ANTHROPIC_BASE_URL"], json!(base))?;
+        // Ensure loopback traffic to the local gateway bypasses any shell HTTP_PROXY/HTTPS_PROXY.
+        let merged_no_proxy = |existing: Option<&str>| -> String {
+            let mut entries: Vec<String> = existing
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            for host in ["127.0.0.1", "localhost", "::1"] {
+                if !entries.iter().any(|e| e.eq_ignore_ascii_case(host)) {
+                    entries.push(host.to_owned());
+                }
+            }
+            entries.join(",")
+        };
+        let existing_upper = doc
+            .get("env")
+            .and_then(|e| e.get("NO_PROXY"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let existing_lower = doc
+            .get("env")
+            .and_then(|e| e.get("no_proxy"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        set_path(&mut doc, &["env", "ANTHROPIC_BASE_URL"], json!(base))?;
+        set_path(
+            &mut doc,
+            &["env", "NO_PROXY"],
+            json!(merged_no_proxy(existing_upper.as_deref())),
+        )?;
+        if existing_lower.is_some() {
+            set_path(
+                &mut doc,
+                &["env", "no_proxy"],
+                json!(merged_no_proxy(existing_lower.as_deref())),
+            )?;
+        }
         if let Some(m) = target {
-            set(&["env", "ANTHROPIC_MODEL"], json!(m))?;
-            set(
+            if !m.ends_with("/*") {
+                set_path(&mut doc, &["env", "ANTHROPIC_MODEL"], json!(m))?;
+            }
+            set_path(
+                &mut doc,
                 &["env", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"],
                 json!("1"),
             )?;
+            // When Magpie-Rust injects upstream provider credentials, suppress any
+            // external apiKeyHelper while wired so Claude Code does not fail or hit
+            // auth conflicts; `.magpie-rust.bak` restores apiKeyHelper byte-for-byte on disconnect.
+            if let Some(obj) = doc.as_object_mut() {
+                obj.remove("apiKeyHelper");
+            }
             if !claude_has_cred {
-                set(&["env", "ANTHROPIC_AUTH_TOKEN"], json!("magpie-rust-local"))?;
+                set_path(
+                    &mut doc,
+                    &["env", "ANTHROPIC_AUTH_TOKEN"],
+                    json!("magpie-rust-local"),
+                )?;
             }
             let lower = m.to_ascii_lowercase();
-            let recognized_claude = lower.contains("claude-");
+            let recognized_claude = lower.contains("claude-") || m.ends_with("/*");
             if !recognized_claude {
-                set(&["env", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"], json!("200000"))?;
+                set_path(
+                    &mut doc,
+                    &["env", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
+                    json!("200000"),
+                )?;
                 let behaves_as = if lower.contains("haiku") {
                     "claude-haiku-4-5"
                 } else if lower.contains("sonnet") {
@@ -329,51 +401,75 @@ fn patch(
                 } else {
                     "claude-opus-5-5"
                 };
-                set(
+                let new_option = json!({
+                    "model": m,
+                    "label": m,
+                    "description": "Magpie-Rust gateway route",
+                    "behavesAs": behaves_as,
+                });
+                let mut merged_options = vec![new_option];
+                if let Some(existing) = doc
+                    .get("modelPicker")
+                    .and_then(|mp| mp.get("options"))
+                    .and_then(Value::as_array)
+                {
+                    for item in existing {
+                        if item.get("model").and_then(Value::as_str) != Some(m) {
+                            merged_options.push(item.clone());
+                        }
+                    }
+                }
+                set_path(
+                    &mut doc,
                     &["modelPicker", "options"],
-                    json!([{
-                        "model": m,
-                        "label": m,
-                        "description": "Magpie-Rust gateway route",
-                        "behavesAs": behaves_as,
-                    }]),
+                    Value::Array(merged_options),
                 )?;
             }
         }
     } else if name == "gemini" {
-        set(
+        set_path(
+            &mut doc,
             &["security", "auth", "selectedType"],
             json!("gemini-api-key"),
         )?;
         if let Some(m) = target {
-            set(&["model", "name"], json!(m))?;
+            set_path(&mut doc, &["model", "name"], json!(m))?;
         }
     } else {
         for provider in ["openai", "anthropic"] {
-            set(
+            set_path(
+                &mut doc,
                 &["provider", provider, "options", "baseURL"],
                 json!(format!("{base}/v1")),
             )?;
         }
         if let Some(m) = target {
-            set(
+            set_path(
+                &mut doc,
                 &["provider", "magpie-rust", "npm"],
                 json!("@ai-sdk/openai-compatible"),
             )?;
-            set(&["provider", "magpie-rust", "name"], json!("Magpie-Rust"))?;
-            set(
+            set_path(
+                &mut doc,
+                &["provider", "magpie-rust", "name"],
+                json!("Magpie-Rust"),
+            )?;
+            set_path(
+                &mut doc,
                 &["provider", "magpie-rust", "options", "baseURL"],
                 json!(format!("{base}/v1")),
             )?;
-            set(
+            set_path(
+                &mut doc,
                 &["provider", "magpie-rust", "options", "apiKey"],
                 json!("magpie-rust-local"),
             )?;
-            set(
+            set_path(
+                &mut doc,
                 &["provider", "magpie-rust", "models", m],
                 json!({ "name": m }),
             )?;
-            set(&["model"], json!(format!("magpie-rust/{m}")))?;
+            set_path(&mut doc, &["model"], json!(format!("magpie-rust/{m}")))?;
         }
     }
     Ok(serde_json::to_vec_pretty(&doc)?)

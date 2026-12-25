@@ -114,6 +114,39 @@ impl QuotaReset {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaGroup {
+    pub name: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+}
+
+impl QuotaGroup {
+    /// Safe redacted JSON view (never leaks raw header values).
+    pub fn public_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "url": self.url,
+            "used": self.used,
+            "limit": self.limit,
+            "remaining": self.remaining,
+            "unit": self.unit,
+            "method": self.method.as_deref().unwrap_or("GET"),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Provider {
     pub name: String,
@@ -123,6 +156,8 @@ pub struct Provider {
     pub auth: AuthMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub api_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
     #[serde(default)]
@@ -139,28 +174,92 @@ pub struct Provider {
     /// Reset cadence for `quota_limit` (`daily`, `weekly`, or `monthly`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_reset: Option<QuotaReset>,
+    /// Optional upstream quota/balance probes (e.g. imported from original Magpie `quotaGroups`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quota_groups: Vec<QuotaGroup>,
+}
+
+fn resolve_key_spec(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(env_ref) = trimmed
+        .strip_prefix("env:")
+        .or_else(|| trimmed.strip_prefix('$'))
+    {
+        let env_ref = env_ref.trim();
+        if env_ref.is_empty() {
+            return None;
+        }
+        return std::env::var(env_ref)
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+    }
+    Some(trimmed.to_owned())
 }
 
 impl Provider {
-    /// Resolves the runtime API key: environment reference takes priority over inline key.
-    /// Passthrough providers never supply a stored key (they forward the client's header on same-protocol routes).
-    pub fn resolve_api_key(&self) -> Option<String> {
+    /// Resolves all configured runtime API keys in deterministic failover order
+    /// (deduplicated): `api_key_env`, `api_key`, then each entry in `api_keys`.
+    /// Passthrough providers never supply stored keys.
+    pub fn resolve_api_keys(&self) -> Vec<String> {
         if self.auth == AuthMode::Passthrough {
-            return None;
+            return Vec::new();
         }
+        let mut out = Vec::new();
+        let mut push_unique = |val: String| {
+            if !val.is_empty() && !out.iter().any(|existing| existing == &val) {
+                out.push(val);
+            }
+        };
         if let Some(env_name) = self.api_key_env.as_deref().filter(|s| !s.is_empty())
             && let Ok(val) = std::env::var(env_name)
         {
             let trimmed = val.trim();
             if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
+                push_unique(trimmed.to_owned());
             }
         }
-        self.api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+        if let Some(val) = self.api_key.as_deref().and_then(resolve_key_spec) {
+            push_unique(val);
+        }
+        for extra in &self.api_keys {
+            if let Some(val) = resolve_key_spec(extra) {
+                push_unique(val);
+            }
+        }
+        out
+    }
+
+    /// Resolves the primary runtime API key (first entry of `resolve_api_keys`).
+    pub fn resolve_api_key(&self) -> Option<String> {
+        self.resolve_api_keys().into_iter().next()
+    }
+
+    /// Count of configured (non-empty) key entries without exposing values.
+    pub fn configured_key_count(&self) -> usize {
+        if self.auth == AuthMode::Passthrough {
+            return 0;
+        }
+        let mut seen = Vec::new();
+        let mut push = |raw: &str| {
+            let t = raw.trim();
+            if !t.is_empty() && !seen.iter().any(|s| s == t) {
+                seen.push(t.to_owned());
+            }
+        };
+        if let Some(env_name) = self.api_key_env.as_deref().filter(|s| !s.trim().is_empty()) {
+            push(&format!("env:{}", env_name.trim()));
+        }
+        if let Some(k) = self.api_key.as_deref() {
+            push(k);
+        }
+        for k in &self.api_keys {
+            push(k);
+        }
+        seen.len()
     }
 
     pub fn parsed_url(&self) -> Option<Url> {
@@ -182,15 +281,17 @@ impl Provider {
 
     /// Safe redacted JSON view (never leaks raw API keys).
     pub fn public_json(&self) -> Value {
+        let resolved_keys = self.resolve_api_keys();
+        let has_inline = self
+            .api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty())
+            || self.api_keys.iter().any(|k| !k.trim().is_empty());
         let source = if self.auth == AuthMode::Passthrough {
             "passthrough".to_owned()
         } else if let Some(env_name) = &self.api_key_env {
             format!("env:{env_name}")
-        } else if self
-            .api_key
-            .as_deref()
-            .is_some_and(|k| !k.trim().is_empty())
-        {
+        } else if has_inline {
             "inline".to_owned()
         } else {
             "none".to_owned()
@@ -204,11 +305,13 @@ impl Provider {
             "priority": self.priority,
             "weight": self.weight,
             "enabled": self.enabled,
-            "api_key_configured": self.resolve_api_key().is_some(),
+            "api_key_configured": !resolved_keys.is_empty(),
+            "api_key_count": resolved_keys.len().max(self.configured_key_count()),
             "api_key_source": source,
             "api_key_env": self.api_key_env,
             "quota_limit": self.quota_limit,
             "quota_reset": self.quota_reset.map(QuotaReset::as_str),
+            "quota_groups": self.quota_groups.iter().map(QuotaGroup::public_json).collect::<Vec<_>>(),
         })
     }
 }
@@ -905,7 +1008,7 @@ fn now_ms() -> u128 {
 #[derive(Subcommand)]
 pub enum ProviderCmd {
     /// Add or update a named provider account/endpoint.
-    Add(ProviderAddArgs),
+    Add(Box<ProviderAddArgs>),
     /// List configured providers (API keys are always redacted).
     List {
         #[arg(long)]
@@ -937,6 +1040,9 @@ pub struct ProviderAddArgs {
     /// API key literal, or env reference like `env:ANTHROPIC_API_KEY` / `$ANTHROPIC_API_KEY`.
     #[arg(long)]
     pub api_key: Option<String>,
+    /// Comma-separated additional API keys (or `env:VAR` refs) for automatic multi-key failover (429/401/403).
+    #[arg(long, value_delimiter = ',')]
+    pub api_keys: Vec<String>,
     /// Environment variable holding this provider's API key (preferred over inline keys).
     #[arg(long)]
     pub api_key_env: Option<String>,
@@ -1045,6 +1151,7 @@ pub struct SaveShortcutArgs {
 pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
     match cmd {
         ProviderCmd::Add(args) => {
+            let args = *args;
             validate_name("provider", &args.name)?;
             let preset_defaults = preset(&args.name);
             let protocol = args
@@ -1083,9 +1190,30 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                     api_key = Some(raw_key.to_owned());
                 }
             }
-            if args.auth == AuthMode::Passthrough && (api_key.is_some() || api_key_env.is_some()) {
+            let mut api_keys: Vec<String> = Vec::new();
+            for raw in args.api_keys {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if api_key.as_deref() == Some(trimmed) || api_keys.iter().any(|k| k == trimmed) {
+                    continue;
+                }
+                if api_key.is_none()
+                    && api_key_env.is_none()
+                    && !trimmed.starts_with("env:")
+                    && !trimmed.starts_with('$')
+                {
+                    api_key = Some(trimmed.to_owned());
+                } else {
+                    api_keys.push(trimmed.to_owned());
+                }
+            }
+            if args.auth == AuthMode::Passthrough
+                && (api_key.is_some() || api_key_env.is_some() || !api_keys.is_empty())
+            {
                 return Err(
-                    "--auth passthrough forwards client headers without storing keys; omit --api-key and --api-key-env"
+                    "--auth passthrough forwards client headers without storing keys; omit --api-key, --api-keys, and --api-key-env"
                         .into(),
                 );
             }
@@ -1096,12 +1224,18 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                 .filter(|m| !m.is_empty())
                 .collect();
             let mut reg = load()?;
+            let existing_quota_groups = reg
+                .providers
+                .get(&args.name)
+                .map(|p| p.quota_groups.clone())
+                .unwrap_or_default();
             let provider = Provider {
                 name: args.name.clone(),
                 protocol,
                 base_url,
                 auth: args.auth,
                 api_key,
+                api_keys,
                 api_key_env,
                 models,
                 priority: args.priority,
@@ -1111,6 +1245,7 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                 quota_reset: args
                     .quota_reset
                     .or_else(|| args.quota_limit.map(|_| QuotaReset::Daily)),
+                quota_groups: existing_quota_groups,
             };
             let summary = provider.public_json();
             reg.providers.insert(args.name.clone(), provider);
@@ -1163,9 +1298,16 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                             .join(",")
                     })
                     .unwrap_or_default();
+                let key_count = p["api_key_count"].as_u64().unwrap_or(0);
+                let count_suffix = if key_count > 1 {
+                    format!(" ({key_count})")
+                } else {
+                    String::new()
+                };
                 let key_state = format!(
-                    "{}{}",
+                    "{}{}{}",
                     p["api_key_source"].as_str().unwrap_or("none"),
+                    count_suffix,
                     if p["api_key_configured"] == true {
                         " ✓"
                     } else {
@@ -1391,6 +1533,7 @@ pub fn bind_agent(
                 base_url: base_url.to_owned(),
                 auth: AuthMode::Passthrough,
                 api_key: None,
+                api_keys: Vec::new(),
                 api_key_env: None,
                 models: Vec::new(),
                 priority: default_priority(),
@@ -1398,6 +1541,7 @@ pub fn bind_agent(
                 enabled: true,
                 quota_limit: None,
                 quota_reset: None,
+                quota_groups: Vec::new(),
             });
         let spec = format!("{prov_name}/*");
         if !no_wire {
@@ -1620,6 +1764,7 @@ mod tests {
                 base_url: "http://127.0.0.1:9001".into(),
                 auth: AuthMode::ApiKey,
                 api_key: Some("k1".into()),
+                api_keys: Vec::new(),
                 api_key_env: None,
                 models: vec!["m1".into()],
                 priority: 10,
@@ -1627,6 +1772,7 @@ mod tests {
                 enabled: true,
                 quota_limit: None,
                 quota_reset: None,
+                quota_groups: Vec::new(),
             },
         );
         reg.providers.insert(
@@ -1637,6 +1783,7 @@ mod tests {
                 base_url: "http://127.0.0.1:9002".into(),
                 auth: AuthMode::ApiKey,
                 api_key: Some("k2".into()),
+                api_keys: Vec::new(),
                 api_key_env: None,
                 models: vec!["m2".into()],
                 priority: 20,
@@ -1644,6 +1791,7 @@ mod tests {
                 enabled: true,
                 quota_limit: None,
                 quota_reset: None,
+                quota_groups: Vec::new(),
             },
         );
         reg.groups.insert(
@@ -1688,6 +1836,7 @@ mod tests {
             base_url: "https://api.openai.com".into(),
             auth: AuthMode::ApiKey,
             api_key: Some("sk-super-secret-value".into()),
+            api_keys: Vec::new(),
             api_key_env: None,
             models: vec!["gpt-5.2".into()],
             priority: 10,
@@ -1695,6 +1844,7 @@ mod tests {
             enabled: true,
             quota_limit: None,
             quota_reset: None,
+            quota_groups: Vec::new(),
         };
         let pub_json = p.public_json();
         assert!(!pub_json.to_string().contains("sk-super-secret-value"));
@@ -1716,6 +1866,7 @@ mod tests {
                 base_url: "http://127.0.0.1:9101".into(),
                 auth: AuthMode::ApiKey,
                 api_key: Some("k1".into()),
+                api_keys: Vec::new(),
                 api_key_env: None,
                 models: vec!["m".into()],
                 priority: 10,
@@ -1723,6 +1874,7 @@ mod tests {
                 enabled: true,
                 quota_limit: Some(150_000),
                 quota_reset: Some(QuotaReset::Monthly),
+                quota_groups: Vec::new(),
             },
         );
         reg.providers.insert(
@@ -1733,6 +1885,7 @@ mod tests {
                 base_url: "http://127.0.0.1:9102".into(),
                 auth: AuthMode::ApiKey,
                 api_key: Some("k2".into()),
+                api_keys: Vec::new(),
                 api_key_env: None,
                 models: vec!["m".into()],
                 priority: 20,
@@ -1740,6 +1893,7 @@ mod tests {
                 enabled: true,
                 quota_limit: Some(100_000),
                 quota_reset: Some(QuotaReset::Daily),
+                quota_groups: Vec::new(),
             },
         );
         reg.groups.insert(

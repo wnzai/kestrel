@@ -466,6 +466,7 @@ pub fn run_with_io(
         base_url: base_url.clone(),
         auth: AuthMode::ApiKey,
         api_key,
+        api_keys: Vec::new(),
         api_key_env: api_key_env.clone(),
         models: vec![model.clone()],
         priority: 100,
@@ -473,6 +474,7 @@ pub fn run_with_io(
         enabled: true,
         quota_limit: None,
         quota_reset: None,
+        quota_groups: Vec::new(),
     };
     reg.providers.insert(provider_name.clone(), provider);
     let primary_spec = format!("{provider_name}/{model}");

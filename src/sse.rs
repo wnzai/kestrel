@@ -418,7 +418,7 @@ fn finish_event(
     }
     let data = data.as_deref().unwrap_or(&[]);
     if mode == Mode::Responses {
-        if data.is_empty() {
+        if data.is_empty() || (responses.terminated && data == b"[DONE]") {
             return Ok(event.into());
         }
         let Ok(chunk) = serde_json::from_slice::<Value>(data) else {

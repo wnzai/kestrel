@@ -826,7 +826,7 @@ fn now_ms() -> u128 {
     crate::share::now_unix_ms()
 }
 
-pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
+pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(), String> {
     let reg = crate::registry::load()?;
     let dir = ledger_dir();
     let jsonl = dir.as_ref().map(|d| d.join("usage.jsonl"));
@@ -838,6 +838,11 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
         println!("Cleared local usage ledger.");
         return Ok(());
     }
+    let upstream_quotas = if query_upstream {
+        crate::upstream_quota::fetch_all(&reg)
+    } else {
+        Vec::new()
+    };
     // Querying `/api/status` first lets a running gateway for this config dir
     // flush any disk-full buffered events and provide its live in-memory snapshot.
     let live_status = query_live_status();
@@ -881,6 +886,7 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
             "by_agent": snap.by_agent,
             "by_target": snap.by_target,
             "by_caller": snap.by_caller,
+            "upstream_quotas": upstream_quotas,
             "privacy": privacy_json,
             "jsonl_path": jsonl.as_ref().map(|p| p.display().to_string()),
             "state_path": state.as_ref().map(|p| p.display().to_string()),
@@ -980,6 +986,36 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
                 .map(|(k, v)| (k.as_str(), v))
                 .collect(),
         );
+    }
+    if !upstream_quotas.is_empty() {
+        println!();
+        println!("Upstream Quotas:");
+        println!(
+            "  {:<20} {:<18} {:>12} {:>12} {:>12} {:>7} STATUS",
+            "PROVIDER", "GROUP", "USED", "LIMIT", "REMAINING", "PCT"
+        );
+        for q in &upstream_quotas {
+            let unit = q.unit.as_deref();
+            let used = crate::upstream_quota::format_amount(q.used, unit);
+            let limit = crate::upstream_quota::format_amount(q.limit, unit);
+            let rem = crate::upstream_quota::format_amount(q.remaining, unit);
+            let pct = q
+                .used_percent
+                .map(|p| format!("{p:.1}%"))
+                .unwrap_or_else(|| "-".to_owned());
+            let status = if q.ok {
+                "ok".to_owned()
+            } else {
+                format!(
+                    "unavailable ({})",
+                    q.error.as_deref().unwrap_or("unknown error")
+                )
+            };
+            println!(
+                "  {:<20} {:<18} {:>12} {:>12} {:>12} {:>7} {}",
+                q.provider, q.group, used, limit, rem, pct, status
+            );
+        }
     }
     println!();
     let priv_enabled = privacy_json["enabled"].as_bool().unwrap_or(false);
