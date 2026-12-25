@@ -3509,3 +3509,180 @@ async fn quota_reset_while_gateway_running_clears_memory_and_survives_concurrent
 
     upstream_srv.abort();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn read_only_config_dir_forwards_logs_readable_error_and_recovers_after_chmod() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let cfg_dir = home.join(".config").join("magpie-rust");
+
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let app = Router::new().fallback(|_req: Request| async move {
+        (
+            StatusCode::OK,
+            Json(json!({
+                "id": "msg_ro",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-opus-5-5",
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 12, "output_tokens": 4}
+            })),
+        )
+            .into_response()
+    });
+    let upstream_srv = tokio::spawn(async move {
+        axum::serve(upstream_listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home,
+        &[
+            "provider",
+            "add",
+            "ro-p",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &format!("http://{upstream_addr}"),
+            "--api-key-env",
+            "RO_TEST_KEY",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(home, &["claude", "ro-p/claude-opus-5-5"], &[]);
+
+    let magpie_json_path = cfg_dir.join("magpie.json");
+    let magpie_json_before = fs::read(&magpie_json_path).unwrap();
+
+    // Start gateway while config directory is read-only (555), before usage.jsonl/usage.lock exist.
+    fs::set_permissions(&cfg_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let mut gw = RunningGateway::start(
+        home,
+        &["--duplicate-window-ms", "0"],
+        &[("RO_TEST_KEY", "sk-ro-test-key")],
+    )
+    .await;
+    let client = reqwest::Client::new();
+
+    // Request 1 while directory is chmod 555: must still forward HTTP 200 and emit a readable ledger write warning.
+    let resp1 = client
+        .post(gw.url("/v1/messages"))
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", "local")
+        .json(&json!({"model": "claude-opus-5-5", "max_tokens": 8, "messages": [{"role": "user", "content": "ro-1"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp1.status(), 200);
+    let _ = resp1.bytes().await.unwrap();
+
+    let mut saw_ledger_warn = false;
+    for _ in 0..10 {
+        if let Ok(Ok(Some(line))) =
+            timeout(Duration::from_millis(250), gw._events.next_line()).await
+        {
+            if let Ok(v) = serde_json::from_str::<Value>(&line)
+                && v["event"] == "usage_ledger_write_failed"
+            {
+                saw_ledger_warn = true;
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    assert!(
+        saw_ledger_warn,
+        "expected structured usage_ledger_write_failed event on stderr under chmod 555"
+    );
+
+    // CLI write while directory is 555 must return a readable error referencing magpie.json and preserve it byte-for-byte.
+    let add_ro = run_bin(
+        magpie_bin(),
+        home,
+        &[
+            "provider",
+            "add",
+            "blocked-p",
+            "--base-url",
+            "http://127.0.0.1:9",
+        ],
+        &[],
+    );
+    assert!(!add_ro.status.success());
+    let add_err = String::from_utf8_lossy(&add_ro.stderr);
+    assert!(
+        add_err.contains("magpie.json"),
+        "expected readable magpie.json path in error, got: {add_err}"
+    );
+    assert_eq!(fs::read(&magpie_json_path).unwrap(), magpie_json_before);
+
+    // Restore write permissions (chmod 755); subsequent request must flush both events cleanly and acquire usage.lock.
+    fs::set_permissions(&cfg_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let resp2 = client
+        .post(gw.url("/v1/messages"))
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", "local")
+        .json(&json!({"model": "claude-opus-5-5", "max_tokens": 8, "messages": [{"role": "user", "content": "rw-2"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), 200);
+    let _ = resp2.bytes().await.unwrap();
+
+    let q_after: Value = serde_json::from_str(&run_ok(home, &["quota", "--json"], &[])).unwrap();
+    let status_after: Value = client
+        .get(gw.url("/api/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let jsonl_lines = fs::read_to_string(cfg_dir.join("usage.jsonl"))
+        .unwrap()
+        .lines()
+        .count() as u64;
+
+    assert!(cfg_dir.join("usage.lock").exists());
+    assert_eq!(q_after["totals"]["requests"], 2);
+    assert_eq!(status_after["usage_ledger"]["totals"]["requests"], 2);
+    assert_eq!(jsonl_lines, 2);
+    assert_eq!(q_after["totals"]["input_tokens"], 24);
+    assert_eq!(q_after["totals"]["output_tokens"], 8);
+    assert_eq!(fs::read(&magpie_json_path).unwrap(), magpie_json_before);
+
+    // Verify live quota --reset works after recovery through the lazily-acquired lock.
+    run_ok(home, &["quota", "--reset"], &[]);
+    let resp3 = client
+        .post(gw.url("/v1/messages"))
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", "local")
+        .json(&json!({"model": "claude-opus-5-5", "max_tokens": 8, "messages": [{"role": "user", "content": "rw-3"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp3.status(), 200);
+    let _ = resp3.bytes().await.unwrap();
+
+    let q_post_reset: Value =
+        serde_json::from_str(&run_ok(home, &["quota", "--json"], &[])).unwrap();
+    let jsonl_post_reset = fs::read_to_string(cfg_dir.join("usage.jsonl"))
+        .unwrap()
+        .lines()
+        .count() as u64;
+    assert_eq!(q_post_reset["totals"]["requests"], 1);
+    assert_eq!(jsonl_post_reset, 1);
+
+    upstream_srv.abort();
+}

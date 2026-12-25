@@ -5,6 +5,16 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.11] - 2026-12-25
+
+### Fixed
+
+- **Recover usage ledger and report readable errors after read-only directory failures (`src/ledger.rs`, `src/registry.rs`)**: When the config/usage directory becomes read-only (`chmod 555`), the gateway now emits structured `usage_ledger_write_failed` diagnostics to stderr instead of silently ignoring write errors, keeps forwarding requests without corrupting existing files, buffers pending `usage.jsonl` lines (bounded at 4,096) and lazily acquires `usage.lock` once write permissions return so `usage.jsonl`, `usage-state.json`, and live `quota --reset` stay consistent. `magpie.json` save failures now explicitly name `magpie.json` in the error message.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 27 → 28, `versionName=0.9.11`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.11`.
+
 ## [0.9.10] - 2026-12-25
 
 ### Fixed
