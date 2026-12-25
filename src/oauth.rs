@@ -10,7 +10,7 @@
 
 use std::{
     collections::HashMap,
-    fs::{self, OpenOptions},
+    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -40,7 +40,11 @@ pub const GEMINI_DEFAULT_TOKEN_URL: &str = "https://oauth2.googleapis.com/token"
 /// Proactive refresh window before JWT expiry (seconds).
 pub const REFRESH_LEEWAY_SECS: u64 = 120;
 
-const REFRESH_TIMEOUT: Duration = Duration::from_secs(15);
+pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Maximum bytes accepted from an OAuth token refresh endpoint (256 KiB).
+/// Prevents unbounded memory allocation or >1 MiB body DoS on refresh.
+pub const MAX_REFRESH_RESPONSE_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
@@ -852,12 +856,14 @@ pub async fn collect_responses_sse_to_json(mut resp: reqwest::Response) -> Optio
 }
 
 /// Extracts the final Responses JSON object from a raw Responses SSE byte buffer.
+///
+/// Requires an explicit terminal Responses SSE event (`response.completed`,
+/// `response.incomplete`, or `response.failed`); truncated streams without a
+/// terminal event return `None` instead of fabricating `"completed"`.
 pub fn extract_completed_response_from_sse(raw: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(raw).ok()?;
     let normalized = text.replace("\r\n", "\n");
     let mut completed: Option<Value> = None;
-    let mut created: Option<Value> = None;
-    let mut delta_text = String::new();
 
     for block in normalized.split("\n\n") {
         let mut data_lines = Vec::new();
@@ -877,46 +883,16 @@ pub fn extract_completed_response_from_sse(raw: &[u8]) -> Option<Vec<u8>> {
         let Ok(ev) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
-        match ev["type"].as_str() {
-            Some("response.created") if ev["response"].is_object() => {
-                created = Some(ev["response"].clone());
-            }
-            Some("response.output_text.delta") => {
-                if let Some(d) = ev["delta"].as_str() {
-                    delta_text.push_str(d);
-                }
-            }
+        if matches!(
+            ev["type"].as_str(),
             Some("response.completed" | "response.incomplete" | "response.failed")
-                if ev["response"].is_object() =>
-            {
-                completed = Some(ev["response"].clone());
-            }
-            _ => {}
+        ) && ev["response"].is_object()
+        {
+            completed = Some(ev["response"].clone());
         }
     }
 
-    if let Some(final_resp) = completed {
-        return serde_json::to_vec(&final_resp).ok();
-    }
-    if let Some(mut base) = created {
-        if let Some(obj) = base.as_object_mut() {
-            obj.insert("status".to_owned(), json!("completed"));
-            if !delta_text.is_empty() {
-                obj.insert(
-                    "output".to_owned(),
-                    json!([{
-                        "type": "message",
-                        "id": "msg_codex_sse",
-                        "role": "assistant",
-                        "status": "completed",
-                        "content": [{"type": "output_text", "text": delta_text}]
-                    }]),
-                );
-            }
-        }
-        return serde_json::to_vec(&base).ok();
-    }
-    None
+    completed.and_then(|final_resp| serde_json::to_vec(&final_resp).ok())
 }
 
 // ---------- Concurrent-safe Pure-Rust OAuth Token Refresh Manager ----------
@@ -961,32 +937,64 @@ impl OAuthManager {
     }
 
     /// Ensures a valid access token before forwarding, refreshing proactively if
-    /// near expiry. Serializes concurrent refreshes per provider.
-    pub async fn ensure_fresh(
+    /// near expiry or missing an access token. Serializes concurrent refreshes per provider.
+    pub async fn ensure_fresh_with_timeout(
         &self,
         client: &reqwest::Client,
         provider_name: &str,
         from_registry: &OAuthConfig,
+        timeout: Duration,
     ) -> Result<OAuthConfig, String> {
         let current = self.current_config(provider_name, from_registry);
         if !current.needs_refresh(now_unix_s()) {
             return Ok(current);
         }
         let stale_token = current.access_token.clone();
-        self.refresh_provider(client, provider_name, &current, stale_token.as_deref())
-            .await
+        self.refresh_provider_inner(
+            client,
+            provider_name,
+            &current,
+            stale_token.as_deref(),
+            false,
+            timeout,
+        )
+        .await
     }
 
     /// Refreshes the OAuth token for `provider_name` under a per-provider async mutex.
     ///
-    /// If another concurrent task already refreshed away from `failed_access_token`,
-    /// returns the already-refreshed credentials without making a duplicate token request.
-    pub async fn refresh_provider(
+    /// If another concurrent task already refreshed away from `failed_access_token`
+    /// (or populated a valid fresh token when `failed_access_token` was `None` and
+    /// `force` is `false`), returns the already-refreshed credentials without making
+    /// a duplicate token request.
+    pub async fn refresh_provider_with_timeout(
         &self,
         client: &reqwest::Client,
         provider_name: &str,
         fallback_cfg: &OAuthConfig,
         failed_access_token: Option<&str>,
+        force: bool,
+        timeout: Duration,
+    ) -> Result<OAuthConfig, String> {
+        self.refresh_provider_inner(
+            client,
+            provider_name,
+            fallback_cfg,
+            failed_access_token,
+            force,
+            timeout,
+        )
+        .await
+    }
+
+    async fn refresh_provider_inner(
+        &self,
+        client: &reqwest::Client,
+        provider_name: &str,
+        fallback_cfg: &OAuthConfig,
+        failed_access_token: Option<&str>,
+        force: bool,
+        timeout: Duration,
     ) -> Result<OAuthConfig, String> {
         let lock = self.provider_lock(provider_name);
         let _guard = lock.lock().await;
@@ -994,15 +1002,19 @@ impl OAuthManager {
         // Double-checked locking: check if another in-flight task already refreshed.
         let latest = self.latest_under_lock(provider_name, fallback_cfg);
         let now_s = now_unix_s();
-        if let Some(failed) = failed_access_token
-            && latest.effective_access_token() != Some(failed)
-            && !latest.needs_refresh(now_s)
-            && latest.effective_access_token().is_some()
-        {
-            return Ok(latest);
+        if !force {
+            let token_usable =
+                latest.effective_access_token().is_some() && !latest.needs_refresh(now_s);
+            let replaced_failed = match failed_access_token {
+                Some(failed) => latest.effective_access_token() != Some(failed),
+                None => true,
+            };
+            if token_usable && replaced_failed {
+                return Ok(latest);
+            }
         }
 
-        let refreshed = execute_token_refresh(client, &latest).await?;
+        let refreshed = execute_token_refresh_with_timeout(client, &latest, timeout).await?;
 
         // Update in-memory cache first so even read-only disks stay working.
         self.cache
@@ -1032,7 +1044,11 @@ impl OAuthManager {
             .get(provider_name)
             .cloned()
         {
-            return cached;
+            let cached_exp = cached.effective_expires_at().unwrap_or(0);
+            let fb_exp = fallback_cfg.effective_expires_at().unwrap_or(0);
+            if cached_exp >= fb_exp && cached.effective_access_token().is_some() {
+                return cached;
+            }
         }
         if let Some(path) = self.registry_path.as_deref()
             && let Ok(text) = fs::read_to_string(path)
@@ -1047,10 +1063,11 @@ impl OAuthManager {
 }
 
 /// Performs a pure-Rust OAuth 2.0 `refresh_token` exchange against `cfg.effective_token_url()`.
-/// Never includes token values in returned error strings.
-pub async fn execute_token_refresh(
+/// Enforces strict timeout and response body size cap; never includes token values in errors.
+pub async fn execute_token_refresh_with_timeout(
     client: &reqwest::Client,
     cfg: &OAuthConfig,
+    timeout: Duration,
 ) -> Result<OAuthConfig, String> {
     let refresh_token = cfg
         .refresh_token
@@ -1077,7 +1094,7 @@ pub async fn execute_token_refresh(
             }
             client
                 .post(&token_url)
-                .timeout(REFRESH_TIMEOUT)
+                .timeout(timeout)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .header(reqwest::header::ACCEPT, "application/json")
                 .body(Value::Object(body).to_string())
@@ -1091,7 +1108,7 @@ pub async fn execute_token_refresh(
             }
             client
                 .post(&token_url)
-                .timeout(REFRESH_TIMEOUT)
+                .timeout(timeout)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .header(reqwest::header::ACCEPT, "application/json")
                 .body(Value::Object(body).to_string())
@@ -1115,7 +1132,7 @@ pub async fn execute_token_refresh(
             let encoded = encode_form_urlencoded(&form);
             client
                 .post(&token_url)
-                .timeout(REFRESH_TIMEOUT)
+                .timeout(timeout)
                 .header(
                     reqwest::header::CONTENT_TYPE,
                     "application/x-www-form-urlencoded",
@@ -1125,19 +1142,56 @@ pub async fn execute_token_refresh(
         }
     };
 
-    let resp = req.send().await.map_err(|_| {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut resp = req.send().await.map_err(|_| {
         format!(
             "OAuth token refresh request failed (network/timeout). {}",
             cfg.provider.relogin_hint()
         )
     })?;
     let status = resp.status();
-    let bytes = resp.bytes().await.map_err(|_| {
-        format!(
-            "OAuth token refresh response could not be read. {}",
+    if let Some(len) = resp.content_length()
+        && len as usize > MAX_REFRESH_RESPONSE_BYTES
+    {
+        return Err(format!(
+            "OAuth token refresh response exceeded maximum allowed size ({MAX_REFRESH_RESPONSE_BYTES} bytes). {}",
             cfg.provider.relogin_hint()
-        )
-    })?;
+        ));
+    }
+    let mut bytes = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(format!(
+                "OAuth token refresh request failed (network/timeout). {}",
+                cfg.provider.relogin_hint()
+            ));
+        }
+        match tokio::time::timeout(remaining, resp.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
+                if bytes.len().saturating_add(chunk.len()) > MAX_REFRESH_RESPONSE_BYTES {
+                    return Err(format!(
+                        "OAuth token refresh response exceeded maximum allowed size ({MAX_REFRESH_RESPONSE_BYTES} bytes). {}",
+                        cfg.provider.relogin_hint()
+                    ));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) => {
+                return Err(format!(
+                    "OAuth token refresh response could not be read. {}",
+                    cfg.provider.relogin_hint()
+                ));
+            }
+            Err(_) => {
+                return Err(format!(
+                    "OAuth token refresh request failed (network/timeout). {}",
+                    cfg.provider.relogin_hint()
+                ));
+            }
+        }
+    }
 
     if !status.is_success() {
         let code = serde_json::from_slice::<Value>(&bytes)
@@ -1260,39 +1314,13 @@ pub fn persist_refreshed_oauth(
     provider_name: &str,
     updated: &OAuthConfig,
 ) -> Result<(), String> {
-    let dir = registry_path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let lock_path = dir.join("magpie.lock");
-    let lock_file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .map_err(|e| format!("cannot open lock {}: {e}", lock_path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = lock_file.set_permissions(fs::Permissions::from_mode(0o600));
-    }
-    fs2::FileExt::lock_exclusive(&lock_file)
-        .map_err(|e| format!("cannot lock {}: {e}", lock_path.display()))?;
-
-    let result = (|| {
-        let text = fs::read_to_string(registry_path)
-            .map_err(|e| format!("cannot read {}: {e}", registry_path.display()))?;
-        let mut reg: registry::Registry = serde_json::from_str(&text)
-            .map_err(|e| format!("invalid {}: {e}", registry_path.display()))?;
+    registry::update_at(registry_path, |reg| {
         let Some(prov) = reg.providers.get_mut(provider_name) else {
-            return Ok(());
+            return Ok((false, ()));
         };
         prov.oauth = Some(updated.clone());
-        registry::save_to_path(registry_path, &reg)?;
-        Ok(())
-    })();
-
-    let _ = fs2::FileExt::unlock(&lock_file);
-    result
+        Ok((true, ()))
+    })
 }
 
 // ---------- CLI `magpie-rust auth` Subcommands ----------
@@ -1437,54 +1465,88 @@ fn run_auth_import(args: AuthImportArgs, home: Option<PathBuf>) -> Result<(), St
         }
     };
 
-    let mut reg = registry::load()?;
     let mut imported = Vec::new();
     let mut overwritten = Vec::new();
     let mut skipped = Vec::new();
     let mut summaries = Vec::new();
 
-    for prov in parsed {
-        let name = prov.name.clone();
-        let existing = reg.providers.get(&name);
-        let action = match existing {
-            None => {
-                imported.push(name.clone());
-                "imported"
-            }
-            Some(prev)
-                if args.overwrite
-                    || (args.source != AuthImportSource::Magpie
-                        && prev.auth == AuthMode::Oauth) =>
-            {
-                overwritten.push(name.clone());
-                "updated"
-            }
-            Some(_) => {
-                skipped.push(name.clone());
-                "skipped"
-            }
-        };
-        let pub_json = prov.public_json();
-        summaries.push(json!({
-            "name": name,
-            "action": action,
-            "protocol": pub_json["protocol"],
-            "auth": pub_json["auth"],
-            "base_url": pub_json["base_url"],
-            "oauth": pub_json["oauth"],
-            "models": pub_json["models"],
-        }));
-        if action != "skipped" {
-            reg.providers.insert(prov.name.clone(), prov);
-        }
-    }
-
     let saved_path = if args.dry_run {
+        let reg = registry::load()?;
+        for prov in parsed {
+            let name = prov.name.clone();
+            let existing = reg.providers.get(&name);
+            let action = match existing {
+                None => {
+                    imported.push(name.clone());
+                    "imported"
+                }
+                Some(prev)
+                    if args.overwrite
+                        || (args.source != AuthImportSource::Magpie
+                            && prev.auth == AuthMode::Oauth) =>
+                {
+                    overwritten.push(name.clone());
+                    "updated"
+                }
+                Some(_) => {
+                    skipped.push(name.clone());
+                    "skipped"
+                }
+            };
+            let pub_json = prov.public_json();
+            summaries.push(json!({
+                "name": name,
+                "action": action,
+                "protocol": pub_json["protocol"],
+                "auth": pub_json["auth"],
+                "base_url": pub_json["base_url"],
+                "oauth": pub_json["oauth"],
+                "models": pub_json["models"],
+            }));
+        }
         registry::registry_path()
-    } else if !imported.is_empty() || !overwritten.is_empty() {
-        Some(registry::save(&reg)?)
     } else {
-        registry::registry_path()
+        let (path, ()) = registry::update(|reg| {
+            let mut dirty = false;
+            for prov in parsed {
+                let name = prov.name.clone();
+                let existing = reg.providers.get(&name);
+                let action = match existing {
+                    None => {
+                        imported.push(name.clone());
+                        "imported"
+                    }
+                    Some(prev)
+                        if args.overwrite
+                            || (args.source != AuthImportSource::Magpie
+                                && prev.auth == AuthMode::Oauth) =>
+                    {
+                        overwritten.push(name.clone());
+                        "updated"
+                    }
+                    Some(_) => {
+                        skipped.push(name.clone());
+                        "skipped"
+                    }
+                };
+                let pub_json = prov.public_json();
+                summaries.push(json!({
+                    "name": name,
+                    "action": action,
+                    "protocol": pub_json["protocol"],
+                    "auth": pub_json["auth"],
+                    "base_url": pub_json["base_url"],
+                    "oauth": pub_json["oauth"],
+                    "models": pub_json["models"],
+                }));
+                if action != "skipped" {
+                    reg.providers.insert(prov.name.clone(), prov);
+                    dirty = true;
+                }
+            }
+            Ok((dirty, ()))
+        })?;
+        Some(path)
     };
 
     if args.json {
@@ -1655,8 +1717,14 @@ fn run_auth_refresh(provider_name: &str, as_json: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let manager = OAuthManager::new(registry::registry_path());
-    let refreshed =
-        rt.block_on(manager.refresh_provider(&client, provider_name, oauth_cfg, None))?;
+    let refreshed = rt.block_on(manager.refresh_provider_with_timeout(
+        &client,
+        provider_name,
+        oauth_cfg,
+        None,
+        true,
+        REFRESH_TIMEOUT,
+    ))?;
     let pub_oauth = refreshed.public_json();
 
     if as_json {

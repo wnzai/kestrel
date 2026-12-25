@@ -6,7 +6,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    fs,
+    fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -834,10 +834,69 @@ pub fn load() -> Result<Registry, String> {
     load_with_stamp(&path).map(|(_, reg)| reg)
 }
 
+struct RegistryLockGuard(fs::File);
+
+impl Drop for RegistryLockGuard {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
+fn lock_registry_dir(dir: &Path) -> Result<RegistryLockGuard, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let lock_path = dir.join("magpie.lock");
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| format!("cannot open lock {}: {e}", lock_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = lock_file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    fs2::FileExt::lock_exclusive(&lock_file)
+        .map_err(|e| format!("cannot lock {}: {e}", lock_path.display()))?;
+    Ok(RegistryLockGuard(lock_file))
+}
+
+/// Runs a read-modify-write update on `path` under an exclusive `magpie.lock`
+/// so concurrent CLI writers and gateway OAuth refreshes never clobber each other.
+/// The closure returns `(should_save, output)`.
+pub fn update_at<T, F>(path: &Path, mutate: F) -> Result<T, String>
+where
+    F: FnOnce(&mut Registry) -> Result<(bool, T), String>,
+{
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let _guard = lock_registry_dir(dir)?;
+    let (_, mut reg) = load_with_stamp(path)?;
+    let (dirty, out) = mutate(&mut reg)?;
+    if dirty {
+        save_to_path(path, &reg)?;
+    }
+    Ok(out)
+}
+
+/// Runs a locked read-modify-write update on the active `magpie.json`.
+pub fn update<T, F>(mutate: F) -> Result<(PathBuf, T), String>
+where
+    F: FnOnce(&mut Registry) -> Result<(bool, T), String>,
+{
+    let path = registry_path().ok_or(
+        "cannot find a config directory: set HOME, XDG_CONFIG_HOME, or MAGPIE_RUST_CONFIG",
+    )?;
+    let out = update_at(&path, mutate)?;
+    Ok((path, out))
+}
+
 pub fn save(reg: &Registry) -> Result<PathBuf, String> {
     let path = registry_path().ok_or(
         "cannot find a config directory: set HOME, XDG_CONFIG_HOME, or MAGPIE_RUST_CONFIG",
     )?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let _guard = lock_registry_dir(dir)?;
     save_to_path(&path, reg)
 }
 
@@ -950,9 +1009,10 @@ pub enum PrivacyCmd {
 pub fn run_privacy(cmd: PrivacyCmd) -> Result<(), String> {
     match cmd {
         PrivacyCmd::On => {
-            let mut reg = load()?;
-            reg.privacy_enabled = true;
-            save(&reg)?;
+            update(|reg| {
+                reg.privacy_enabled = true;
+                Ok((true, ()))
+            })?;
             println!(
                 "Privacy redaction enabled (in-memory only; original values never touch disk)."
             );
@@ -962,9 +1022,10 @@ pub fn run_privacy(cmd: PrivacyCmd) -> Result<(), String> {
             Ok(())
         }
         PrivacyCmd::Off => {
-            let mut reg = load()?;
-            reg.privacy_enabled = false;
-            save(&reg)?;
+            update(|reg| {
+                reg.privacy_enabled = false;
+                Ok((true, ()))
+            })?;
             println!("Privacy redaction disabled.");
             Ok(())
         }
@@ -1258,34 +1319,35 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                 .map(|m| m.trim().to_owned())
                 .filter(|m| !m.is_empty())
                 .collect();
-            let mut reg = load()?;
-            let existing_quota_groups = reg
-                .providers
-                .get(&args.name)
-                .map(|p| p.quota_groups.clone())
-                .unwrap_or_default();
-            let provider = Provider {
-                name: args.name.clone(),
-                protocol,
-                base_url,
-                auth: args.auth,
-                api_key,
-                api_keys,
-                api_key_env,
-                oauth: None,
-                models,
-                priority: args.priority,
-                weight: args.weight,
-                enabled: !args.disabled,
-                quota_limit: args.quota_limit,
-                quota_reset: args
-                    .quota_reset
-                    .or_else(|| args.quota_limit.map(|_| QuotaReset::Daily)),
-                quota_groups: existing_quota_groups,
-            };
-            let summary = provider.public_json();
-            reg.providers.insert(args.name.clone(), provider);
-            save(&reg)?;
+            let (_, summary) = update(|reg| {
+                let existing_quota_groups = reg
+                    .providers
+                    .get(&args.name)
+                    .map(|p| p.quota_groups.clone())
+                    .unwrap_or_default();
+                let provider = Provider {
+                    name: args.name.clone(),
+                    protocol,
+                    base_url,
+                    auth: args.auth,
+                    api_key,
+                    api_keys,
+                    api_key_env,
+                    oauth: None,
+                    models,
+                    priority: args.priority,
+                    weight: args.weight,
+                    enabled: !args.disabled,
+                    quota_limit: args.quota_limit,
+                    quota_reset: args
+                        .quota_reset
+                        .or_else(|| args.quota_limit.map(|_| QuotaReset::Daily)),
+                    quota_groups: existing_quota_groups,
+                };
+                let summary = provider.public_json();
+                reg.providers.insert(args.name.clone(), provider);
+                Ok((true, summary))
+            })?;
             println!(
                 "Saved provider '{}' ({} -> {}, key: {}, priority: {}, weight: {})",
                 args.name,
@@ -1388,13 +1450,14 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
             Ok(())
         }
         ProviderCmd::Remove { name } => {
-            let mut reg = load()?;
-            if reg.providers.remove(&name).is_none() {
-                return Err(format!(
-                    "provider '{name}' not found. Run `magpie-rust provider list` to see configured providers."
-                ));
-            }
-            save(&reg)?;
+            update(|reg| {
+                if reg.providers.remove(&name).is_none() {
+                    return Err(format!(
+                        "provider '{name}' not found. Run `magpie-rust provider list` to see configured providers."
+                    ));
+                }
+                Ok((true, ()))
+            })?;
             println!("Removed provider '{name}'");
             Ok(())
         }
@@ -1448,32 +1511,33 @@ pub fn run_group(cmd: GroupCmd) -> Result<(), String> {
                 }
             }
             let strategy = strategy.unwrap_or(GroupStrategy::Failover);
-            let mut reg = load()?;
-            let mut targets = Vec::new();
-            for raw in &raw_models {
-                let target = GroupTarget::parse(raw)?;
-                if !reg.providers.contains_key(&target.provider) {
-                    return Err(format!(
-                        "provider '{}' referenced by '{}' is not configured. Add it first with `magpie-rust provider add {} ...`",
-                        target.provider, raw, target.provider
-                    ));
+            let (_, specs) = update(|reg| {
+                let mut targets = Vec::new();
+                for raw in &raw_models {
+                    let target = GroupTarget::parse(raw)?;
+                    if !reg.providers.contains_key(&target.provider) {
+                        return Err(format!(
+                            "provider '{}' referenced by '{}' is not configured. Add it first with `magpie-rust provider add {} ...`",
+                            target.provider, raw, target.provider
+                        ));
+                    }
+                    targets.push(target);
                 }
-                targets.push(target);
-            }
-            if targets.is_empty() {
-                return Err(
-                    "at least one provider/model target is required (pass --models a,b or models=a,b)"
-                        .into(),
-                );
-            }
-            let specs: Vec<String> = targets.iter().map(GroupTarget::spec).collect();
-            let group = Group {
-                name: args.name.clone(),
-                strategy,
-                targets,
-            };
-            reg.groups.insert(args.name.clone(), group);
-            save(&reg)?;
+                if targets.is_empty() {
+                    return Err(
+                        "at least one provider/model target is required (pass --models a,b or models=a,b)"
+                            .into(),
+                    );
+                }
+                let specs: Vec<String> = targets.iter().map(GroupTarget::spec).collect();
+                let group = Group {
+                    name: args.name.clone(),
+                    strategy,
+                    targets,
+                };
+                reg.groups.insert(args.name.clone(), group);
+                Ok((true, specs))
+            })?;
             println!(
                 "Saved group 'group/{}' (strategy: {}, targets: {})",
                 args.name,
@@ -1519,14 +1583,15 @@ pub fn run_group(cmd: GroupCmd) -> Result<(), String> {
             Ok(())
         }
         GroupCmd::Remove { name } => {
-            let mut reg = load()?;
             let clean = name.strip_prefix("group/").unwrap_or(&name);
-            if reg.groups.remove(clean).is_none() {
-                return Err(format!(
-                    "group '{clean}' not found. Run `magpie-rust group list` to see configured groups."
-                ));
-            }
-            save(&reg)?;
+            update(|reg| {
+                if reg.groups.remove(clean).is_none() {
+                    return Err(format!(
+                        "group '{clean}' not found. Run `magpie-rust group list` to see configured groups."
+                    ));
+                }
+                Ok((true, ()))
+            })?;
             println!("Removed group 'group/{clean}'");
             Ok(())
         }
@@ -1540,7 +1605,6 @@ pub fn bind_agent(
     home: Option<PathBuf>,
 ) -> Result<(), String> {
     validate_agent(agent)?;
-    let mut reg = load()?;
     if target == "passthrough" {
         let (prov_name, protocol, base_url) = match agent {
             "claude" => (
@@ -1561,31 +1625,33 @@ pub fn bind_agent(
             ),
             _ => unreachable!(),
         };
-        reg.providers
-            .entry(prov_name.to_owned())
-            .or_insert_with(|| Provider {
-                name: prov_name.to_owned(),
-                protocol,
-                base_url: base_url.to_owned(),
-                auth: AuthMode::Passthrough,
-                api_key: None,
-                api_keys: Vec::new(),
-                api_key_env: None,
-                oauth: None,
-                models: Vec::new(),
-                priority: default_priority(),
-                weight: default_weight(),
-                enabled: true,
-                quota_limit: None,
-                quota_reset: None,
-                quota_groups: Vec::new(),
-            });
         let spec = format!("{prov_name}/*");
-        if !no_wire {
-            crate::clients::wire_passthrough(home, agent)?;
-        }
-        reg.agent_routes.insert(agent.to_owned(), spec.clone());
-        save(&reg)?;
+        update(|reg| {
+            reg.providers
+                .entry(prov_name.to_owned())
+                .or_insert_with(|| Provider {
+                    name: prov_name.to_owned(),
+                    protocol,
+                    base_url: base_url.to_owned(),
+                    auth: AuthMode::Passthrough,
+                    api_key: None,
+                    api_keys: Vec::new(),
+                    api_key_env: None,
+                    oauth: None,
+                    models: Vec::new(),
+                    priority: default_priority(),
+                    weight: default_weight(),
+                    enabled: true,
+                    quota_limit: None,
+                    quota_reset: None,
+                    quota_groups: Vec::new(),
+                });
+            if !no_wire {
+                crate::clients::wire_passthrough(home, agent)?;
+            }
+            reg.agent_routes.insert(agent.to_owned(), spec.clone());
+            Ok((true, ()))
+        })?;
         println!(
             "Bound agent '{}' -> '{}' (subscription passthrough — client auth forwarded verbatim, never stored or logged){}",
             agent,
@@ -1598,17 +1664,19 @@ pub fn bind_agent(
         );
         return Ok(());
     }
-    reg.validate_target_spec(target)?;
-    let uses_passthrough = reg.target_uses_passthrough(target);
-    if !no_wire {
-        if uses_passthrough {
-            crate::clients::wire_passthrough(home, agent)?;
-        } else {
-            crate::clients::wire_target(home, agent, target)?;
+    let (_, uses_passthrough) = update(|reg| {
+        reg.validate_target_spec(target)?;
+        let uses_passthrough = reg.target_uses_passthrough(target);
+        if !no_wire {
+            if uses_passthrough {
+                crate::clients::wire_passthrough(home, agent)?;
+            } else {
+                crate::clients::wire_target(home, agent, target)?;
+            }
         }
-    }
-    reg.agent_routes.insert(agent.to_owned(), target.to_owned());
-    save(&reg)?;
+        reg.agent_routes.insert(agent.to_owned(), target.to_owned());
+        Ok((true, uses_passthrough))
+    })?;
     println!(
         "Bound agent '{}' -> '{}'{}",
         agent,
@@ -1672,61 +1740,64 @@ pub fn run_profile(cmd: ProfileCmd, home: Option<PathBuf>) -> Result<(), String>
     match cmd {
         ProfileCmd::Save { name, routes } => {
             validate_name("profile", &name)?;
-            let mut reg = load()?;
-            let mut agent_routes = reg.agent_routes.clone();
-            for entry in routes {
-                let Some((agent, target)) = entry.split_once('=') else {
-                    return Err(format!(
-                        "invalid --route '{entry}': expected <agent>=<provider/model|group/name>"
-                    ));
+            let (_, route_count) = update(|reg| {
+                let mut agent_routes = reg.agent_routes.clone();
+                for entry in routes {
+                    let Some((agent, target)) = entry.split_once('=') else {
+                        return Err(format!(
+                            "invalid --route '{entry}': expected <agent>=<provider/model|group/name>"
+                        ));
+                    };
+                    let agent = agent.trim();
+                    let target = target.trim();
+                    validate_agent(agent)?;
+                    reg.validate_target_spec(target)?;
+                    agent_routes.insert(agent.to_owned(), target.to_owned());
+                }
+                let count = agent_routes.len();
+                let profile = Profile {
+                    name: name.clone(),
+                    agent_routes,
+                    saved_unix_ms: now_ms(),
                 };
-                let agent = agent.trim();
-                let target = target.trim();
-                validate_agent(agent)?;
-                reg.validate_target_spec(target)?;
-                agent_routes.insert(agent.to_owned(), target.to_owned());
-            }
-            let profile = Profile {
-                name: name.clone(),
-                agent_routes: agent_routes.clone(),
-                saved_unix_ms: now_ms(),
-            };
-            reg.profiles.insert(name.clone(), profile);
-            reg.active_profile = Some(name.clone());
-            save(&reg)?;
+                reg.profiles.insert(name.clone(), profile);
+                reg.active_profile = Some(name.clone());
+                Ok((true, count))
+            })?;
             println!(
                 "Saved profile '{}' with {} agent route(s)",
-                name,
-                agent_routes.len()
+                name, route_count
             );
             Ok(())
         }
         ProfileCmd::Use { name, no_wire } => {
-            let mut reg = load()?;
-            let Some(profile) = reg.profiles.get(&name).cloned() else {
-                return Err(format!(
-                    "profile '{name}' not found. Run `magpie-rust save {name}` first or check `magpie-rust profile list`."
-                ));
-            };
-            for target in profile.agent_routes.values() {
-                reg.validate_target_spec(target)?;
-            }
-            if !no_wire {
-                for (agent, target) in &profile.agent_routes {
-                    if reg.target_uses_passthrough(target) {
-                        crate::clients::wire_passthrough(home.clone(), agent)?;
-                    } else {
-                        crate::clients::wire_target(home.clone(), agent, target)?;
+            let (_, route_count) = update(|reg| {
+                let Some(profile) = reg.profiles.get(&name).cloned() else {
+                    return Err(format!(
+                        "profile '{name}' not found. Run `magpie-rust save {name}` first or check `magpie-rust profile list`."
+                    ));
+                };
+                for target in profile.agent_routes.values() {
+                    reg.validate_target_spec(target)?;
+                }
+                if !no_wire {
+                    for (agent, target) in &profile.agent_routes {
+                        if reg.target_uses_passthrough(target) {
+                            crate::clients::wire_passthrough(home.clone(), agent)?;
+                        } else {
+                            crate::clients::wire_target(home.clone(), agent, target)?;
+                        }
                     }
                 }
-            }
-            reg.agent_routes = profile.agent_routes.clone();
-            reg.active_profile = Some(name.clone());
-            save(&reg)?;
+                let count = profile.agent_routes.len();
+                reg.agent_routes = profile.agent_routes;
+                reg.active_profile = Some(name.clone());
+                Ok((true, count))
+            })?;
             println!(
                 "Switched to profile '{}' ({} agent route(s){})",
                 name,
-                profile.agent_routes.len(),
+                route_count,
                 if no_wire {
                     ", gateway routes only"
                 } else {
@@ -1770,16 +1841,17 @@ pub fn run_profile(cmd: ProfileCmd, home: Option<PathBuf>) -> Result<(), String>
             Ok(())
         }
         ProfileCmd::Remove { name } => {
-            let mut reg = load()?;
-            if reg.profiles.remove(&name).is_none() {
-                return Err(format!(
-                    "profile '{name}' not found. Run `magpie-rust profile list` to see saved profiles."
-                ));
-            }
-            if reg.active_profile.as_deref() == Some(name.as_str()) {
-                reg.active_profile = None;
-            }
-            save(&reg)?;
+            update(|reg| {
+                if reg.profiles.remove(&name).is_none() {
+                    return Err(format!(
+                        "profile '{name}' not found. Run `magpie-rust profile list` to see saved profiles."
+                    ));
+                }
+                if reg.active_profile.as_deref() == Some(name.as_str()) {
+                    reg.active_profile = None;
+                }
+                Ok((true, ()))
+            })?;
             println!("Removed profile '{name}'");
             Ok(())
         }

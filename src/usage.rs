@@ -243,7 +243,12 @@ impl Drop for Report {
         }
 
         let task = self.task.as_ref().map(|(ledger, ticket)| {
-            let (bytes, tokens) = ledger.record_output(*ticket, self.output_bytes, self.tokens);
+            let recorded_tokens = if complete {
+                self.tokens
+            } else {
+                Tokens::default()
+            };
+            let (bytes, tokens) = ledger.record_output(*ticket, self.output_bytes, recorded_tokens);
             json!({"number": ticket.number, "output_bytes": bytes, "model_tokens": tokens.json()})
         });
         let time = SystemTime::now()

@@ -403,60 +403,99 @@ pub fn run(args: ImportMagpieArgs, home: Option<PathBuf>) -> Result<(), String> 
         }
     }
 
-    let mut reg = registry::load()?;
     let mut imported = Vec::new();
     let mut overwritten = Vec::new();
     let mut skipped = Vec::new();
     let mut oauth_imported = Vec::new();
     let mut summaries = Vec::new();
 
-    for provider in parsed {
-        let name = provider.name.clone();
-        let is_oauth = provider.auth == AuthMode::Oauth;
-        let existed = reg.providers.contains_key(&name);
-        let action = if existed && !args.overwrite {
-            skipped.push(name.clone());
-            "skipped"
-        } else if existed {
-            overwritten.push(name.clone());
-            if is_oauth {
-                oauth_imported.push(name.clone());
-            }
-            "overwritten"
-        } else {
-            imported.push(name.clone());
-            if is_oauth {
-                oauth_imported.push(name.clone());
-            }
-            "imported"
-        };
-        let pub_json = provider.public_json();
-        let mut entry = json!({
-            "name": name,
-            "action": action,
-            "protocol": pub_json["protocol"],
-            "auth": pub_json["auth"],
-            "base_url": pub_json["base_url"],
-            "api_key_count": pub_json["api_key_count"],
-            "models": pub_json["models"],
-            "quota_groups": pub_json["quota_groups"],
-            "enabled": pub_json["enabled"],
-        });
-        if pub_json.get("oauth").is_some() {
-            entry["oauth"] = pub_json["oauth"].clone();
-        }
-        summaries.push(entry);
-        if action != "skipped" {
-            reg.providers.insert(provider.name.clone(), provider);
-        }
-    }
-
     let saved_path = if args.dry_run {
+        let reg = registry::load()?;
+        for provider in parsed {
+            let name = provider.name.clone();
+            let is_oauth = provider.auth == AuthMode::Oauth;
+            let existed = reg.providers.contains_key(&name);
+            let action = if existed && !args.overwrite {
+                skipped.push(name.clone());
+                "skipped"
+            } else if existed {
+                overwritten.push(name.clone());
+                if is_oauth {
+                    oauth_imported.push(name.clone());
+                }
+                "overwritten"
+            } else {
+                imported.push(name.clone());
+                if is_oauth {
+                    oauth_imported.push(name.clone());
+                }
+                "imported"
+            };
+            let pub_json = provider.public_json();
+            let mut entry = json!({
+                "name": name,
+                "action": action,
+                "protocol": pub_json["protocol"],
+                "auth": pub_json["auth"],
+                "base_url": pub_json["base_url"],
+                "api_key_count": pub_json["api_key_count"],
+                "models": pub_json["models"],
+                "quota_groups": pub_json["quota_groups"],
+                "enabled": pub_json["enabled"],
+            });
+            if pub_json.get("oauth").is_some() {
+                entry["oauth"] = pub_json["oauth"].clone();
+            }
+            summaries.push(entry);
+        }
         registry::registry_path()
-    } else if !imported.is_empty() || !overwritten.is_empty() {
-        Some(registry::save(&reg)?)
     } else {
-        registry::registry_path()
+        let (path, ()) = registry::update(|reg| {
+            let mut dirty = false;
+            for provider in parsed {
+                let name = provider.name.clone();
+                let is_oauth = provider.auth == AuthMode::Oauth;
+                let existed = reg.providers.contains_key(&name);
+                let action = if existed && !args.overwrite {
+                    skipped.push(name.clone());
+                    "skipped"
+                } else if existed {
+                    overwritten.push(name.clone());
+                    if is_oauth {
+                        oauth_imported.push(name.clone());
+                    }
+                    "overwritten"
+                } else {
+                    imported.push(name.clone());
+                    if is_oauth {
+                        oauth_imported.push(name.clone());
+                    }
+                    "imported"
+                };
+                let pub_json = provider.public_json();
+                let mut entry = json!({
+                    "name": name,
+                    "action": action,
+                    "protocol": pub_json["protocol"],
+                    "auth": pub_json["auth"],
+                    "base_url": pub_json["base_url"],
+                    "api_key_count": pub_json["api_key_count"],
+                    "models": pub_json["models"],
+                    "quota_groups": pub_json["quota_groups"],
+                    "enabled": pub_json["enabled"],
+                });
+                if pub_json.get("oauth").is_some() {
+                    entry["oauth"] = pub_json["oauth"].clone();
+                }
+                summaries.push(entry);
+                if action != "skipped" {
+                    reg.providers.insert(provider.name.clone(), provider);
+                    dirty = true;
+                }
+            }
+            Ok((dirty, ()))
+        })?;
+        Some(path)
     };
 
     if args.json {

@@ -1075,7 +1075,6 @@ struct PreparedCandidate {
 
 enum PrepError {
     Auth(&'static str),
-    OAuthRefresh(String),
     ResponsesReject(&'static str, &'static str),
     BridgeReject(&'static str, &'static str),
     Translate,
@@ -1087,10 +1086,6 @@ impl PrepError {
             Self::Auth(r) => (
                 r,
                 "provider API key is missing for cross-protocol translation",
-            ),
-            Self::OAuthRefresh(_) => (
-                "oauth_refresh_failed",
-                "OAuth token refresh failed before forwarding",
             ),
             Self::ResponsesReject(r, d) | Self::BridgeReject(r, d) => (r, d),
             Self::Translate => (
@@ -1183,7 +1178,7 @@ fn rewrite_model(body: &Bytes, new_model: &str, ensure_chat_stream_usage: bool) 
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn prepare_candidates_for_target(
+fn prepare_candidates_for_target(
     route: &str,
     path: &str,
     original_body: &Bytes,
@@ -1192,18 +1187,15 @@ async fn prepare_candidates_for_target(
     cand: &registry::Candidate,
     sessions: &sessions::SessionStore,
     oauth_mgr: &oauth::OAuthManager,
-    http_client: &reqwest::Client,
 ) -> Result<Vec<PreparedCandidate>, PrepError> {
     if cand.provider.auth == registry::AuthMode::Oauth {
         let raw_oauth = cand
             .provider
             .oauth
             .as_ref()
+            .filter(|o| o.has_credentials())
             .ok_or(PrepError::Auth("missing_provider_credential"))?;
-        let fresh_oauth = oauth_mgr
-            .ensure_fresh(http_client, &cand.provider.name, raw_oauth)
-            .await
-            .map_err(PrepError::OAuthRefresh)?;
+        let current_oauth = oauth_mgr.current_config(&cand.provider.name, raw_oauth);
         let single = prepare_candidate_with_key(
             route,
             path,
@@ -1214,7 +1206,7 @@ async fn prepare_candidates_for_target(
             sessions,
             None,
             None,
-            Some(fresh_oauth),
+            Some(current_oauth),
         )?;
         return Ok(vec![single]);
     }
@@ -1276,10 +1268,8 @@ fn prepare_candidate_with_key(
                 if cand.provider.auth == registry::AuthMode::Passthrough {
                     return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
                 }
-                let h = if let Some(ref ocfg) = oauth_cfg {
-                    let mut h = clean_oauth_headers(idem);
-                    apply_oauth_headers(&mut h, ocfg)?;
-                    h
+                let h = if oauth_cfg.is_some() {
+                    clean_oauth_headers(idem)
                 } else {
                     let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
                     anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
@@ -1313,10 +1303,8 @@ fn prepare_candidate_with_key(
                         "Codex OAuth subscription endpoints support /v1/responses and /v1/messages",
                     ));
                 }
-                let h = if let Some(ref ocfg) = oauth_cfg {
-                    let mut h = clean_oauth_headers(idem);
-                    apply_oauth_headers(&mut h, ocfg)?;
-                    h
+                let h = if oauth_cfg.is_some() {
+                    clean_oauth_headers(idem)
                 } else if let Some(key) = provider_key {
                     openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
                 } else if cand.provider.is_loopback() {
@@ -1356,8 +1344,8 @@ fn prepare_candidate_with_key(
     match (route, cand.provider.protocol) {
         ("/v1/messages", registry::Protocol::Anthropic) => {
             let mut h = client_headers.clone();
-            if let Some(ref ocfg) = oauth_cfg {
-                apply_oauth_headers(&mut h, ocfg)?;
+            if oauth_cfg.is_some() {
+                // OAuth headers are applied lazily right before dispatch.
             } else if let Some(key) = provider_key {
                 let val: HeaderValue = key.parse().map_err(|_| PrepError::Translate)?;
                 h.insert("x-api-key", val);
@@ -1393,8 +1381,8 @@ fn prepare_candidate_with_key(
                 ));
             }
             let mut h = client_headers.clone();
-            if let Some(ref ocfg) = oauth_cfg {
-                apply_oauth_headers(&mut h, ocfg)?;
+            if oauth_cfg.is_some() {
+                // OAuth headers are applied lazily right before dispatch.
             } else if let Some(key) = provider_key {
                 let val: HeaderValue = format!("Bearer {key}")
                     .parse()
@@ -1420,11 +1408,9 @@ fn prepare_candidate_with_key(
         }
         ("/v1/responses", registry::Protocol::Openai | registry::Protocol::OpenaiResponses) => {
             if is_codex_oauth {
-                let ocfg = oauth_cfg.as_ref().expect("codex oauth config");
                 let (adapted, client_streaming) =
                     oauth::adapt_codex_responses_body(&rewritten).ok_or(PrepError::Translate)?;
-                let mut h = clean_oauth_headers(idem);
-                apply_oauth_headers(&mut h, ocfg)?;
+                let h = clean_oauth_headers(idem);
                 return Ok(PreparedCandidate {
                     provider_name: cand.provider.name.clone(),
                     group_name: cand.group.clone(),
@@ -1442,8 +1428,8 @@ fn prepare_candidate_with_key(
                 });
             }
             let mut h = client_headers.clone();
-            if let Some(ref ocfg) = oauth_cfg {
-                apply_oauth_headers(&mut h, ocfg)?;
+            if oauth_cfg.is_some() {
+                // OAuth headers are applied lazily right before dispatch.
             } else if let Some(key) = provider_key {
                 let val: HeaderValue = format!("Bearer {key}")
                     .parse()
@@ -1472,10 +1458,8 @@ fn prepare_candidate_with_key(
                 return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
             }
             // Cross-protocol: never forward Anthropic x-api-key to an OpenAI provider.
-            let h = if let Some(ref ocfg) = oauth_cfg {
-                let mut h = clean_oauth_headers(idem);
-                apply_oauth_headers(&mut h, ocfg)?;
-                h
+            let h = if oauth_cfg.is_some() {
+                clean_oauth_headers(idem)
             } else if let Some(key) = provider_key {
                 openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
             } else if cand.provider.is_loopback() {
@@ -1509,11 +1493,9 @@ fn prepare_candidate_with_key(
             let (translated, client_streaming) = bridge::messages_to_responses_request(&rewritten)
                 .map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
             if is_codex_oauth {
-                let ocfg = oauth_cfg.as_ref().expect("codex oauth config");
                 let (adapted, _) =
                     oauth::adapt_codex_responses_body(&translated).ok_or(PrepError::Translate)?;
-                let mut h = clean_oauth_headers(idem);
-                apply_oauth_headers(&mut h, ocfg)?;
+                let h = clean_oauth_headers(idem);
                 return Ok(PreparedCandidate {
                     provider_name: cand.provider.name.clone(),
                     group_name: cand.group.clone(),
@@ -1530,10 +1512,8 @@ fn prepare_candidate_with_key(
                     include_usage: false,
                 });
             }
-            let h = if let Some(ref ocfg) = oauth_cfg {
-                let mut h = clean_oauth_headers(idem);
-                apply_oauth_headers(&mut h, ocfg)?;
-                h
+            let h = if oauth_cfg.is_some() {
+                clean_oauth_headers(idem)
             } else if let Some(key) = provider_key {
                 openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
             } else if cand.provider.is_loopback() {
@@ -1562,10 +1542,8 @@ fn prepare_candidate_with_key(
                 return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
             }
             // Cross-protocol: never forward OpenAI Authorization to Anthropic.
-            let h = if let Some(ref ocfg) = oauth_cfg {
-                let mut h = clean_oauth_headers(idem);
-                apply_oauth_headers(&mut h, ocfg)?;
-                h
+            let h = if oauth_cfg.is_some() {
+                clean_oauth_headers(idem)
             } else {
                 let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
                 anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
@@ -1593,10 +1571,8 @@ fn prepare_candidate_with_key(
                 return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
             }
             // Cross-protocol: never forward OpenAI Authorization to Anthropic; expand local sessions if present.
-            let h = if let Some(ref ocfg) = oauth_cfg {
-                let mut h = clean_oauth_headers(idem);
-                apply_oauth_headers(&mut h, ocfg)?;
-                h
+            let h = if oauth_cfg.is_some() {
+                clean_oauth_headers(idem)
             } else {
                 let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
                 anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
@@ -2284,10 +2260,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             cand,
                             &state.sessions,
                             &state.oauth,
-                            &state.client,
-                        )
-                        .await
-                        {
+                        ) {
                             Ok(mut list) => prepared.append(&mut list),
                             Err(e) => {
                                 let (code, detail) = e.describe();
@@ -2311,20 +2284,6 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     if prepared.is_empty() {
                         let skipped_hdr = skipped_targets.join(",");
                         let mut resp = match first_err {
-                            Some(PrepError::OAuthRefresh(msg)) => {
-                                log(
-                                    route,
-                                    StatusCode::UNAUTHORIZED,
-                                    estimate,
-                                    0,
-                                    Some("oauth_refresh_failed"),
-                                );
-                                caller_auth_error(
-                                    StatusCode::UNAUTHORIZED,
-                                    "oauth_refresh_failed",
-                                    msg,
-                                )
-                            }
                             Some(PrepError::ResponsesReject(reason, detail)) => {
                                 log(route, REJECTED, estimate, 0, Some(reason));
                                 bridge::responses_reject(reason, detail)
@@ -2381,12 +2340,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         active_codex_collect_sse,
         ledger_ctx,
         routed_meta,
-    ) = if let Some((mut prepared, is_group, skipped_targets)) = pool_dispatch {
-        if !skipped_targets.is_empty() {
-            failover_diag_headers.push(("x-magpie-skipped-targets", skipped_targets.join(",")));
-        }
+    ) = if let Some((mut prepared, is_group, mut skipped_targets)) = pool_dispatch {
         let mut idx = 0usize;
         let mut local_attempts = 0u32;
+        let mut oauth_ready_for_idx = false;
         let mut oauth_refreshed_for_idx = false;
         let total_targets = prepared.len();
         let chosen_response = loop {
@@ -2397,9 +2354,6 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             let cand_target = prepared[idx].target.clone();
             let cand_path = prepared[idx].path.clone();
             let cand_mode = prepared[idx].mode;
-            let cand_oauth = prepared[idx].oauth_cfg.clone();
-            let cand_headers = prepared[idx].headers.clone();
-            let cand_body = prepared[idx].body.clone();
             let next_meta = prepared
                 .get(idx + 1)
                 .map(|n| (n.provider_name.clone(), n.key_slot, n.target.clone()));
@@ -2417,6 +2371,125 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     Some(cand_model.as_str()),
                 ),
             };
+            let refresh_timeout =
+                Duration::from_secs(state.config.upstream_timeout_secs).min(oauth::REFRESH_TIMEOUT);
+            if !oauth_ready_for_idx && let Some(raw_ocfg) = prepared[idx].oauth_cfg.clone() {
+                match state
+                    .oauth
+                    .ensure_fresh_with_timeout(
+                        &state.client,
+                        &cand_provider_name,
+                        &raw_ocfg,
+                        refresh_timeout,
+                    )
+                    .await
+                {
+                    Ok(fresh_cfg) => {
+                        if let Err(err) =
+                            apply_oauth_headers(&mut prepared[idx].headers, &fresh_cfg)
+                        {
+                            let (code, detail) = err.describe();
+                            paths::write_stderr_line(json!({
+                                "event": "candidate_skipped",
+                                "group": cand_group_name,
+                                "provider": cand_provider_name,
+                                "model": cand_model,
+                                "route": public_path(route),
+                                "reason": code,
+                                "detail": detail,
+                            }));
+                            skipped_targets.push(format!("{cand_provider_name}:{code}"));
+                            if let Some((ref next_provider, _, ref next_target)) = next_meta {
+                                state.usage_ledger.record_failover(&cand_ctx, 401);
+                                state.history.lock().unwrap().change_named(
+                                    &cand_target,
+                                    next_target,
+                                    code,
+                                    cand_group_name.as_deref(),
+                                    &cand_provider_name,
+                                    next_provider,
+                                );
+                                idx += 1;
+                                local_attempts = 0;
+                                oauth_ready_for_idx = false;
+                                oauth_refreshed_for_idx = false;
+                                continue;
+                            }
+                            state.usage_ledger.record_completion(
+                                &cand_ctx,
+                                StatusCode::UNAUTHORIZED.as_u16(),
+                                true,
+                                0,
+                                None,
+                                None,
+                            );
+                            log(
+                                route,
+                                StatusCode::UNAUTHORIZED,
+                                estimate,
+                                attempts,
+                                Some(code),
+                            );
+                            return failure(StatusCode::UNAUTHORIZED, code, 0, 0, "credentials");
+                        }
+                        prepared[idx].oauth_cfg = Some(fresh_cfg);
+                        oauth_ready_for_idx = true;
+                    }
+                    Err(refresh_err) => {
+                        paths::write_stderr_line(json!({
+                            "event": "oauth_refresh_failed",
+                            "provider": cand_provider_name,
+                            "detail": refresh_err,
+                        }));
+                        skipped_targets.push(format!("{cand_provider_name}:oauth_refresh_failed"));
+                        if let Some((ref next_provider, _, ref next_target)) = next_meta {
+                            state.usage_ledger.record_failover(&cand_ctx, 401);
+                            state.history.lock().unwrap().change_named(
+                                &cand_target,
+                                next_target,
+                                "oauth_refresh_failed",
+                                cand_group_name.as_deref(),
+                                &cand_provider_name,
+                                next_provider,
+                            );
+                            idx += 1;
+                            local_attempts = 0;
+                            oauth_ready_for_idx = false;
+                            oauth_refreshed_for_idx = false;
+                            continue;
+                        }
+                        state.usage_ledger.record_completion(
+                            &cand_ctx,
+                            StatusCode::UNAUTHORIZED.as_u16(),
+                            true,
+                            0,
+                            None,
+                            None,
+                        );
+                        log(
+                            route,
+                            StatusCode::UNAUTHORIZED,
+                            estimate,
+                            attempts,
+                            Some("oauth_refresh_failed"),
+                        );
+                        let mut resp = caller_auth_error(
+                            StatusCode::UNAUTHORIZED,
+                            "oauth_refresh_failed",
+                            refresh_err,
+                        );
+                        if !skipped_targets.is_empty()
+                            && let Ok(val) = skipped_targets.join(",").parse()
+                        {
+                            resp.headers_mut().insert("x-magpie-skipped-targets", val);
+                        }
+                        return resp;
+                    }
+                }
+            }
+            let cand_oauth = prepared[idx].oauth_cfg.clone();
+            let cand_headers = prepared[idx].headers.clone();
+            let cand_body = prepared[idx].body.clone();
             attempts += 1;
             local_attempts += 1;
             let req = state
@@ -2450,6 +2523,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         );
                         idx += 1;
                         local_attempts = 0;
+                        oauth_ready_for_idx = false;
                         oauth_refreshed_for_idx = false;
                         continue;
                     }
@@ -2491,11 +2565,13 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         let failed_tok = ocfg.access_token.clone();
                         match state
                             .oauth
-                            .refresh_provider(
+                            .refresh_provider_with_timeout(
                                 &state.client,
                                 &cand_provider_name,
                                 ocfg,
                                 failed_tok.as_deref(),
+                                false,
+                                refresh_timeout,
                             )
                             .await
                         {
@@ -2531,6 +2607,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                     );
                                     idx += 1;
                                     local_attempts = 0;
+                                    oauth_ready_for_idx = false;
                                     oauth_refreshed_for_idx = false;
                                     continue;
                                 }
@@ -2618,6 +2695,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             );
                             idx += 1;
                             local_attempts = 0;
+                            oauth_ready_for_idx = false;
                             oauth_refreshed_for_idx = false;
                             continue;
                         }
@@ -2645,6 +2723,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     if let Some((slot, total)) = cand_key_slot {
                         failover_diag_headers
                             .push(("x-magpie-key-slot", format!("{slot}/{total}")));
+                    }
+                    if !skipped_targets.is_empty() {
+                        failover_diag_headers
+                            .push(("x-magpie-skipped-targets", skipped_targets.join(",")));
                     }
                     state.history.lock().unwrap().current = Some(cand_target.to_string());
                     break (response, idx, cand_ctx);
@@ -2679,6 +2761,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         );
                         idx = next_i;
                         local_attempts = 0;
+                        oauth_ready_for_idx = false;
                         oauth_refreshed_for_idx = false;
                         continue;
                     }
