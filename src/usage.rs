@@ -247,19 +247,16 @@ impl Drop for Report {
         let time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        eprintln!(
-            "{}",
-            json!({
-                "event": "response_usage",
-                "time_unix_ms": time.as_millis(),
-                "route": self.route,
-                "status": self.status.as_u16(),
-                "output_bytes": self.output_bytes,
-                "model_tokens": self.tokens.json(),
-                "complete": complete,
-                "task": task,
-            })
-        );
+        crate::paths::write_stderr_line(json!({
+            "event": "response_usage",
+            "time_unix_ms": time.as_millis(),
+            "route": self.route,
+            "status": self.status.as_u16(),
+            "output_bytes": self.output_bytes,
+            "model_tokens": self.tokens.json(),
+            "complete": complete,
+            "task": task,
+        }));
     }
 }
 

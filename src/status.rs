@@ -115,18 +115,15 @@ impl Health {
             let probe = probe(&upstream).await;
             let reachable = probe["reachable"] == true;
             if !reachable && !warned {
-                eprintln!(
-                    "{}",
-                    json!({
-                        "event": "upstream_unreachable",
-                        "upstream": upstream.origin().ascii_serialization(),
-                        "message": format!(
-                            "cannot reach {} ({}). Check --upstream or the configured route.",
-                            probe["target"].as_str().unwrap_or_default(),
-                            probe["error"].as_str().unwrap_or_default(),
-                        ),
-                    })
-                );
+                crate::paths::write_stderr_line(json!({
+                    "event": "upstream_unreachable",
+                    "upstream": upstream.origin().ascii_serialization(),
+                    "message": format!(
+                        "cannot reach {} ({}). Check --upstream or the configured route.",
+                        probe["target"].as_str().unwrap_or_default(),
+                        probe["error"].as_str().unwrap_or_default(),
+                    ),
+                }));
             }
             warned = !reachable;
             *self.0.lock().expect("health poisoned") = Some(probe);

@@ -505,9 +505,9 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             code
         }
         Command::Connect(c) => {
-            eprintln!(
+            paths::write_stderr_line(format_args!(
                 "Tip: use `{bin_name} <claude|codex|opencode|gemini> <target>` or `{bin_name} setup` instead of `connect`."
-            );
+            ));
             let json = c.json;
             done(clients::run(cli.home, Some((c, true)), false, json, false))
         }
@@ -539,15 +539,15 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             code
         }
         Command::Configure { upstream, routes } => {
-            eprintln!(
+            paths::write_stderr_line(format_args!(
                 "Tip: use `{bin_name} provider add` and `{bin_name} group add` (or `{bin_name} setup`) instead of `configure`."
-            );
+            ));
             done(setup::configure(upstream, routes))
         }
         Command::Init(args) => {
-            eprintln!(
+            paths::write_stderr_line(format_args!(
                 "Tip: use `{bin_name} setup` (interactive) or `{bin_name} provider add` instead of `init`."
-            );
+            ));
             match setup::init(args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => fatal(bin_name, &err),
@@ -562,9 +562,9 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Command::Opencode(args) => done(registry::run_agent_shortcut("opencode", args, cli.home)),
         Command::Gemini(args) => done(registry::run_agent_shortcut("gemini", args, cli.home)),
         Command::Profile { command } => {
-            eprintln!(
+            paths::write_stderr_line(format_args!(
                 "Tip: use `{bin_name} save <name>` and `{bin_name} use <name>` as shortcuts for `profile`."
-            );
+            ));
             done(registry::run_profile(command, cli.home))
         }
         Command::Privacy { command } => done(registry::run_privacy(command)),
@@ -593,7 +593,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
 }
 
 fn fatal(bin_name: &str, message: &str) -> ExitCode {
-    eprintln!("{bin_name}: {message}");
+    paths::write_stderr_line(format_args!("{bin_name}: {message}"));
     ExitCode::FAILURE
 }
 
@@ -659,19 +659,16 @@ async fn serve(
         sessions,
         privacy: Arc::new(privacy::PrivacyVault::new()),
     });
-    eprintln!(
-        "{}",
-        json!({
-            "event": "listening",
-            "address": address,
-            "upstream": state.config.upstream.origin().ascii_serialization(),
-            "config_file": config_file,
-            "message": format!(
-                "Magpie-Rust is forwarding http://{address} to {}. Point clients at http://{address}.",
-                state.config.upstream.origin().ascii_serialization().trim_end_matches('/')
-            ),
-        })
-    );
+    paths::write_stderr_line(json!({
+        "event": "listening",
+        "address": address,
+        "upstream": state.config.upstream.origin().ascii_serialization(),
+        "config_file": config_file,
+        "message": format!(
+            "Magpie-Rust is forwarding http://{address} to {}. Point clients at http://{address}.",
+            state.config.upstream.origin().ascii_serialization().trim_end_matches('/')
+        ),
+    }));
     for (health, url) in state.health.iter().zip(state.config.targets(None)) {
         tokio::spawn(Arc::clone(health).watch(url.clone()));
     }
@@ -721,18 +718,15 @@ fn log(route: &str, status: StatusCode, estimate: u64, attempts: u32, reason: Op
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    eprintln!(
-        "{}",
-        json!({
-            "event": "request",
-            "time_unix_ms": time.as_millis(),
-            "route": public_path(route),
-            "status": status.as_u16(),
-            "estimate_bytes": estimate,
-            "attempts": attempts,
-            "reason": reason,
-        })
-    );
+    paths::write_stderr_line(json!({
+        "event": "request",
+        "time_unix_ms": time.as_millis(),
+        "route": public_path(route),
+        "status": status.as_u16(),
+        "estimate_bytes": estimate,
+        "attempts": attempts,
+        "reason": reason,
+    }));
 }
 
 /// Status for requests the gateway itself refuses (budgets, duplicates, bad task IDs).
@@ -1937,19 +1931,16 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             Ok(p) => prepared.push(p),
                             Err(e) => {
                                 let (code, detail) = e.describe();
-                                eprintln!(
-                                    "{}",
-                                    json!({
-                                        "event": "candidate_skipped",
-                                        "group": cand.group,
-                                        "provider": cand.provider.name,
-                                        "model": cand.model,
-                                        "protocol": cand.provider.protocol.as_str(),
-                                        "route": public_path(route),
-                                        "reason": code,
-                                        "detail": detail,
-                                    })
-                                );
+                                paths::write_stderr_line(json!({
+                                    "event": "candidate_skipped",
+                                    "group": cand.group,
+                                    "provider": cand.provider.name,
+                                    "model": cand.model,
+                                    "protocol": cand.provider.protocol.as_str(),
+                                    "route": public_path(route),
+                                    "reason": code,
+                                    "detail": detail,
+                                }));
                                 skipped_targets.push(format!("{}:{code}", cand.provider.name));
                                 if first_err.is_none() {
                                     first_err = Some(e);
@@ -2122,17 +2113,14 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 local_attempts = 0;
                                 continue;
                             }
-                            eprintln!(
-                                "{}",
-                                json!({
-                                    "event": "failover_blocked",
-                                    "group": cand.group_name,
-                                    "provider": cand.provider_name,
-                                    "next_provider": next_cand.provider_name,
-                                    "reason": reason,
-                                    "detail": "5xx_requires_idempotency_or_failover_on_5xx",
-                                })
-                            );
+                            paths::write_stderr_line(json!({
+                                "event": "failover_blocked",
+                                "group": cand.group_name,
+                                "provider": cand.provider_name,
+                                "next_provider": next_cand.provider_name,
+                                "reason": reason,
+                                "detail": "5xx_requires_idempotency_or_failover_on_5xx",
+                            }));
                             failover_diag_headers.push((
                                 "x-magpie-failover-skipped",
                                 format!("{reason}:requires_idempotency_or_failover_on_5xx"),

@@ -381,43 +381,45 @@ impl UsageLedger {
                 match OpenOptions::new().create(true).append(true).open(jsonl) {
                     Ok(mut file) => {
                         while let Some(line) = state.pending_jsonl.front() {
-                            match writeln!(file, "{line}") {
+                            let orig_len = file.metadata().map(|m| m.len()).ok();
+                            let mut buf = Vec::with_capacity(line.len() + 1);
+                            buf.extend_from_slice(line.as_bytes());
+                            buf.push(b'\n');
+                            match file.write_all(&buf).and_then(|()| file.flush()) {
                                 Ok(()) => {
                                     state.pending_jsonl.pop_front();
                                 }
                                 Err(err) => {
+                                    // Roll back any partial write (e.g. ENOSPC crossing a block
+                                    // boundary) so `usage.jsonl` never ends with a truncated line.
+                                    if let Some(len) = orig_len {
+                                        let _ = file.set_len(len);
+                                    }
                                     state.state_dirty = true;
                                     if log_errors {
-                                        eprintln!(
-                                            "{}",
-                                            json!({
-                                                "event": "usage_ledger_write_failed",
-                                                "file": "usage.jsonl",
-                                                "path": jsonl.display().to_string(),
-                                                "error": err.to_string(),
-                                                "pending_events": state.pending_jsonl.len(),
-                                            })
-                                        );
+                                        crate::paths::write_stderr_line(json!({
+                                            "event": "usage_ledger_write_failed",
+                                            "file": "usage.jsonl",
+                                            "path": jsonl.display().to_string(),
+                                            "error": err.to_string(),
+                                            "pending_events": state.pending_jsonl.len(),
+                                        }));
                                     }
                                     break;
                                 }
                             }
                         }
-                        let _ = file.flush();
                     }
                     Err(err) => {
                         state.state_dirty = true;
                         if log_errors {
-                            eprintln!(
-                                "{}",
-                                json!({
-                                    "event": "usage_ledger_write_failed",
-                                    "file": "usage.jsonl",
-                                    "path": jsonl.display().to_string(),
-                                    "error": err.to_string(),
-                                    "pending_events": state.pending_jsonl.len(),
-                                })
-                            );
+                            crate::paths::write_stderr_line(json!({
+                                "event": "usage_ledger_write_failed",
+                                "file": "usage.jsonl",
+                                "path": jsonl.display().to_string(),
+                                "error": err.to_string(),
+                                "pending_events": state.pending_jsonl.len(),
+                            }));
                         }
                     }
                 }
@@ -433,15 +435,12 @@ impl UsageLedger {
                 Err(err) => {
                     state.state_dirty = true;
                     if log_errors {
-                        eprintln!(
-                            "{}",
-                            json!({
-                                "event": "usage_ledger_write_failed",
-                                "file": "usage-state.json",
-                                "path": state_path.display().to_string(),
-                                "error": err.to_string(),
-                            })
-                        );
+                        crate::paths::write_stderr_line(json!({
+                            "event": "usage_ledger_write_failed",
+                            "file": "usage-state.json",
+                            "path": state_path.display().to_string(),
+                            "error": err.to_string(),
+                        }));
                     }
                 }
             }
@@ -627,8 +626,8 @@ impl UsageLedger {
     }
 }
 
-/// Best-effort probe of running gateway's `/api/status` to read in-memory privacy stats.
-pub fn query_live_privacy() -> Option<Value> {
+/// Best-effort probe of running gateway's `/api/status` (also triggers live ledger flush).
+fn query_live_status() -> Option<Value> {
     let addr: SocketAddr = std::env::var("MAGPIE_RUST_LISTEN")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()
@@ -658,14 +657,15 @@ pub fn query_live_privacy() -> Option<Value> {
             .ok()?
             .error_for_status()
             .ok()?;
-        let data: Value = serde_json::from_slice(&resp.bytes().await.ok()?).ok()?;
-        let privacy = data.get("privacy")?.clone();
-        if privacy.is_object() {
-            Some(privacy)
-        } else {
-            None
-        }
+        serde_json::from_slice(&resp.bytes().await.ok()?).ok()
     })
+}
+
+/// Best-effort probe of running gateway's `/api/status` to read in-memory privacy stats.
+pub fn query_live_privacy() -> Option<Value> {
+    let data = query_live_status()?;
+    let privacy = data.get("privacy")?.clone();
+    privacy.is_object().then_some(privacy)
 }
 
 pub fn ledger_dir() -> Option<PathBuf> {
@@ -769,7 +769,19 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
         println!("Cleared local usage ledger.");
         return Ok(());
     }
-    let snap = {
+    // Querying `/api/status` first lets a running gateway for this config dir
+    // flush any disk-full buffered events and provide its live in-memory snapshot.
+    let live_status = query_live_status();
+    let expected_state_path = state.as_ref().map(|p| p.display().to_string());
+    let live_snap = live_status
+        .as_ref()
+        .and_then(|s| s.get("usage_ledger"))
+        .filter(|ul| {
+            expected_state_path.is_some()
+                && ul.get("state_path").and_then(Value::as_str) == expected_state_path.as_deref()
+        })
+        .and_then(|ul| serde_json::from_value::<LedgerSnapshot>(ul.clone()).ok());
+    let snap = live_snap.unwrap_or_else(|| {
         let lock_file = dir
             .as_deref()
             .filter(|d| d.is_dir())
@@ -778,8 +790,12 @@ pub fn run_quota(as_json: bool, reset: bool) -> Result<(), String> {
             .as_ref()
             .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
         load_snapshot(state.as_deref(), jsonl.as_deref())
-    };
-    let live_privacy = query_live_privacy();
+    });
+    let live_privacy = live_status
+        .as_ref()
+        .and_then(|s| s.get("privacy"))
+        .filter(|p| p.is_object())
+        .cloned();
     let privacy_json = live_privacy.clone().unwrap_or_else(|| {
         json!({
             "enabled": reg.privacy_enabled,

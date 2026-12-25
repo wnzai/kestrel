@@ -5,6 +5,16 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.13] - 2026-12-25
+
+### Fixed
+
+- **Keep gateway forwarding alive and ledger intact under disk-full (`ENOSPC`) / broken-pipe (`EPIPE`) conditions (`src/paths.rs`, `src/ledger.rs`, `src/lib.rs`, `src/routes.rs`, `src/usage.rs`, `src/status.rs`, `src/clients.rs`, `src/sessions.rs`)**: Replaced runtime `eprintln!` calls with a non-panicking stderr writer so full-disk `magpie-rust.log` writes never panic or poison mutexes; rolled back partial `usage.jsonl` appends on write error via `set_len` to prevent half-written lines; synchronized `magpie-rust quota` with the running gateway's `/api/status` (matched by `state_path`) so buffered events stay visible while full and flush immediately once space returns; and stripped `.tmp*` suffixes from `clients.rs` and `sessions.rs` atomic-write errors.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 29 → 30, `versionName=0.9.13`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.13`.
+
 ## [0.9.12] - 2026-12-25
 
 ### Fixed

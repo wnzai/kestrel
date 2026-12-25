@@ -377,7 +377,7 @@ fn write_persisted(path: &Path, state: &PersistedSessions) -> io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let data = serde_json::to_vec(state).map_err(io::Error::other)?;
-    let mut tmp = NamedTempFile::new_in(dir)?;
+    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| crate::paths::strip_temp_path(&e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -386,7 +386,8 @@ fn write_persisted(path: &Path, state: &PersistedSessions) -> io::Result<()> {
             .set_permissions(fs::Permissions::from_mode(0o600));
     }
     tmp.write_all(&data)?;
-    tmp.persist(path).map_err(|e| e.error)?;
+    tmp.persist(path)
+        .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
     Ok(())
 }
 
