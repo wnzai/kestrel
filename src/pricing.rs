@@ -415,15 +415,16 @@ pub fn run_price(cmd: PriceCmd) -> Result<(), String> {
                         .into(),
                 );
             }
-            let mut reg = registry::load()?;
-            reg.pricing_overrides.insert(
-                target.to_owned(),
-                ModelPrice {
-                    input_per_m: args.input,
-                    output_per_m: args.output,
-                },
-            );
-            registry::save(&reg)?;
+            registry::update(|reg| {
+                reg.pricing_overrides.insert(
+                    target.to_owned(),
+                    ModelPrice {
+                        input_per_m: args.input,
+                        output_per_m: args.output,
+                    },
+                );
+                Ok((true, ()))
+            })?;
             println!(
                 "Saved price override '{}': input ${:.4}/M, output ${:.4}/M",
                 target, args.input, args.output
@@ -491,13 +492,14 @@ pub fn run_price(cmd: PriceCmd) -> Result<(), String> {
             Ok(())
         }
         PriceCmd::Remove { target } => {
-            let mut reg = registry::load()?;
-            if reg.pricing_overrides.remove(target.trim()).is_none() {
-                return Err(format!(
-                    "no custom price override found for '{target}'. Run `magpie-rust price list` to view active overrides."
-                ));
-            }
-            registry::save(&reg)?;
+            registry::update(|reg| {
+                if reg.pricing_overrides.remove(target.trim()).is_none() {
+                    return Err(format!(
+                        "no custom price override found for '{target}'. Run `magpie-rust price list` to view active overrides."
+                    ));
+                }
+                Ok((true, ()))
+            })?;
             println!("Removed price override '{}'", target.trim());
             Ok(())
         }

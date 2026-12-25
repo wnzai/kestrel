@@ -403,26 +403,30 @@ pub struct KeyAddArgs {
 pub fn run_share(cmd: ShareCmd) -> Result<(), String> {
     match cmd {
         ShareCmd::On(args) => {
-            let mut reg = registry::load()?;
-            let listen = args
-                .listen
-                .or_else(|| {
-                    reg.share
-                        .listen
-                        .as_deref()
-                        .and_then(|s| s.parse::<SocketAddr>().ok())
-                })
-                .unwrap_or_else(|| "0.0.0.0:8787".parse().unwrap());
-            if listen.port() == 0 {
-                return Err(
-                    "--listen requires a fixed port such as `0.0.0.0:8787`. Run `magpie-rust share on --listen 0.0.0.0:8787`."
-                        .into(),
-                );
-            }
-            reg.share.enabled = true;
-            reg.share.listen = Some(listen.to_string());
-            reg.share.require_key_local = args.require_key_local;
-            registry::save(&reg)?;
+            let (_, (listen, require_key_local, caller_key_count)) = registry::update(|reg| {
+                let listen = args
+                    .listen
+                    .or_else(|| {
+                        reg.share
+                            .listen
+                            .as_deref()
+                            .and_then(|s| s.parse::<SocketAddr>().ok())
+                    })
+                    .unwrap_or_else(|| "0.0.0.0:8787".parse().unwrap());
+                if listen.port() == 0 {
+                    return Err(
+                        "--listen requires a fixed port such as `0.0.0.0:8787`. Run `magpie-rust share on --listen 0.0.0.0:8787`."
+                            .into(),
+                    );
+                }
+                reg.share.enabled = true;
+                reg.share.listen = Some(listen.to_string());
+                reg.share.require_key_local = args.require_key_local;
+                Ok((
+                    true,
+                    (listen, reg.share.require_key_local, reg.caller_keys.len()),
+                ))
+            })?;
 
             // Keep magpie-rust.env in sync if it already sets MAGPIE_RUST_LISTEN.
             sync_env_listen(&listen.to_string())?;
@@ -436,7 +440,7 @@ pub fn run_share(cmd: ShareCmd) -> Result<(), String> {
             }
             println!(
                 "  Localhost: {}",
-                if reg.share.require_key_local {
+                if require_key_local {
                     "caller key required (--require-key-local)"
                 } else {
                     "exempt from caller key (pass --require-key-local to enforce)"
@@ -445,30 +449,30 @@ pub fn run_share(cmd: ShareCmd) -> Result<(), String> {
             println!(
                 "  Security:  non-loopback requests to API routes and /api/status require a valid caller key; mobile kill-switch uses separate LAN HTTPS pairing."
             );
-            if reg.caller_keys.is_empty() {
+            if caller_key_count == 0 {
                 println!(
                     "Next: create a caller key with `magpie-rust key add <name> --daily-tokens 100000`, then restart with `magpie-rust down && magpie-rust up`."
                 );
             } else {
                 println!(
-                    "Next: restart the gateway with `magpie-rust down && magpie-rust up` ({} caller key(s) configured).",
-                    reg.caller_keys.len()
+                    "Next: restart the gateway with `magpie-rust down && magpie-rust up` ({caller_key_count} caller key(s) configured)."
                 );
             }
             Ok(())
         }
         ShareCmd::Off => {
-            let mut reg = registry::load()?;
-            let port = reg
-                .share
-                .listen
-                .as_deref()
-                .and_then(|s| s.parse::<SocketAddr>().ok())
-                .map_or(8787, |a| a.port());
-            reg.share.enabled = false;
-            reg.share.require_key_local = false;
-            reg.share.listen = None;
-            registry::save(&reg)?;
+            let (_, port) = registry::update(|reg| {
+                let port = reg
+                    .share
+                    .listen
+                    .as_deref()
+                    .and_then(|s| s.parse::<SocketAddr>().ok())
+                    .map_or(8787, |a| a.port());
+                reg.share.enabled = false;
+                reg.share.require_key_local = false;
+                reg.share.listen = None;
+                Ok((true, port))
+            })?;
             sync_env_listen(&format!("127.0.0.1:{port}"))?;
             println!("LAN sharing disabled (listen restored to 127.0.0.1:{port}).");
             println!("Next: restart the gateway with `magpie-rust down && magpie-rust up`.");
@@ -572,9 +576,10 @@ pub fn run_key(cmd: KeyCmd) -> Result<(), String> {
                 models: models.clone(),
                 created_unix_ms: now_unix_ms(),
             };
-            let mut reg = registry::load()?;
-            reg.caller_keys.insert(args.name.clone(), entry);
-            registry::save(&reg)?;
+            registry::update(|reg| {
+                reg.caller_keys.insert(args.name.clone(), entry);
+                Ok((true, ()))
+            })?;
             println!("Created caller key '{}'", args.name);
             println!("  Key (shown once — save it now): {raw_key}");
             if let Some(d) = args.daily_tokens {
@@ -637,13 +642,14 @@ pub fn run_key(cmd: KeyCmd) -> Result<(), String> {
             Ok(())
         }
         KeyCmd::Remove { name } => {
-            let mut reg = registry::load()?;
-            if reg.caller_keys.remove(&name).is_none() {
-                return Err(format!(
-                    "caller key '{name}' not found. Run `magpie-rust key list` to see active caller keys."
-                ));
-            }
-            registry::save(&reg)?;
+            registry::update(|reg| {
+                if reg.caller_keys.remove(&name).is_none() {
+                    return Err(format!(
+                        "caller key '{name}' not found. Run `magpie-rust key list` to see active caller keys."
+                    ));
+                }
+                Ok((true, ()))
+            })?;
             println!("Removed caller key '{name}'");
             Ok(())
         }
