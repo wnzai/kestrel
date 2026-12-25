@@ -77,6 +77,7 @@ fn cli(home: &tempfile::TempDir) -> Command {
     cmd.env_remove("MAGPIE_RUST_CURRENT_VERSION_OVERRIDE");
     cmd.env_remove("MAGPIE_RUST_TEST_FORCE_TTY");
     cmd.env_remove("MAGPIE_RUST_TEST_NO_BG_REFRESH");
+    cmd.env_remove("MAGPIE_RUST_TEST_EXE_PATH");
     cmd
 }
 
@@ -419,4 +420,113 @@ fn update_check_preserves_existing_configuration_and_backups() {
     assert!(out.status.success());
     assert_eq!(fs::read_to_string(&env_file).unwrap(), env_content);
     assert_eq!(fs::read_to_string(&reg_file).unwrap(), reg_content);
+}
+
+#[test]
+fn upgrade_alias_channel_aware_stderr_and_offline_silence() {
+    let home = tempfile::tempdir().unwrap();
+    let srv = MockReleaseServer::start(
+        "200 OK",
+        "",
+        r#"{"tag_name":"v0.11.0","prerelease":false,"draft":false,"html_url":"https://github.com/wnzai/magpie-rust/releases/tag/v0.11.0"}"#.into(),
+        Duration::ZERO,
+    );
+
+    // 1. `magpie-rust upgrade --check` alias works and detects Homebrew install channel.
+    let up = cli(&home)
+        .args(["upgrade", "--check"])
+        .env("MAGPIE_RUST_UPDATE_URL", &srv.url)
+        .env("MAGPIE_RUST_CURRENT_VERSION_OVERRIDE", "0.10.0")
+        .env(
+            "MAGPIE_RUST_TEST_EXE_PATH",
+            "/opt/homebrew/Cellar/magpie-rust/0.10.0/bin/magpie-rust",
+        )
+        .output()
+        .unwrap();
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&up.stdout);
+    assert!(stdout.contains("v0.11.0"), "{stdout}");
+    assert!(
+        stdout.contains("brew update && brew upgrade wnzai/tap/magpie-rust"),
+        "{stdout}"
+    );
+    assert_eq!(srv.hits.load(Ordering::SeqCst), 1);
+
+    // 2. TTY `status` stderr includes exact Homebrew upgrade command when Homebrew path detected.
+    let brew_tty = cli(&home)
+        .args(["status"])
+        .env("MAGPIE_RUST_CURRENT_VERSION_OVERRIDE", "0.10.0")
+        .env("MAGPIE_RUST_TEST_FORCE_TTY", "1")
+        .env("MAGPIE_RUST_TEST_NO_BG_REFRESH", "1")
+        .env("MAGPIE_RUST_TEST_EXE_PATH", "/opt/homebrew/bin/magpie-rust")
+        .output()
+        .unwrap();
+    assert!(brew_tty.status.success());
+    let brew_err = String::from_utf8_lossy(&brew_tty.stderr);
+    assert!(
+        brew_err.contains("Update available: v0.10.0 -> v0.11.0"),
+        "{brew_err}"
+    );
+    assert!(
+        brew_err.contains("brew update && brew upgrade wnzai/tap/magpie-rust"),
+        "{brew_err}"
+    );
+
+    // 3. Non-Homebrew path shows install script / release URL in stderr.
+    let script_tty = cli(&home)
+        .args(["status"])
+        .env("MAGPIE_RUST_CURRENT_VERSION_OVERRIDE", "0.10.0")
+        .env("MAGPIE_RUST_TEST_FORCE_TTY", "1")
+        .env("MAGPIE_RUST_TEST_NO_BG_REFRESH", "1")
+        .env("MAGPIE_RUST_TEST_EXE_PATH", "/usr/local/bin/magpie-rust")
+        .output()
+        .unwrap();
+    assert!(script_tty.status.success());
+    let script_err = String::from_utf8_lossy(&script_tty.stderr);
+    assert!(
+        script_err.contains("https://github.com/wnzai/magpie-rust/releases/tag/v0.11.0"),
+        "{script_err}"
+    );
+    assert!(!script_err.contains("brew upgrade"), "{script_err}");
+
+    // 4. `--offline` strictly silences stderr update reminders on status & quota and avoids network on update --offline!
+    let status_offline = cli(&home)
+        .args(["status", "--offline"])
+        .env("MAGPIE_RUST_CURRENT_VERSION_OVERRIDE", "0.10.0")
+        .env("MAGPIE_RUST_TEST_FORCE_TTY", "1")
+        .env("MAGPIE_RUST_TEST_NO_BG_REFRESH", "1")
+        .output()
+        .unwrap();
+    assert!(status_offline.status.success());
+    assert!(!String::from_utf8_lossy(&status_offline.stderr).contains("Update available"));
+
+    let quota_offline = cli(&home)
+        .args(["quota", "--offline"])
+        .env("MAGPIE_RUST_CURRENT_VERSION_OVERRIDE", "0.10.0")
+        .env("MAGPIE_RUST_TEST_FORCE_TTY", "1")
+        .env("MAGPIE_RUST_TEST_NO_BG_REFRESH", "1")
+        .output()
+        .unwrap();
+    assert!(quota_offline.status.success());
+    assert!(!String::from_utf8_lossy(&quota_offline.stderr).contains("Update available"));
+
+    let update_offline = cli(&home)
+        .args(["upgrade", "--offline", "--json"])
+        .env("MAGPIE_RUST_UPDATE_URL", &srv.url)
+        .env("MAGPIE_RUST_CURRENT_VERSION_OVERRIDE", "0.10.0")
+        .output()
+        .unwrap();
+    assert!(update_offline.status.success());
+    let off_json: Value = serde_json::from_slice(&update_offline.stdout).unwrap();
+    assert_eq!(off_json["cached"], true);
+    assert_eq!(off_json["latest_version"], "0.11.0");
+    assert_eq!(
+        srv.hits.load(Ordering::SeqCst),
+        1,
+        "--offline must not hit network"
+    );
 }

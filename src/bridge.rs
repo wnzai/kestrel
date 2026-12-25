@@ -1863,6 +1863,14 @@ fn messages_from_responses_answer(v: V) -> Option<V> {
     Some(msg)
 }
 
+pub fn messages_from_responses_json_bytes(bytes: &[u8]) -> Option<Bytes> {
+    Some(
+        messages_from_responses_answer(serde_json::from_slice(bytes).ok()?)?
+            .to_string()
+            .into(),
+    )
+}
+
 pub async fn messages_from_responses_json_body(mut r: reqwest::Response) -> Option<Bytes> {
     let mut bytes = vec![];
     while let Some(b) = r.chunk().await.ok()? {
@@ -1871,11 +1879,7 @@ pub async fn messages_from_responses_json_body(mut r: reqwest::Response) -> Opti
         }
         bytes.extend_from_slice(&b);
     }
-    Some(
-        messages_from_responses_answer(serde_json::from_slice(&bytes).ok()?)?
-            .to_string()
-            .into(),
-    )
+    messages_from_responses_json_bytes(&bytes)
 }
 
 enum OpenFromResponsesItem {

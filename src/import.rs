@@ -1,10 +1,12 @@
-//! One-click migration from original Magpie (`~/.config/magpie/providers.json`).
+//! One-click migration from original Magpie (`~/.config/magpie/providers.json`
+//! and `~/.config/magpie/logins.json`).
 //!
 //! Imports Anthropic, OpenAI Chat, and OpenAI Responses providers, merges and
 //! deduplicates `key` + `keys` into multi-key failover pools, preserves model
-//! lists and `quotaGroups` upstream quota probes, and writes `magpie.json` with
-//! strict `0600` permissions on Unix. Raw API keys are never echoed to stdout,
-//! stderr, or `--json` output.
+//! lists and `quotaGroups` upstream quota probes, imports official OAuth
+//! subscription accounts from `logins.json` (unless `--no-logins`), and writes
+//! `magpie.json` with strict `0600` permissions on Unix. Raw API keys, OAuth
+//! tokens, emails, and account IDs are never echoed to stdout, stderr, or `--json`.
 
 use std::{
     collections::BTreeMap,
@@ -26,6 +28,12 @@ pub struct ImportMagpieArgs {
     /// Path to original Magpie `providers.json` (defaults to `~/.config/magpie/providers.json`).
     #[arg(long)]
     pub from: Option<PathBuf>,
+    /// Optional explicit path to original Magpie `logins.json` (defaults to sibling `logins.json`).
+    #[arg(long)]
+    pub logins: Option<PathBuf>,
+    /// Skip importing OAuth subscription logins from `logins.json`.
+    #[arg(long)]
+    pub no_logins: bool,
     /// Preview providers that would be imported without writing `magpie.json`.
     #[arg(long)]
     pub dry_run: bool,
@@ -333,6 +341,7 @@ pub fn parse_magpie_providers(text: &str) -> Result<(Vec<Provider>, Vec<String>)
             api_key,
             api_keys: keys,
             api_key_env: None,
+            oauth: None,
             models,
             priority: 100,
             weight: 1,
@@ -352,43 +361,91 @@ pub fn run(args: ImportMagpieArgs, home: Option<PathBuf>) -> Result<(), String> 
         None => default_magpie_providers_path(home.as_deref())
             .ok_or("cannot locate ~/.config/magpie/providers.json; pass --from <path>")?,
     };
-    let text = fs::read_to_string(&source_path)
-        .map_err(|e| format!("cannot read {}: {e}", source_path.display()))?;
-    let (parsed, warnings) = parse_magpie_providers(&text)?;
-    let has_oauth_logins = source_path
-        .parent()
-        .is_some_and(|dir| dir.join("logins.json").is_file());
+    let logins_path = args.logins.clone().or_else(|| {
+        source_path
+            .parent()
+            .map(|dir| dir.join("logins.json"))
+            .filter(|p| p.is_file())
+    });
+    let has_oauth_logins = logins_path.as_deref().is_some_and(Path::is_file);
+
+    let (mut parsed, mut warnings) = if source_path.is_file() {
+        let text = fs::read_to_string(&source_path)
+            .map_err(|e| format!("cannot read {}: {e}", source_path.display()))?;
+        parse_magpie_providers(&text)?
+    } else if !args.no_logins && has_oauth_logins {
+        (Vec::new(), Vec::new())
+    } else {
+        return Err(format!(
+            "cannot read {}: file not found",
+            source_path.display()
+        ));
+    };
+
+    let mut oauth_logins_parsed = 0usize;
+    if !args.no_logins
+        && let Some(lp) = logins_path.as_deref().filter(|p| p.is_file())
+    {
+        let logins_text =
+            fs::read_to_string(lp).map_err(|e| format!("cannot read {}: {e}", lp.display()))?;
+        let (login_providers, login_warnings) = crate::oauth::parse_magpie_logins(&logins_text)?;
+        warnings.extend(login_warnings);
+        for lp_prov in login_providers {
+            if parsed.iter().any(|existing| existing.name == lp_prov.name) {
+                warnings.push(format!(
+                    "OAuth login '{}' collided with a provider name in providers.json and was skipped",
+                    lp_prov.name
+                ));
+                continue;
+            }
+            oauth_logins_parsed += 1;
+            parsed.push(lp_prov);
+        }
+    }
 
     let mut reg = registry::load()?;
     let mut imported = Vec::new();
     let mut overwritten = Vec::new();
     let mut skipped = Vec::new();
+    let mut oauth_imported = Vec::new();
     let mut summaries = Vec::new();
 
     for provider in parsed {
         let name = provider.name.clone();
+        let is_oauth = provider.auth == AuthMode::Oauth;
         let existed = reg.providers.contains_key(&name);
         let action = if existed && !args.overwrite {
             skipped.push(name.clone());
             "skipped"
         } else if existed {
             overwritten.push(name.clone());
+            if is_oauth {
+                oauth_imported.push(name.clone());
+            }
             "overwritten"
         } else {
             imported.push(name.clone());
+            if is_oauth {
+                oauth_imported.push(name.clone());
+            }
             "imported"
         };
         let pub_json = provider.public_json();
-        summaries.push(json!({
+        let mut entry = json!({
             "name": name,
             "action": action,
             "protocol": pub_json["protocol"],
+            "auth": pub_json["auth"],
             "base_url": pub_json["base_url"],
             "api_key_count": pub_json["api_key_count"],
             "models": pub_json["models"],
             "quota_groups": pub_json["quota_groups"],
             "enabled": pub_json["enabled"],
-        }));
+        });
+        if pub_json.get("oauth").is_some() {
+            entry["oauth"] = pub_json["oauth"].clone();
+        }
+        summaries.push(entry);
         if action != "skipped" {
             reg.providers.insert(provider.name.clone(), provider);
         }
@@ -405,14 +462,18 @@ pub fn run(args: ImportMagpieArgs, home: Option<PathBuf>) -> Result<(), String> 
     if args.json {
         let out = json!({
             "source": source_path.display().to_string(),
+            "logins_source": logins_path.as_ref().map(|p| p.display().to_string()),
             "target": saved_path.as_ref().map(|p| p.display().to_string()),
             "dry_run": args.dry_run,
             "overwrite": args.overwrite,
+            "no_logins": args.no_logins,
             "imported": imported,
             "overwritten": overwritten,
             "skipped": skipped,
             "warnings": warnings,
             "oauth_logins_detected": has_oauth_logins,
+            "oauth_logins_found": oauth_logins_parsed,
+            "oauth_logins_imported": oauth_imported,
             "providers": summaries,
         });
         println!(
@@ -432,22 +493,34 @@ pub fn run(args: ImportMagpieArgs, home: Option<PathBuf>) -> Result<(), String> 
             let name = item["name"].as_str().unwrap_or_default();
             let proto = item["protocol"].as_str().unwrap_or_default();
             let url = item["base_url"].as_str().unwrap_or_default();
-            let key_count = item["api_key_count"].as_u64().unwrap_or(0);
+            let auth = item["auth"].as_str().unwrap_or("api-key");
             let model_count = item["models"].as_array().map_or(0, Vec::len);
-            let qg_count = item["quota_groups"].as_array().map_or(0, Vec::len);
-            let key_label = if key_count == 1 {
-                "1 key".to_owned()
+            if auth == "oauth" {
+                let oauth_status = item["oauth"]["status"].as_str().unwrap_or("configured");
+                let has_rt = item["oauth"]["has_refresh_token"]
+                    .as_bool()
+                    .unwrap_or(false);
+                println!(
+                    "  [{action:<11}] {name:<16} {proto:<16} {url}  (oauth: {oauth_status}, refresh: {}, {model_count} model(s))",
+                    if has_rt { "yes" } else { "no" }
+                );
             } else {
-                format!("{key_count} keys")
-            };
-            let qg_label = if qg_count > 0 {
-                format!(", {qg_count} quota group(s)")
-            } else {
-                String::new()
-            };
-            println!(
-                "  [{action:<11}] {name:<16} {proto:<16} {url}  ({key_label}, {model_count} model(s){qg_label})"
-            );
+                let key_count = item["api_key_count"].as_u64().unwrap_or(0);
+                let qg_count = item["quota_groups"].as_array().map_or(0, Vec::len);
+                let key_label = if key_count == 1 {
+                    "1 key".to_owned()
+                } else {
+                    format!("{key_count} keys")
+                };
+                let qg_label = if qg_count > 0 {
+                    format!(", {qg_count} quota group(s)")
+                } else {
+                    String::new()
+                };
+                println!(
+                    "  [{action:<11}] {name:<16} {proto:<16} {url}  ({key_label}, {model_count} model(s){qg_label})"
+                );
+            }
         }
     }
     for warn in &warnings {
@@ -461,14 +534,18 @@ pub fn run(args: ImportMagpieArgs, home: Option<PathBuf>) -> Result<(), String> 
         && let Some(path) = &saved_path
     {
         println!(
-            "Saved {} provider(s) to {} (mode 0600, raw keys never echoed).",
+            "Saved {} provider(s) to {} (mode 0600, raw keys and OAuth tokens never echoed).",
             imported.len() + overwritten.len(),
             path.display()
         );
     }
-    if has_oauth_logins {
+    if has_oauth_logins && args.no_logins {
         println!(
-            "Note: browser OAuth logins in logins.json are not imported (Magpie-Rust stays pure-Rust without a browser OAuth runtime; API-key providers are migrated)."
+            "Note: logins.json was detected and skipped due to --no-logins (import anytime with `magpie-rust auth import magpie`)."
+        );
+    } else if oauth_logins_parsed > 0 {
+        println!(
+            "Imported {oauth_logins_parsed} official OAuth subscription account(s) from logins.json (pure-Rust auto-refresh enabled; check `magpie-rust auth status`)."
         );
     }
     Ok(())

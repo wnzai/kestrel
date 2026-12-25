@@ -74,6 +74,8 @@ pub enum AuthMode {
     /// Forward the client's own Authorization / x-api-key header verbatim to this
     /// same-protocol upstream without storing or logging credentials.
     Passthrough,
+    /// Use imported official subscription OAuth credentials with pure-Rust auto-refresh.
+    Oauth,
 }
 
 impl AuthMode {
@@ -81,6 +83,7 @@ impl AuthMode {
         match self {
             Self::ApiKey => "api-key",
             Self::Passthrough => "passthrough",
+            Self::Oauth => "oauth",
         }
     }
 }
@@ -160,6 +163,8 @@ pub struct Provider {
     pub api_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<crate::oauth::OAuthConfig>,
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(default = "default_priority")]
@@ -205,7 +210,7 @@ impl Provider {
     /// (deduplicated): `api_key_env`, `api_key`, then each entry in `api_keys`.
     /// Passthrough providers never supply stored keys.
     pub fn resolve_api_keys(&self) -> Vec<String> {
-        if self.auth == AuthMode::Passthrough {
+        if matches!(self.auth, AuthMode::Passthrough | AuthMode::Oauth) {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -240,7 +245,7 @@ impl Provider {
 
     /// Count of configured (non-empty) key entries without exposing values.
     pub fn configured_key_count(&self) -> usize {
-        if self.auth == AuthMode::Passthrough {
+        if matches!(self.auth, AuthMode::Passthrough | AuthMode::Oauth) {
             return 0;
         }
         let mut seen = Vec::new();
@@ -279,7 +284,7 @@ impl Provider {
         })
     }
 
-    /// Safe redacted JSON view (never leaks raw API keys).
+    /// Safe redacted JSON view (never leaks raw API keys or OAuth tokens).
     pub fn public_json(&self) -> Value {
         let resolved_keys = self.resolve_api_keys();
         let has_inline = self
@@ -287,7 +292,20 @@ impl Provider {
             .as_deref()
             .is_some_and(|k| !k.trim().is_empty())
             || self.api_keys.iter().any(|k| !k.trim().is_empty());
-        let source = if self.auth == AuthMode::Passthrough {
+        let oauth_pub = self
+            .oauth
+            .as_ref()
+            .map(crate::oauth::OAuthConfig::public_json);
+        let oauth_configured = self
+            .oauth
+            .as_ref()
+            .is_some_and(crate::oauth::OAuthConfig::has_credentials);
+        let source = if self.auth == AuthMode::Oauth {
+            self.oauth
+                .as_ref()
+                .map(|o| format!("oauth:{}", o.provider.as_str()))
+                .unwrap_or_else(|| "oauth".to_owned())
+        } else if self.auth == AuthMode::Passthrough {
             "passthrough".to_owned()
         } else if let Some(env_name) = &self.api_key_env {
             format!("env:{env_name}")
@@ -296,7 +314,7 @@ impl Provider {
         } else {
             "none".to_owned()
         };
-        json!({
+        let mut out = json!({
             "name": self.name,
             "protocol": self.protocol.as_str(),
             "auth": self.auth.as_str(),
@@ -305,14 +323,18 @@ impl Provider {
             "priority": self.priority,
             "weight": self.weight,
             "enabled": self.enabled,
-            "api_key_configured": !resolved_keys.is_empty(),
+            "api_key_configured": if self.auth == AuthMode::Oauth { oauth_configured } else { !resolved_keys.is_empty() },
             "api_key_count": resolved_keys.len().max(self.configured_key_count()),
             "api_key_source": source,
             "api_key_env": self.api_key_env,
             "quota_limit": self.quota_limit,
             "quota_reset": self.quota_reset.map(QuotaReset::as_str),
             "quota_groups": self.quota_groups.iter().map(QuotaGroup::public_json).collect::<Vec<_>>(),
-        })
+        });
+        if let Some(o) = oauth_pub {
+            out["oauth"] = o;
+        }
+        out
     }
 }
 
@@ -816,6 +838,10 @@ pub fn save(reg: &Registry) -> Result<PathBuf, String> {
     let path = registry_path().ok_or(
         "cannot find a config directory: set HOME, XDG_CONFIG_HOME, or MAGPIE_RUST_CONFIG",
     )?;
+    save_to_path(&path, reg)
+}
+
+pub fn save_to_path(path: &Path, reg: &Registry) -> Result<PathBuf, String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let data = serde_json::to_vec_pretty(reg).map_err(|e| e.to_string())?;
@@ -854,14 +880,14 @@ pub fn save(reg: &Registry) -> Result<PathBuf, String> {
             crate::paths::strip_temp_path(&e)
         )
     })?;
-    tmp.persist(&path).map_err(|e| {
+    tmp.persist(path).map_err(|e| {
         format!(
             "cannot write {}: {}",
             path.display(),
             crate::paths::strip_temp_path(&e.error)
         )
     })?;
-    Ok(path)
+    Ok(path.to_path_buf())
 }
 
 pub fn preset(name: &str) -> Option<(Protocol, &'static str)> {
@@ -1212,6 +1238,12 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                     api_keys.push(trimmed.to_owned());
                 }
             }
+            if args.auth == AuthMode::Oauth {
+                return Err(
+                    "import OAuth subscription accounts with `magpie-rust auth import codex|claude|gemini|magpie` instead of `provider add --auth oauth`"
+                        .into(),
+                );
+            }
             if args.auth == AuthMode::Passthrough
                 && (api_key.is_some() || api_key_env.is_some() || !api_keys.is_empty())
             {
@@ -1240,6 +1272,7 @@ pub fn run_provider(cmd: ProviderCmd) -> Result<(), String> {
                 api_key,
                 api_keys,
                 api_key_env,
+                oauth: None,
                 models,
                 priority: args.priority,
                 weight: args.weight,
@@ -1538,6 +1571,7 @@ pub fn bind_agent(
                 api_key: None,
                 api_keys: Vec::new(),
                 api_key_env: None,
+                oauth: None,
                 models: Vec::new(),
                 priority: default_priority(),
                 weight: default_weight(),
@@ -1769,6 +1803,7 @@ mod tests {
                 api_key: Some("k1".into()),
                 api_keys: Vec::new(),
                 api_key_env: None,
+                oauth: None,
                 models: vec!["m1".into()],
                 priority: 10,
                 weight: 2,
@@ -1788,6 +1823,7 @@ mod tests {
                 api_key: Some("k2".into()),
                 api_keys: Vec::new(),
                 api_key_env: None,
+                oauth: None,
                 models: vec!["m2".into()],
                 priority: 20,
                 weight: 1,
@@ -1841,6 +1877,7 @@ mod tests {
             api_key: Some("sk-super-secret-value".into()),
             api_keys: Vec::new(),
             api_key_env: None,
+            oauth: None,
             models: vec!["gpt-5.2".into()],
             priority: 10,
             weight: 1,
@@ -1871,6 +1908,7 @@ mod tests {
                 api_key: Some("k1".into()),
                 api_keys: Vec::new(),
                 api_key_env: None,
+                oauth: None,
                 models: vec!["m".into()],
                 priority: 10,
                 weight: 1,
@@ -1890,6 +1928,7 @@ mod tests {
                 api_key: Some("k2".into()),
                 api_keys: Vec::new(),
                 api_key_env: None,
+                oauth: None,
                 models: vec!["m".into()],
                 priority: 20,
                 weight: 1,

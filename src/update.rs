@@ -55,9 +55,15 @@ pub struct UpdateArgs {
     /// Print machine-readable JSON instead of human-readable text.
     #[arg(long)]
     pub json: bool,
+    /// Explicitly run a live check against GitHub Releases (default for `update` / `upgrade`).
+    #[arg(long)]
+    pub check: bool,
     /// Use the 24-hour local cache when fresh (for non-blocking automatic checks).
     #[arg(long)]
     pub cached: bool,
+    /// Skip network requests and inspect only locally cached version state.
+    #[arg(long)]
+    pub offline: bool,
     /// Enable or disable automatic non-intrusive update checks (`on` or `off`).
     #[arg(long, value_enum)]
     pub auto: Option<ToggleState>,
@@ -339,6 +345,13 @@ pub fn sanitize_release_url(candidate: Option<&str>, version: Option<&str>) -> S
     format!("{RELEASES_BASE_URL}/latest")
 }
 
+fn effective_exe_path() -> Option<PathBuf> {
+    if let Some(over) = env::var_os("MAGPIE_RUST_TEST_EXE_PATH").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(over));
+    }
+    env::current_exe().ok()
+}
+
 pub fn detect_install_method(exe: Option<&Path>, surface: Surface) -> &'static str {
     if surface == Surface::Desktop {
         if cfg!(target_os = "macos") {
@@ -350,15 +363,25 @@ pub fn detect_install_method(exe: Option<&Path>, surface: Surface) -> &'static s
         return "desktop-linux";
     }
     if let Some(path) = exe {
-        let s = path.to_string_lossy();
-        if s.contains("/Cellar/magpie-rust/")
-            || s.contains("/opt/homebrew/")
-            || s.contains("/home/linuxbrew/")
-        {
-            return "homebrew";
+        let canonical = fs::canonicalize(path).ok();
+        let candidates: Vec<std::borrow::Cow<'_, str>> = [Some(path), canonical.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(|p| p.to_string_lossy())
+            .collect();
+        for s in &candidates {
+            if s.contains("/Cellar/magpie-rust/")
+                || s.contains("/opt/homebrew/")
+                || s.contains("/home/linuxbrew/")
+                || s.contains("/usr/local/Homebrew/")
+            {
+                return "homebrew";
+            }
         }
-        if s.contains("/.cargo/bin/") || s.contains("\\.cargo\\bin\\") {
-            return "cargo";
+        for s in &candidates {
+            if s.contains("/.cargo/bin/") || s.contains("\\.cargo\\bin\\") {
+                return "cargo";
+            }
         }
     }
     if cfg!(windows) {
@@ -527,7 +550,7 @@ fn build_report(
         status
     };
     let release_url = sanitize_release_url(state.release_url.as_deref(), latest_version.as_deref());
-    let exe = env::current_exe().ok();
+    let exe = effective_exe_path();
     let method = detect_install_method(exe.as_deref(), surface);
     let cmd = upgrade_command(method, latest_version.as_deref(), &release_url);
     let retry_after_unix_s =
@@ -694,7 +717,17 @@ pub fn run(args: UpdateArgs) -> Result<(), String> {
         return Ok(());
     }
 
-    let report = check(args.cached, args.surface);
+    let report = if args.offline {
+        let now = now_unix_s();
+        let status = if state.latest_version.is_some() {
+            CheckStatus::UpToDate
+        } else {
+            CheckStatus::Offline
+        };
+        build_report(&state, &current_version(), status, true, args.surface, now)
+    } else {
+        check(args.cached && !args.check, args.surface)
+    };
     if args.json {
         println!(
             "{}",
@@ -705,6 +738,7 @@ pub fn run(args: UpdateArgs) -> Result<(), String> {
 
     println!("Magpie-Rust Update Check");
     println!("  Current version: v{}", report.current_version);
+    println!("  Install channel: {}", report.install_method);
     match report.status {
         CheckStatus::UpdateAvailable => {
             let latest = report.latest_version.as_deref().unwrap_or("unknown");
@@ -773,10 +807,14 @@ pub fn maybe_notify_cli_stderr() {
         && is_newer_stable(&current, &latest)
         && state.skipped_version.as_deref() != Some(latest.as_str())
     {
+        let exe = effective_exe_path();
+        let method = detect_install_method(exe.as_deref(), Surface::Cli);
+        let release_url = sanitize_release_url(state.release_url.as_deref(), Some(&latest));
+        let cmd = upgrade_command(method, Some(&latest), &release_url);
         let mut err = io::stderr().lock();
         let _ = writeln!(
             err,
-            "\nUpdate available: v{current} -> v{latest} (run `magpie-rust update`, or `--skip {latest}` / `--auto off`)"
+            "\nUpdate available: v{current} -> v{latest}\n  Upgrade ({method}): {cmd}\n  Release: {release_url}  (silence: `magpie-rust update --skip {latest}` or `--auto off`)"
         );
     }
 
