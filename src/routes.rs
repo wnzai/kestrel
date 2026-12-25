@@ -81,7 +81,7 @@ impl History {
     pub fn change(&mut self, from: &Url, to: &Url, reason: &str) {
         self.count += 1;
         let event = json!({"event":"failover","from":from.origin().ascii_serialization(),"to":to.origin().ascii_serialization(),"reason":reason,"time_unix_ms":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()});
-        eprintln!("{event}");
+        crate::paths::write_stderr_line(&event);
         if self.events.len() == 20 {
             self.events.pop_front();
         }
@@ -108,7 +108,7 @@ impl History {
             "reason": reason,
             "time_unix_ms": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
         });
-        eprintln!("{event}");
+        crate::paths::write_stderr_line(&event);
         if self.events.len() == 20 {
             self.events.pop_front();
         }

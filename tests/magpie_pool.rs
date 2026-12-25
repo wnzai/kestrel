@@ -3712,3 +3712,198 @@ async fn read_only_config_dir_forwards_logs_readable_error_and_recovers_after_ch
 
     upstream_srv.abort();
 }
+
+#[tokio::test]
+async fn gateway_survives_broken_stderr_and_syncs_live_quota_on_recovery() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let home = tmp.path();
+    let cfg_dir = home.join(".config").join("magpie-rust");
+    fs::create_dir_all(&cfg_dir).unwrap();
+
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let upstream_srv = tokio::spawn(async move {
+        let app = Router::new().fallback(|| async {
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "id": "msg_stderr_ok",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-opus-5-5",
+                    "content": [{"type": "text", "text": "ok"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 11, "output_tokens": 5}
+                })),
+            )
+        });
+        axum::serve(upstream_listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home,
+        &[
+            "provider",
+            "add",
+            "dead-p",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            "http://127.0.0.1:9",
+            "--api-key-env",
+            "DEAD_KEY",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home,
+        &[
+            "provider",
+            "add",
+            "ok-p",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &format!("http://{upstream_addr}"),
+            "--api-key-env",
+            "OK_KEY",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home,
+        &[
+            "group",
+            "add",
+            "stderr-pool",
+            "models=dead-p/claude-opus-5-5,ok-p/claude-opus-5-5",
+            "routing=failover",
+        ],
+        &[],
+    );
+    run_ok(home, &["claude", "group/stderr-pool"], &[]);
+
+    // Reserve a free port and launch `serve` with a piped stderr whose reader we
+    // immediately close (simulating EPIPE / ENOSPC stderr write failures).
+    let probe_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let gw_addr = probe_listener.local_addr().unwrap();
+    drop(probe_listener);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Also make config dir read-only so `usage_ledger_write_failed` fires while
+        // `LedgerState` mutex is held, exercising both failover + ledger stderr logs.
+        fs::set_permissions(&cfg_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    }
+
+    let mut child = tokio::process::Command::new(magpie_bin())
+        .args([
+            "serve",
+            "--listen",
+            &gw_addr.to_string(),
+            "--upstream",
+            &format!("http://{upstream_addr}"),
+            "--duplicate-window-ms",
+            "0",
+        ])
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("MAGPIE_RUST_NO_UPDATE_CHECK", "1")
+        .env("DEAD_KEY", "sk-dead")
+        .env("OK_KEY", "sk-ok")
+        .env_remove("MAGPIE_RUST_CONFIG")
+        .env_remove("MAGPIE_RUST_HOME")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+
+    // Immediately drop the stderr reader so every stderr write from the gateway fails.
+    drop(child.stderr.take());
+
+    let client = http_client();
+    let health_url = format!("http://{gw_addr}/healthz");
+    let mut ready = false;
+    for _ in 0..80 {
+        if client
+            .get(&health_url)
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == 200)
+        {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(ready, "gateway with closed stderr failed to become ready");
+
+    // Send 3 requests that each trigger failover (`History` mutex stderr log),
+    // `request` stderr log, `response_usage` stderr log, and (on unix)
+    // `usage_ledger_write_failed` stderr log while `LedgerState` mutex is held.
+    for i in 0..3 {
+        let resp = client
+            .post(format!("http://{gw_addr}/v1/messages"))
+            .header("anthropic-version", "2023-06-01")
+            .header("x-api-key", "local")
+            .json(&json!({
+                "model": "claude-opus-5-5",
+                "max_tokens": 8,
+                "messages": [{"role": "user", "content": format!("stderr-fail-{i}")}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "request {i} failed under broken stderr");
+        let _ = resp.bytes().await.unwrap();
+    }
+
+    // `quota --json` queries the running gateway and must report live counts even while
+    // disk writes were blocked.
+    let listen_env = gw_addr.to_string();
+    let q_live: Value = serde_json::from_str(&run_ok(
+        home,
+        &["quota", "--json"],
+        &[("MAGPIE_RUST_LISTEN", listen_env.as_str())],
+    ))
+    .unwrap();
+    assert_eq!(q_live["totals"]["success"], 3);
+    assert_eq!(q_live["totals"]["failovers"], 3);
+    assert_eq!(q_live["totals"]["input_tokens"], 33);
+    assert_eq!(q_live["totals"]["output_tokens"], 15);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Restore writability and run `quota --json` without sending another request:
+        // the `/api/status` probe must flush pending events cleanly to disk.
+        fs::set_permissions(&cfg_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let q_flushed: Value = serde_json::from_str(&run_ok(
+            home,
+            &["quota", "--json"],
+            &[("MAGPIE_RUST_LISTEN", listen_env.as_str())],
+        ))
+        .unwrap();
+        assert_eq!(q_flushed["totals"]["success"], 3);
+        let jsonl_text = fs::read_to_string(cfg_dir.join("usage.jsonl")).unwrap();
+        let valid_lines = jsonl_text
+            .lines()
+            .filter(|l| serde_json::from_str::<Value>(l).is_ok())
+            .count();
+        assert_eq!(valid_lines, 6); // 3 failovers + 3 completions
+        let state_on_disk: Value =
+            serde_json::from_str(&fs::read_to_string(cfg_dir.join("usage-state.json")).unwrap())
+                .unwrap();
+        assert_eq!(state_on_disk["totals"]["success"], 3);
+    }
+
+    let _ = child.kill().await;
+    upstream_srv.abort();
+}

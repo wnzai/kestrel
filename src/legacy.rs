@@ -107,10 +107,10 @@ pub unsafe fn migrate_env_vars() {
         }
     }
     if !migrated.is_empty() {
-        eprintln!(
+        crate::paths::write_stderr_line(format_args!(
             "magpie-rust: migrated from legacy environment variables ({}) -> MAGPIE_RUST_*",
             migrated.join(", ")
-        );
+        ));
     }
 }
 
@@ -159,11 +159,11 @@ pub fn migrate_config_dir(base: &Path) {
         }
     }
     if copied_any {
-        eprintln!(
+        crate::paths::write_stderr_line(format_args!(
             "magpie-rust: migrated from legacy config ({} -> {})",
             legacy_dir.display(),
             new_dir.display()
-        );
+        ));
     }
 }
 
@@ -268,10 +268,10 @@ pub fn migrate_client_backup(path: &Path) -> io::Result<bool> {
     if has_meta {
         let _ = fs::remove_file(&legacy_marker);
     }
-    eprintln!(
+    crate::paths::write_stderr_line(format_args!(
         "magpie-rust: migrated from legacy backup for {} (.kestrel.bak -> .magpie-rust.bak)",
         path.display()
-    );
+    ));
     Ok(true)
 }
 

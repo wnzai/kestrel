@@ -1,8 +1,15 @@
 use std::{
     error::Error,
-    io,
+    fmt,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
+
+/// Writes a single line to stderr without panicking on `ENOSPC`, `EPIPE`, or other I/O errors.
+#[allow(dead_code)]
+pub(crate) fn write_stderr_line(msg: impl fmt::Display) {
+    let _ = writeln!(io::stderr(), "{msg}");
+}
 
 /// Extracts the underlying OS error from `tempfile`'s `PathError`-wrapped `io::Error`
 /// so user-facing errors report only the target path and OS error, never `.tmp*` paths.

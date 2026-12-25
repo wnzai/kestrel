@@ -162,7 +162,7 @@ fn lock_client_path(home: Option<&Path>, client_path: &Path) -> io::Result<Clien
 fn write_with_mode(path: &Path, data: &[u8], new: bool, mode: Option<u32>) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
-    let mut tmp = NamedTempFile::new_in(dir)?;
+    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| crate::paths::strip_temp_path(&e))?;
     tmp.write_all(data)?;
     #[cfg(unix)]
     if let Some(bits) = mode {
@@ -174,9 +174,11 @@ fn write_with_mode(path: &Path, data: &[u8], new: bool, mode: Option<u32>) -> io
     let _ = mode;
     tmp.as_file().sync_all()?;
     if new {
-        tmp.persist_noclobber(path)?;
+        tmp.persist_noclobber(path)
+            .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
     } else {
-        tmp.persist(path)?;
+        tmp.persist(path)
+            .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
     }
     Ok(())
 }
