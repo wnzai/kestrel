@@ -1117,19 +1117,18 @@ fn answer(v: V) -> Option<V> {
     }
     Some(msg)
 }
-pub async fn json_body(mut r: reqwest::Response) -> Option<Bytes> {
-    let mut bytes = vec![];
-    while let Some(b) = r.chunk().await.ok()? {
-        if bytes.len() + b.len() > 4 * 1024 * 1024 {
-            return None;
+/// Translates a pre-validated upstream JSON response value according to the active bridge mode.
+pub fn translate_json_value(mode: Mode, value: V) -> Option<Bytes> {
+    match mode {
+        Mode::MessagesToChat => Some(answer(value)?.to_string().into()),
+        Mode::MessagesToResponses => {
+            Some(messages_from_responses_answer(value)?.to_string().into())
         }
-        bytes.extend_from_slice(&b);
+        Mode::ChatToMessages => Some(chat_answer(value)?.to_string().into()),
+        Mode::ResponsesToMessages => Some(responses_answer(value)?.to_string().into()),
+        Mode::GeminiToMessages => crate::gemini::from_anthropic_value(&value),
+        Mode::GeminiToChat => crate::gemini::from_openai_chat_value(&value),
     }
-    Some(
-        answer(serde_json::from_slice(&bytes).ok()?)?
-            .to_string()
-            .into(),
-    )
 }
 
 #[derive(Default)]
@@ -1869,17 +1868,6 @@ pub fn messages_from_responses_json_bytes(bytes: &[u8]) -> Option<Bytes> {
             .to_string()
             .into(),
     )
-}
-
-pub async fn messages_from_responses_json_body(mut r: reqwest::Response) -> Option<Bytes> {
-    let mut bytes = vec![];
-    while let Some(b) = r.chunk().await.ok()? {
-        if bytes.len() + b.len() > 4 * 1024 * 1024 {
-            return None;
-        }
-        bytes.extend_from_slice(&b);
-    }
-    messages_from_responses_json_bytes(&bytes)
 }
 
 enum OpenFromResponsesItem {
@@ -2830,21 +2818,6 @@ fn chat_answer(v: V) -> Option<V> {
         out["usage"] = chat_usage_json(input, output);
     }
     Some(out)
-}
-
-pub async fn chat_json_body(mut r: reqwest::Response) -> Option<Bytes> {
-    let mut bytes = vec![];
-    while let Some(b) = r.chunk().await.ok()? {
-        if bytes.len() + b.len() > 4 * 1024 * 1024 {
-            return None;
-        }
-        bytes.extend_from_slice(&b);
-    }
-    Some(
-        chat_answer(serde_json::from_slice(&bytes).ok()?)?
-            .to_string()
-            .into(),
-    )
 }
 
 enum ActiveBlock {
@@ -4038,21 +4011,6 @@ fn responses_answer(v: V) -> Option<V> {
         output,
         usage,
     ))
-}
-
-pub async fn responses_json_body(mut r: reqwest::Response) -> Option<Bytes> {
-    let mut bytes = vec![];
-    while let Some(b) = r.chunk().await.ok()? {
-        if bytes.len() + b.len() > 4 * 1024 * 1024 {
-            return None;
-        }
-        bytes.extend_from_slice(&b);
-    }
-    Some(
-        responses_answer(serde_json::from_slice(&bytes).ok()?)?
-            .to_string()
-            .into(),
-    )
 }
 
 enum ActiveResponsesBlock {

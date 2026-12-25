@@ -224,7 +224,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
         Command::Status { json, .. } => {
             let running = status.is_some();
             let mut data = status.unwrap_or_else(
-                || json!({"pid":null,"upstreams":[],"failover_count":0,"recent_requests":[]}),
+                || json!({"pid":null,"upstreams":[],"failover_count":0,"recent_requests":[],"cooldowns":[]}),
             );
             data["running"] = json!(running);
             data["listen"] = json!(addr);
@@ -270,6 +270,24 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                         if let Some(msg) = alert["message"].as_str() {
                             println!("  ! {msg}");
                         }
+                    }
+                }
+                if let Some(cooldowns) = data["cooldowns"].as_array()
+                    && !cooldowns.is_empty()
+                {
+                    println!("\nCooldowns:");
+                    for cd in cooldowns {
+                        let key = cd["key"].as_str().unwrap_or("(unknown)");
+                        let rem = cd["remaining_seconds"].as_u64().unwrap_or(0);
+                        let reason = cd["reason"].as_str().unwrap_or("http_429");
+                        let grp = cd["group"]
+                            .as_str()
+                            .map(|g| format!(" [group/{g}]"))
+                            .unwrap_or_default();
+                        println!(
+                            "  ! {key}{grp}  {reason} cooldown ({} remaining)",
+                            crate::observability::format_countdown(rem)
+                        );
                     }
                 }
                 println!(

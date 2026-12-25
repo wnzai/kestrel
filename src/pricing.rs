@@ -604,4 +604,41 @@ mod tests {
         // Unknown remote model returns None
         assert!(resolve_price(&BTreeMap::new(), "custom", Some("mystery-model-x")).is_none());
     }
+
+    #[test]
+    fn applies_prompt_cache_read_discount_and_creation_surcharge() {
+        // Anthropic Claude Sonnet 4.6: $3/M input, $15/M output; 0.1x cache read, 1.25x cache write.
+        let sonnet =
+            resolve_price(&BTreeMap::new(), "anthropic", Some("claude-sonnet-4-6")).unwrap();
+        let (rm, wm) = cache_multipliers("anthropic", Some("claude-sonnet-4-6"));
+        assert_eq!((rm, wm), (0.10, 1.25));
+
+        // 10k uncached + 80k cache read + 10k cache write = 100k total input, 2k output.
+        // Input: (10k + 80k*0.10 + 10k*1.25)/1M * $3 = 30.5k/1M * $3 = $0.0915
+        // Output: 2k/1M * $15 = $0.0300 -> Total = $0.1215
+        // Baseline input: 100k/1M * $3 = $0.3000 -> Saved = $0.2085
+        let (cost, saved) = sonnet.cost_with_cache(100_000, 2_000, 80_000, 10_000, rm, wm);
+        assert!((cost - 0.1215).abs() < 1e-12, "cost={cost}");
+        assert!((saved - 0.2085).abs() < 1e-12, "saved={saved}");
+
+        // Pure cache creation (no cache read): 10k uncached + 10k cache write = 20k total input.
+        // Actual input: (10k + 10k*1.25)/1M * $3 = $0.0675 (surcharge vs $0.0600 baseline; saved = 0).
+        let (write_cost, write_saved) = sonnet.cost_with_cache(20_000, 0, 0, 10_000, rm, wm);
+        assert!(
+            (write_cost - 0.0675).abs() < 1e-12,
+            "write_cost={write_cost}"
+        );
+        assert_eq!(write_saved, 0.0);
+
+        // OpenAI GPT-5 cached input: 0.10x read, 1.0x write.
+        let (oai_rm, oai_wm) = cache_multipliers("openai", Some("gpt-5.2"));
+        assert_eq!((oai_rm, oai_wm), (0.10, 1.0));
+        // Gemini cached input: 0.25x read, 1.0x write.
+        assert_eq!(
+            cache_multipliers("gemini", Some("gemini-2.5-pro")),
+            (0.25, 1.0)
+        );
+        // GPT-4o cached input: 0.50x read, 1.0x write.
+        assert_eq!(cache_multipliers("openai", Some("gpt-4o")), (0.50, 1.0));
+    }
 }

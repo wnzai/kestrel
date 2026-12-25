@@ -11,7 +11,6 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    io,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -1520,15 +1519,6 @@ where
             yield Ok(Chunk::from(flushed));
         }
     }
-}
-
-/// Wraps a raw JSON byte stream to restore placeholders when buffered as a single JSON body.
-pub async fn restore_json_response(
-    response: reqwest::Response,
-    vault: Arc<PrivacyVault>,
-) -> io::Result<Bytes> {
-    let bytes = response.bytes().await.map_err(io::Error::other)?;
-    Ok(vault.restore_json_bytes(&bytes))
 }
 
 #[cfg(test)]

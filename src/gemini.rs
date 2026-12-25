@@ -565,10 +565,8 @@ fn openai_finish_to_gemini(finish: Option<&str>) -> &'static str {
     }
 }
 
-/// Translates a non-streaming Anthropic Messages JSON response into Gemini GenerateContent JSON.
-pub async fn from_anthropic_json(resp: reqwest::Response) -> Option<Bytes> {
-    let body = resp.bytes().await.ok()?;
-    let v: V = serde_json::from_slice(&body).ok()?;
+/// Translates a pre-validated Anthropic Messages JSON value into Gemini GenerateContent JSON.
+pub fn from_anthropic_value(v: &V) -> Option<Bytes> {
     let mut parts = Vec::new();
     if let Some(content) = v.get("content").and_then(V::as_array) {
         for block in content {
@@ -615,10 +613,8 @@ pub async fn from_anthropic_json(resp: reqwest::Response) -> Option<Bytes> {
     Some(Bytes::from(out.to_string()))
 }
 
-/// Translates a non-streaming OpenAI Chat Completions JSON response into Gemini GenerateContent JSON.
-pub async fn from_openai_chat_json(resp: reqwest::Response) -> Option<Bytes> {
-    let body = resp.bytes().await.ok()?;
-    let v: V = serde_json::from_slice(&body).ok()?;
+/// Translates a pre-validated OpenAI Chat Completions JSON value into Gemini GenerateContent JSON.
+pub fn from_openai_chat_value(v: &V) -> Option<Bytes> {
     let choice = v.get("choices")?.as_array()?.first()?;
     let msg = choice.get("message")?;
     let mut parts = Vec::new();
