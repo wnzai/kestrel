@@ -33,3 +33,24 @@ export function clock(unixMs) {
   const d = new Date(unixMs);
   return [d.getHours(), d.getMinutes(), d.getSeconds()].map((v) => String(v).padStart(2, "0")).join(":");
 }
+
+export function relativeExpiry(expiresAtUnixS, nowMs = Date.now()) {
+  if (expiresAtUnixS == null || !Number.isFinite(Number(expiresAtUnixS))) return null;
+  const diffS = Math.round(Number(expiresAtUnixS) - nowMs / 1000);
+  const abs = Math.abs(diffS);
+  let label;
+  if (abs >= 86400) {
+    const d = Math.floor(abs / 86400);
+    const h = Math.floor((abs % 86400) / 3600);
+    label = h ? `${d}d ${h}h` : `${d}d`;
+  } else if (abs >= 3600) {
+    const h = Math.floor(abs / 3600);
+    const m = Math.floor((abs % 3600) / 60);
+    label = m ? `${h}h ${m}m` : `${h}h`;
+  } else if (abs >= 60) {
+    label = `${Math.floor(abs / 60)}m`;
+  } else {
+    label = `${abs}s`;
+  }
+  return { state: diffS >= 0 ? "future" : "past", label };
+}

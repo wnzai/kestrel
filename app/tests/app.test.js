@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createBridge } from "../ui/src/bridge.js";
-import { bytes, ms, percent } from "../ui/src/format.js";
+import { bytes, ms, percent, relativeExpiry } from "../ui/src/format.js";
 import { initialLocale, messages, systemLocale, translate } from "../ui/src/i18n.js";
 import { snippets } from "../ui/src/snippets.js";
 import { firstRunMock, runningMock } from "./mock-status.js";
@@ -59,6 +59,11 @@ describe("format", () => {
     expect(ms(412.6)).toBe("413 ms");
     expect(percent(29, 32)).toBe(91);
     expect(percent(40, 32)).toBe(100);
+    const now = Date.UTC(2026, 11, 25, 12, 0, 0);
+    expect(relativeExpiry(now / 1000 + 7200, now)).toEqual({ state: "future", label: "2h" });
+    expect(relativeExpiry(now / 1000 + 3900, now)).toEqual({ state: "future", label: "1h 5m" });
+    expect(relativeExpiry(now / 1000 - 600, now)).toEqual({ state: "past", label: "10m" });
+    expect(relativeExpiry(null, now)).toBeNull();
   });
 });
 
@@ -322,5 +327,194 @@ describe("updates", () => {
     expect(root.querySelector('[data-testid="update-banner"]')).toBeNull();
     root.querySelector('[data-tab="settings"]').click();
     expect(root.querySelector('[data-testid="updates"]').textContent).toContain("Offline");
+  });
+
+  it("displays detected install channel and channel-aware upgrade command", async () => {
+    const brewMock = {
+      ...runningMock,
+      update: {
+        current_version: "0.11.0",
+        latest_version: "0.11.1",
+        update_available: true,
+        status: "update_available",
+        cached: true,
+        auto_check: true,
+        skipped_version: null,
+        dismissed_version: null,
+        release_url: "https://github.com/wnzai/magpie-rust/releases/tag/v0.11.1",
+        install_method: "homebrew",
+        upgrade_command: "brew update && brew upgrade wnzai/tap/magpie-rust",
+      },
+    };
+    const { root } = await mount(brewMock);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(root.querySelector('[data-testid="update-banner"]').textContent).toContain("Homebrew");
+    root.querySelector('[data-tab="settings"]').click();
+    const updates = root.querySelector('[data-testid="updates"]');
+    expect(updates.querySelector('[data-testid="update-channel"]').textContent).toContain("Homebrew");
+    expect(updates.textContent).toContain("brew update && brew upgrade wnzai/tap/magpie-rust");
+  });
+});
+
+describe("v0.11.0 OAuth subscriptions, hybrid failover, theme toggle, and zero-PII guard", () => {
+  it("visualizes OAuth expiry/refresh states and hybrid subscription-to-API failover chains", async () => {
+    const nowS = Math.floor(Date.now() / 1000);
+    const hybridMock = {
+      ...runningMock,
+      status: {
+        ...runningMock.status,
+        providers: [
+          {
+            name: "codex-oauth",
+            protocol: "openai-responses",
+            auth: "oauth",
+            base_url: "https://chatgpt.com/backend-api/codex",
+            models: ["gpt-5.3-codex"],
+            priority: 10,
+            weight: 1,
+            enabled: true,
+            api_key_configured: true,
+            api_key_source: "oauth:codex",
+            oauth: { provider: "codex", configured: true, status: "valid", has_refresh_token: true, expires_at_unix_s: nowS + 7200, expired: false, plan: "plus" },
+          },
+          {
+            name: "claude-oauth",
+            protocol: "anthropic",
+            auth: "oauth",
+            base_url: "https://api.anthropic.com",
+            models: ["claude-sonnet-4-5"],
+            priority: 20,
+            weight: 1,
+            enabled: true,
+            api_key_configured: true,
+            api_key_source: "oauth:claude",
+            oauth: { provider: "claude", configured: true, status: "expiring_soon", has_refresh_token: true, expires_at_unix_s: nowS + 180, expired: false, plan: "max" },
+          },
+          {
+            name: "gemini-oauth",
+            protocol: "openai",
+            auth: "oauth",
+            base_url: "https://generativelanguage.googleapis.com",
+            models: ["gemini-2.5-pro"],
+            priority: 30,
+            weight: 1,
+            enabled: true,
+            api_key_configured: true,
+            api_key_source: "oauth:gemini",
+            oauth: { provider: "gemini", configured: true, status: "expired", has_refresh_token: false, expires_at_unix_s: nowS - 600, expired: true, plan: null },
+          },
+          {
+            name: "openai",
+            protocol: "openai-responses",
+            auth: "api-key",
+            base_url: "https://api.openai.com",
+            models: ["gpt-5.5"],
+            priority: 40,
+            weight: 1,
+            enabled: true,
+            api_key_configured: true,
+            api_key_source: "env:OPENAI_API_KEY",
+          },
+        ],
+        groups: [
+          {
+            name: "sub-hybrid",
+            strategy: "failover",
+            targets: [
+              { provider: "codex-oauth", model: "gpt-5.3-codex", spec: "codex-oauth/gpt-5.3-codex" },
+              { provider: "gemini-oauth", model: "gemini-2.5-pro", spec: "gemini-oauth/gemini-2.5-pro" },
+              { provider: "openai", model: "gpt-5.5", spec: "openai/gpt-5.5" },
+            ],
+          },
+        ],
+      },
+    };
+    const { root } = await mount(hybridMock);
+    const providers = [...root.querySelectorAll('[data-testid="provider"]')];
+    expect(providers).toHaveLength(4);
+    expect(providers[0].textContent).toContain("OAuth · codex");
+    expect(providers[0].textContent).toContain("plus");
+    expect(providers[0].textContent).toContain("Valid");
+    expect(providers[0].querySelector(".dot.on")).not.toBeNull();
+
+    expect(providers[1].textContent).toContain("Expiring soon");
+    expect(providers[1].textContent).toContain("magpie-rust auth refresh claude-oauth");
+    expect(providers[1].querySelector(".dot.warn")).not.toBeNull();
+
+    expect(providers[2].textContent).toContain("Expired");
+    expect(providers[2].textContent).toContain("magpie-rust auth import gemini");
+    expect(providers[2].querySelector(".dot.err")).not.toBeNull();
+
+    const hybridBadge = root.querySelector('[data-testid="hybrid-badge"]');
+    expect(hybridBadge).not.toBeNull();
+    expect(hybridBadge.textContent).toContain("Hybrid");
+    const groupText = root.querySelector('[data-testid="group"]').textContent;
+    expect(groupText).toContain("SUB");
+    expect(groupText).toContain("API");
+    expect(root.querySelector(".chain li.is-expired")).not.toBeNull();
+  });
+
+  it("never renders sensitive OAuth tokens, emails, account IDs, or unsafe plan values", async () => {
+    const piiTokens = [
+      "eyJ_SECRET_ACCESS_TOKEN_123",
+      "rt_SECRET_REFRESH_TOKEN_456",
+      "id_SECRET_ID_TOKEN_789",
+      "acct_SECRET_ACCOUNT_ID_000",
+      "owner-secret@example.invalid",
+      "sk-SECRET-INLINE-KEY-999",
+    ];
+    const poisonedMock = {
+      ...runningMock,
+      status: {
+        ...runningMock.status,
+        providers: [
+          {
+            name: "codex-oauth",
+            protocol: "openai-responses",
+            auth: "oauth",
+            base_url: "https://chatgpt.com/backend-api/codex",
+            enabled: true,
+            api_key: piiTokens[5],
+            api_key_configured: true,
+            oauth: {
+              provider: "codex",
+              configured: true,
+              status: "valid",
+              has_refresh_token: true,
+              access_token: piiTokens[0],
+              refresh_token: piiTokens[1],
+              id_token: piiTokens[2],
+              account_id: piiTokens[3],
+              email: piiTokens[4],
+              plan: piiTokens[4], // email-shaped plan must be rejected by safePlan
+            },
+          },
+        ],
+      },
+    };
+    const { root } = await mount(poisonedMock);
+    const html = root.innerHTML;
+    const text = root.textContent;
+    for (const secret of piiTokens) {
+      expect(html).not.toContain(secret);
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it("toggles and persists light/dark theme cleanly", async () => {
+    const storage = memoryStorage();
+    document.body.innerHTML = '<div id="root"></div>';
+    const root = document.getElementById("root");
+    const app = createApp(root, { bridge: createBridge(runningMock), storage, languages: ["en"], pollMs: 0 });
+    await app.start();
+    const themeBtn = root.querySelector('[data-action="theme"]');
+    expect(themeBtn).not.toBeNull();
+    themeBtn.click();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(storage.getItem("magpie-rust.theme")).toBe("dark");
+    root.querySelector('[data-action="theme"]').click();
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(storage.getItem("magpie-rust.theme")).toBe("light");
+    delete document.documentElement.dataset.theme;
   });
 });
