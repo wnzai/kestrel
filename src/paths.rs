@@ -1,4 +1,30 @@
-use std::path::{Path, PathBuf};
+use std::{
+    error::Error,
+    io,
+    path::{Path, PathBuf},
+};
+
+/// Extracts the underlying OS error from `tempfile`'s `PathError`-wrapped `io::Error`
+/// so user-facing errors report only the target path and OS error, never `.tmp*` paths.
+pub(crate) fn strip_temp_path(err: &io::Error) -> io::Error {
+    if let Some(code) = err.raw_os_error() {
+        return io::Error::from_raw_os_error(code);
+    }
+    let mut cur = err.get_ref().map(|e| e as &(dyn Error + 'static));
+    while let Some(src) = cur {
+        if let Some(io_err) = src.downcast_ref::<io::Error>()
+            && let Some(code) = io_err.raw_os_error()
+        {
+            return io::Error::from_raw_os_error(code);
+        }
+        cur = src.source();
+    }
+    let msg = err.to_string();
+    if let Some((head, _)) = msg.rsplit_once(" at path \"") {
+        return io::Error::new(err.kind(), head.to_owned());
+    }
+    io::Error::new(err.kind(), msg)
+}
 
 pub fn config_path() -> Option<PathBuf> {
     resolve(|key| {
