@@ -15,7 +15,13 @@ const MAX_RESPONSES_ITEMS: usize = 1024;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Default,
+    Messages,
     Responses,
+}
+
+#[derive(Default)]
+struct MessagesState {
+    terminated: bool,
 }
 
 struct OpenItem {
@@ -301,6 +307,7 @@ pub fn validated(
         pin_mut!(upstream);
         let mut event = Vec::new();
         let mut tools_seen = HashSet::new();
+        let mut messages = MessagesState::default();
         let mut responses = ResponsesState::default();
         let mut pending_cr = false;
         let mut line_is_empty = true;
@@ -320,7 +327,7 @@ pub fn validated(
             for byte in chunk.iter().copied().map(Some).chain(eof.then_some(None)) {
                 if pending_cr && byte != Some(b'\n') {
                     if line_is_empty {
-                        yield finish_event(&mut event, mode, &mut tools_seen, &mut responses, &report_error)?;
+                        yield finish_event(&mut event, mode, &mut tools_seen, &mut messages, &mut responses, &report_error)?;
                     }
                     line_is_empty = true;
                 }
@@ -335,7 +342,7 @@ pub fn validated(
                 match byte {
                     b'\n' => {
                         if line_is_empty {
-                            yield finish_event(&mut event, mode, &mut tools_seen, &mut responses, &report_error)?;
+                            yield finish_event(&mut event, mode, &mut tools_seen, &mut messages, &mut responses, &report_error)?;
                         }
                         line_is_empty = true;
                     }
@@ -344,14 +351,26 @@ pub fn validated(
                 }
             }
             if eof {
-                if mode == Mode::Responses {
-                    if !event.is_empty() || !responses.terminated {
-                        let reason = "incomplete_responses_stream";
-                        report_error(reason);
-                        Err(io::Error::other(reason))?;
+                match mode {
+                    Mode::Responses => {
+                        if !event.is_empty() || !responses.terminated {
+                            let reason = "incomplete_responses_stream";
+                            report_error(reason);
+                            Err(io::Error::other(reason))?;
+                        }
                     }
-                } else if !event.is_empty() {
-                    yield Chunk::from(Bytes::from(event));
+                    Mode::Messages => {
+                        if !event.is_empty() || !messages.terminated {
+                            let reason = "incomplete_messages_stream";
+                            report_error(reason);
+                            Err(io::Error::other(reason))?;
+                        }
+                    }
+                    Mode::Default => {
+                        if !event.is_empty() {
+                            yield Chunk::from(Bytes::from(event));
+                        }
+                    }
                 }
                 break;
             }
@@ -363,6 +382,7 @@ fn finish_event(
     event: &mut Vec<u8>,
     mode: Mode,
     tools_seen: &mut HashSet<u64>,
+    messages: &mut MessagesState,
     responses: &mut ResponsesState,
     report_error: &impl Fn(&'static str),
 ) -> io::Result<Chunk> {
@@ -410,6 +430,25 @@ fn finish_event(
             bytes: event,
             tokens: Tokens::from_json(&chunk),
             completed_response,
+        });
+    }
+    if mode == Mode::Messages {
+        if matches!(event_name, Some("message_stop" | "error")) {
+            messages.terminated = true;
+        }
+        let Ok(chunk) = serde_json::from_slice::<Value>(&data) else {
+            return Ok(event.into());
+        };
+        if matches!(
+            chunk.get("type").and_then(Value::as_str),
+            Some("message_stop" | "error")
+        ) {
+            messages.terminated = true;
+        }
+        return Ok(Chunk {
+            bytes: event,
+            tokens: Tokens::from_json(&chunk),
+            completed_response: None,
         });
     }
     let Ok(chunk) = serde_json::from_slice::<Value>(&data) else {
@@ -552,5 +591,67 @@ mod tests {
         ])
         .await;
         assert_eq!(err, Some("responses_lifecycle_error"));
+    }
+
+    async fn run_messages(
+        chunks: Vec<reqwest::Result<Bytes>>,
+    ) -> (Vec<Bytes>, Option<&'static str>) {
+        let reported = Arc::new(Mutex::new(None));
+        let reported_c = Arc::clone(&reported);
+        let stream = validated(
+            futures_util::stream::iter(chunks),
+            Mode::Messages,
+            move |reason| {
+                *reported_c.lock().unwrap() = Some(reason);
+            },
+        );
+        let mut out = Vec::new();
+        let mut saw_err = false;
+        pin_mut!(stream);
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(chunk) => out.push(chunk.bytes),
+                Err(_) => {
+                    saw_err = true;
+                    break;
+                }
+            }
+        }
+        let reason = *reported.lock().unwrap();
+        assert_eq!(saw_err, reason.is_some());
+        (out, reason)
+    }
+
+    #[tokio::test]
+    async fn messages_sse_accepts_complete_or_error_and_rejects_truncation() {
+        let start = Bytes::from_static(
+            b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n",
+        );
+        let delta = Bytes::from_static(
+            b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+        );
+        let stop =
+            Bytes::from_static(b"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
+        let err_ev = Bytes::from_static(
+            b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+        );
+
+        let (out, err) = run_messages(vec![Ok(start.clone()), Ok(delta.clone()), Ok(stop)]).await;
+        assert!(err.is_none());
+        assert_eq!(out.len(), 3);
+
+        let (out, err) = run_messages(vec![Ok(start.clone()), Ok(err_ev)]).await;
+        assert!(err.is_none());
+        assert_eq!(out.len(), 2);
+
+        // Clean EOF after 2 chunks without message_stop fails with incomplete_messages_stream.
+        let (out, err) = run_messages(vec![Ok(start.clone()), Ok(delta.clone())]).await;
+        assert_eq!(err, Some("incomplete_messages_stream"));
+        assert_eq!(out.len(), 2);
+
+        // Mid-event truncation fails with incomplete_messages_stream.
+        let partial = Bytes::from_static(b"event: content_block_delta\ndata: {\"type\":\"content");
+        let (_, err) = run_messages(vec![Ok(start), Ok(partial)]).await;
+        assert_eq!(err, Some("incomplete_messages_stream"));
     }
 }

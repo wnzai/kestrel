@@ -5,6 +5,17 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.9] - 2026-12-25
+
+### Fixed
+
+- **Detect premature EOF and mid-event truncation on Anthropic `/v1/messages` SSE streams (`src/sse.rs`, `src/lib.rs`)**: added `sse::Mode::Messages` so direct and bridged Anthropic SSE streams that close before `message_stop` or `error` (including clean HTTP/1.1 EOF after partial chunks) abort the downstream stream with `incomplete_messages_stream` and record the request as failed in `quota` without replaying to another upstream.
+- **Return readable `504 header_timeout` errors and allow configuring upstream header timeout (`src/lib.rs`, `src/bridge.rs`)**: upstream header timeouts now return `error.type = "api_error"` and `error.code = "header_timeout"` with an actionable message stating the timeout duration and explaining that POST requests are not replayed; added `--upstream-timeout-secs` / `MAGPIE_RUST_UPSTREAM_TIMEOUT_SECS` (default `120`).
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 25 → 26, `versionName=0.9.9`), `scripts/install.sh`, website, and 8-language READMEs to `0.9.9`.
+
 ## [0.9.8] - 2026-12-25
 
 ### Fixed

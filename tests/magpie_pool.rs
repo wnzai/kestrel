@@ -2991,3 +2991,297 @@ async fn v080_models_discovery_claude_context_opencode_codex_namespace_and_gemin
 
     server.abort();
 }
+
+#[tokio::test]
+async fn truncated_anthropic_sse_eof_aborts_client_stream_without_replay_and_marks_quota_failed() {
+    use axum::routing::post;
+    use futures_util::StreamExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let home = tempfile::TempDir::new().unwrap();
+    let primary_hits = Arc::new(AtomicUsize::new(0));
+    let backup_hits = Arc::new(AtomicUsize::new(0));
+
+    let p_hits = Arc::clone(&primary_hits);
+    let primary_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary_url = format!("http://{}", primary_listener.local_addr().unwrap());
+    let primary_srv = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/messages",
+            post(move || {
+                let p_hits = Arc::clone(&p_hits);
+                async move {
+                    p_hits.fetch_add(1, Ordering::SeqCst);
+                    // Clean HTTP 200 SSE EOF after 2 events without `message_stop`.
+                    let partial_sse = concat!(
+                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_trunc\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\n",
+                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n"
+                    );
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                        partial_sse,
+                    )
+                        .into_response()
+                }
+            }),
+        );
+        axum::serve(primary_listener, app).await.unwrap();
+    });
+
+    let b_hits = Arc::clone(&backup_hits);
+    let backup_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backup_url = format!("http://{}", backup_listener.local_addr().unwrap());
+    let backup_srv = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/messages",
+            post(move || {
+                let b_hits = Arc::clone(&b_hits);
+                async move {
+                    b_hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({
+                        "id": "msg_backup",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "backup"}]
+                    }))
+                    .into_response()
+                }
+            }),
+        );
+        axum::serve(backup_listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "ant1",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &primary_url,
+            "--api-key",
+            "sk-ant-1",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "ant2",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &backup_url,
+            "--api-key",
+            "sk-ant-2",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "group",
+            "add",
+            "ant-pool",
+            "--models",
+            "ant1/claude-opus-5-5,ant2/claude-opus-5-5",
+            "--strategy",
+            "failover",
+        ],
+        &[],
+    );
+
+    let gw = RunningGateway::start(home.path(), &["--duplicate-window-ms", "0"], &[]).await;
+    let client = http_client();
+
+    let resp = client
+        .post(gw.url("/v1/messages"))
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", "local")
+        .json(&json!({
+            "model": "group/ant-pool",
+            "max_tokens": 16,
+            "stream": true,
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let mut stream = resp.bytes_stream();
+    let mut saw_err = false;
+    let mut received = Vec::new();
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(bytes) => received.extend_from_slice(&bytes),
+            Err(_) => {
+                saw_err = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        saw_err,
+        "client must observe stream error on truncated Anthropic SSE, got clean EOF: {}",
+        String::from_utf8_lossy(&received)
+    );
+    assert_eq!(primary_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        backup_hits.load(Ordering::SeqCst),
+        0,
+        "must not replay mid-stream truncation to backup upstream"
+    );
+
+    // Gateway stays healthy and quota records the truncated stream as an error, not success.
+    let hz = client.get(gw.url("/healthz")).send().await.unwrap();
+    assert_eq!(hz.status(), 200);
+
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let quota_out = run_ok(home.path(), &["quota", "--json"], &[]);
+    let quota: Value = serde_json::from_str(&quota_out).unwrap();
+    assert_eq!(quota["totals"]["requests"], 1, "{quota}");
+    assert_eq!(quota["totals"]["errors"], 1, "{quota}");
+    assert_eq!(quota["totals"]["success"], 0, "{quota}");
+
+    primary_srv.abort();
+    backup_srv.abort();
+}
+
+#[tokio::test]
+async fn slow_upstream_header_timeout_returns_readable_504_without_replay() {
+    use axum::routing::post;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let home = tempfile::TempDir::new().unwrap();
+    let slow_hits = Arc::new(AtomicUsize::new(0));
+    let backup_hits = Arc::new(AtomicUsize::new(0));
+
+    let s_hits = Arc::clone(&slow_hits);
+    let slow_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow_url = format!("http://{}", slow_listener.local_addr().unwrap());
+    let slow_srv = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/messages",
+            post(move || {
+                let s_hits = Arc::clone(&s_hits);
+                async move {
+                    s_hits.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    Json(json!({"id": "too_late"})).into_response()
+                }
+            }),
+        );
+        axum::serve(slow_listener, app).await.unwrap();
+    });
+
+    let b_hits = Arc::clone(&backup_hits);
+    let backup_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backup_url = format!("http://{}", backup_listener.local_addr().unwrap());
+    let backup_srv = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/messages",
+            post(move || {
+                let b_hits = Arc::clone(&b_hits);
+                async move {
+                    b_hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"id": "backup_should_not_run"})).into_response()
+                }
+            }),
+        );
+        axum::serve(backup_listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "slow1",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &slow_url,
+            "--api-key",
+            "sk-slow",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "bak2",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &backup_url,
+            "--api-key",
+            "sk-bak",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "group",
+            "add",
+            "slow-pool",
+            "--models",
+            "slow1/claude-opus-5-5,bak2/claude-opus-5-5",
+            "--strategy",
+            "failover",
+        ],
+        &[],
+    );
+
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--duplicate-window-ms", "0", "--upstream-timeout-secs", "1"],
+        &[],
+    )
+    .await;
+    let client = http_client();
+
+    let resp = client
+        .post(gw.url("/v1/messages"))
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", "local")
+        .json(&json!({
+            "model": "group/slow-pool",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "slow"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 504);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["type"], "api_error", "{body}");
+    assert_eq!(body["error"]["code"], "header_timeout", "{body}");
+    let msg = body["error"]["message"].as_str().unwrap_or("");
+    assert!(msg.contains("1s") && msg.contains("504"), "{msg}");
+    assert!(msg.contains("not replayed"), "{msg}");
+
+    assert_eq!(slow_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        backup_hits.load(Ordering::SeqCst),
+        0,
+        "header timeout must not replay POST without --failover-on-5xx"
+    );
+
+    slow_srv.abort();
+    backup_srv.abort();
+}
