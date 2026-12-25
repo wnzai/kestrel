@@ -1663,7 +1663,8 @@ async fn scenario4b_concurrent_multiprocess_auth_import_provider_add_and_gateway
     let gw = LiveGateway::start(&home, &[]).await;
     let client = http_client();
 
-    // Continuously poll /api/status and /v1/models on the live gateway during the 12-process mutation storm!
+    // Continuously poll /api/status, /v1/models, and CLI `provider list` on the live gateway
+    // during the 12-process mutation storm (exercises concurrent readers + writers on Windows & Unix).
     let stop_poller = Arc::new(AtomicBool::new(false));
     let poller_errors = Arc::new(AtomicUsize::new(0));
     let poller = {
@@ -1681,7 +1682,7 @@ async fn scenario4b_concurrent_multiprocess_auth_import_provider_add_and_gateway
                 {
                     errs.fetch_add(1, Ordering::SeqCst);
                 }
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                tokio::time::sleep(Duration::from_millis(2)).await;
             }
         })
     };
