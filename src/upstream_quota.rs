@@ -15,6 +15,7 @@ use crate::registry::{Protocol, Provider, QuotaGroup, Registry};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
+const MAX_QUOTA_BODY_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UpstreamQuotaResult {
@@ -316,10 +317,29 @@ async fn probe_one(
         return fail(format!("HTTP {}", status.as_u16()));
     }
 
-    let bytes = match resp.bytes().await {
-        Ok(b) => b,
-        Err(_) => return fail("failed reading response body".to_owned()),
-    };
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_QUOTA_BODY_BYTES as u64)
+    {
+        return fail("response body too large (exceeds 1 MiB)".to_owned());
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = match resp.chunk().await {
+        Ok(c) => c,
+        Err(err) => {
+            return fail(if err.is_timeout() {
+                "timed out".to_owned()
+            } else {
+                "failed reading response body".to_owned()
+            });
+        }
+    } {
+        if bytes.len().saturating_add(chunk.len()) > MAX_QUOTA_BODY_BYTES {
+            return fail("response body too large (exceeds 1 MiB)".to_owned());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     let parsed: Value = match serde_json::from_slice(&bytes) {
         Ok(v) => v,
         Err(_) => return fail("invalid JSON response".to_owned()),

@@ -50,8 +50,8 @@ export function createBridge(mock = globalThis.__MAGPIE_RUST_MOCK__) {
         return { ...u, cached: !manual };
       }
       return {
-        current_version: state.setup?.appVersion || state.status?.version || "0.10.0",
-        latest_version: state.setup?.appVersion || state.status?.version || "0.10.0",
+        current_version: state.setup?.appVersion || state.status?.version || "0.10.1",
+        latest_version: state.setup?.appVersion || state.status?.version || "0.10.1",
         update_available: false,
         status: "up_to_date",
         cached: !manual,

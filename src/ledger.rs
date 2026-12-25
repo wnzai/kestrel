@@ -540,25 +540,31 @@ impl UsageLedger {
         reported_input: Option<u64>,
         reported_output: Option<u64>,
     ) {
-        let should_estimate = (200..300).contains(&status) && !failed;
-        let (input_tokens, estimated_input_tokens) = match reported_input {
-            Some(n) => (n, 0),
-            None if should_estimate => {
-                let est = estimate_tokens(ctx.input_bytes);
-                (est, est)
+        let completed_ok = (200..300).contains(&status) && !failed;
+        let (input_tokens, estimated_input_tokens) = if completed_ok {
+            match reported_input {
+                Some(n) => (n, 0),
+                None => {
+                    let est = estimate_tokens(ctx.input_bytes);
+                    (est, est)
+                }
             }
-            None => (0, 0),
+        } else {
+            (0, 0)
         };
-        let (output_tokens, estimated_output_tokens) = match reported_output {
-            Some(n) => (n, 0),
-            None if should_estimate => {
-                let est = estimate_tokens(output_bytes);
-                (est, est)
+        let (output_tokens, estimated_output_tokens) = if completed_ok {
+            match reported_output {
+                Some(n) => (n, 0),
+                None => {
+                    let est = estimate_tokens(output_bytes);
+                    (est, est)
+                }
             }
-            None => (0, 0),
+        } else {
+            (0, 0)
         };
         let estimated = estimated_input_tokens > 0 || estimated_output_tokens > 0;
-        let (cost_usd, priced) = if should_estimate && (input_tokens > 0 || output_tokens > 0) {
+        let (cost_usd, priced) = if completed_ok && (input_tokens > 0 || output_tokens > 0) {
             match ctx.price {
                 Some(p) => (p.cost_usd(input_tokens, output_tokens), true),
                 None => (0.0, false),
