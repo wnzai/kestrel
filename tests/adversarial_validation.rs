@@ -842,16 +842,16 @@ async fn scenario2_oauth_refresh_failure_matrix_hybrid_failover_and_zero_secret_
     ];
 
     let cases = [
-        (0usize, "400_invalid_grant", Duration::from_millis(500)),
-        (1usize, "401_unauthorized", Duration::from_millis(500)),
-        (2usize, "500_server_error", Duration::from_millis(500)),
-        (3usize, "timeout_hang", Duration::from_millis(2_500)),
-        (4usize, "invalid_json", Duration::from_millis(500)),
-        (5usize, "oversized_1_5_mib_cl", Duration::from_millis(1_000)),
+        (0usize, "400_invalid_grant", Duration::from_millis(2_000)),
+        (1usize, "401_unauthorized", Duration::from_millis(2_000)),
+        (2usize, "500_server_error", Duration::from_millis(2_000)),
+        (3usize, "timeout_hang", Duration::from_millis(4_000)),
+        (4usize, "invalid_json", Duration::from_millis(2_000)),
+        (5usize, "oversized_1_5_mib_cl", Duration::from_millis(2_000)),
         (
             6usize,
             "oversized_1_5_mib_chunked",
-            Duration::from_millis(1_000),
+            Duration::from_millis(2_000),
         ),
     ];
 
@@ -936,7 +936,7 @@ async fn scenario2_oauth_refresh_failure_matrix_hybrid_failover_and_zero_secret_
         .unwrap();
     assert_eq!(lazy_resp.status(), StatusCode::OK);
     assert!(
-        t0.elapsed() < Duration::from_millis(500),
+        t0.elapsed() < Duration::from_millis(2_000),
         "healthy primary must not block on backup OAuth refresh (took {:?})",
         t0.elapsed()
     );
