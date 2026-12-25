@@ -9,7 +9,7 @@ use std::{
     path::Path,
     process::{Command as StdCommand, Output, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -17,10 +17,10 @@ use std::{
 
 use axum::{
     Json, Router,
-    body::to_bytes,
+    body::{Body, to_bytes},
     extract::Request,
     http::{StatusCode, header},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -839,4 +839,373 @@ trust_level = "trusted"
     run_ok(home.path(), &["disconnect", "all"], &env);
     assert_eq!(fs::read(&claude_path).unwrap(), orig_claude);
     assert_eq!(fs::read(&codex_path).unwrap(), orig_codex);
+}
+
+#[tokio::test]
+async fn unknown_provider_prefix_returns_friendly_400_without_falling_through() {
+    let home = tempfile::tempdir().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let last_model = Arc::new(Mutex::new(String::new()));
+    let hits_c = Arc::clone(&hits);
+    let last_model_c = Arc::clone(&last_model);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    let upstream = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| {
+            let hits = Arc::clone(&hits_c);
+            let last_model = Arc::clone(&last_model_c);
+            async move {
+                let bytes = axum::body::to_bytes(req.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                hits.fetch_add(1, Ordering::SeqCst);
+                *last_model.lock().unwrap() = body["model"].as_str().unwrap_or("").to_owned();
+                Json(json!({
+                    "id": "chatcmpl-prefix",
+                    "object": "chat.completion",
+                    "model": body["model"].as_str().unwrap_or("model-x"),
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}
+                }))
+                .into_response()
+            }
+        });
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "prov-a",
+            "--protocol",
+            "openai",
+            "--base-url",
+            &format!("http://{upstream_addr}"),
+            "--api-key",
+            "sk-prefix-ok",
+            "--models",
+            "model-x",
+        ],
+        &[],
+    );
+
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--upstream", &format!("http://{upstream_addr}")],
+        &[],
+    )
+    .await;
+    let client = http_client();
+
+    // Known prefix routes cleanly to prov-a with stripped model.
+    let ok_resp = client
+        .post(gw.url("/v1/chat/completions"))
+        .header("authorization", "Bearer local")
+        .json(&json!({"model": "prov-a/model-x", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(last_model.lock().unwrap().as_str(), "model-x");
+
+    // Unknown prefix (no agent route) returns friendly 400 without hitting upstream.
+    let unk1 = client
+        .post(gw.url("/v1/chat/completions"))
+        .header("authorization", "Bearer local")
+        .json(&json!({"model": "no-such-prov/model-z", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unk1.status(), StatusCode::BAD_REQUEST);
+    let unk1_body: Value = unk1.json().await.unwrap();
+    assert_eq!(unk1_body["error"]["code"], "unknown_provider");
+    assert!(
+        unk1_body["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("magpie-rust provider list"),
+        "{unk1_body}"
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Even with opencode bound to a fixed model, an unknown provider prefix must not silently route to prov-a.
+    run_ok(
+        home.path(),
+        &["opencode", "prov-a/model-x", "--no-wire"],
+        &[],
+    );
+    let unk2 = client
+        .post(gw.url("/v1/chat/completions"))
+        .header("authorization", "Bearer local")
+        .json(&json!({"model": "no-such-prov/model-z", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unk2.status(), StatusCode::BAD_REQUEST);
+    let unk2_body: Value = unk2.json().await.unwrap();
+    assert_eq!(unk2_body["error"]["code"], "unknown_provider");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Wildcard bound route (e.g. OpenRouter-style) still allows vendor-namespaced models,
+    // while explicit `magpie-rust/<unknown>/<model>` is still rejected.
+    run_ok(home.path(), &["opencode", "prov-a/*", "--no-wire"], &[]);
+    let wild_ok = client
+        .post(gw.url("/v1/chat/completions"))
+        .header("authorization", "Bearer local")
+        .json(
+            &json!({"model": "vendor-x/model-z", "messages": [{"role": "user", "content": "hi"}]}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wild_ok.status(), StatusCode::OK);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert_eq!(last_model.lock().unwrap().as_str(), "vendor-x/model-z");
+
+    let explicit_unk = client
+        .post(gw.url("/v1/chat/completions"))
+        .header("authorization", "Bearer local")
+        .json(&json!({"model": "magpie-rust/no-such-prov/model-z", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(explicit_unk.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    drop(gw);
+    upstream.abort();
+}
+
+#[tokio::test]
+async fn sse_mid_stream_disconnect_does_not_double_count_quota_on_retry() {
+    let home = tempfile::tempdir().unwrap();
+    let attempt = Arc::new(AtomicUsize::new(0));
+    let attempt_c = Arc::clone(&attempt);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    let upstream = tokio::spawn(async move {
+        let app = Router::new().fallback(move |_req: Request| {
+            let attempt = Arc::clone(&attempt_c);
+            async move {
+                let n = attempt.fetch_add(1, Ordering::SeqCst) + 1;
+                let stream = async_stream::stream! {
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4\",\"content\":[],\"usage\":{\"input_tokens\":20,\"output_tokens\":0}}}\n\n"
+                    ));
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+                    ));
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n"
+                    ));
+                    if n == 1 {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        yield Err(std::io::Error::new(
+                            std::io::ErrorKind::ConnectionReset,
+                            "simulated mid-stream drop",
+                        ));
+                        return;
+                    }
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo world\"}}\n\n"
+                    ));
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+                    ));
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":10}}\n\n"
+                    ));
+                    yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+                        b"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                    ));
+                };
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from_stream(stream))
+                    .unwrap()
+            }
+        });
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "sse-ant",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &format!("http://{upstream_addr}"),
+            "--api-key",
+            "sk-sse-ok",
+            "--models",
+            "claude-sonnet-4",
+        ],
+        &[],
+    );
+
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--upstream", &format!("http://{upstream_addr}")],
+        &[],
+    )
+    .await;
+    let client = http_client();
+
+    // Attempt 1: mid-stream drop.
+    let resp1 = client
+        .post(gw.url("/v1/messages"))
+        .header("x-api-key", "local")
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "sse-ant/claude-sonnet-4",
+            "max_tokens": 16,
+            "stream": true,
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp1.status(), StatusCode::OK);
+    let _ = resp1.bytes().await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let mid_q: Value =
+        serde_json::from_str(&run_ok(home.path(), &["quota", "--json"], &[])).unwrap();
+    assert_eq!(mid_q["totals"]["requests"], 1, "{mid_q}");
+    assert_eq!(mid_q["totals"]["success"], 0, "{mid_q}");
+    assert_eq!(mid_q["totals"]["errors"], 1, "{mid_q}");
+    assert_eq!(
+        mid_q["totals"]["input_tokens"], 0,
+        "aborted stream must not bill input tokens: {mid_q}"
+    );
+    assert_eq!(mid_q["totals"]["output_tokens"], 0, "{mid_q}");
+
+    // Attempt 2: client retries and receives complete stream.
+    let resp2 = client
+        .post(gw.url("/v1/messages"))
+        .header("x-api-key", "local")
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "sse-ant/claude-sonnet-4",
+            "max_tokens": 16,
+            "stream": true,
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let body2 = resp2.text().await.unwrap();
+    assert!(body2.contains("Hel") && body2.contains("lo world") && body2.contains("message_stop"));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let final_q: Value =
+        serde_json::from_str(&run_ok(home.path(), &["quota", "--json"], &[])).unwrap();
+    assert_eq!(final_q["totals"]["requests"], 2, "{final_q}");
+    assert_eq!(final_q["totals"]["success"], 1, "{final_q}");
+    assert_eq!(final_q["totals"]["errors"], 1, "{final_q}");
+    assert_eq!(
+        final_q["totals"]["input_tokens"], 20,
+        "retry must not double-count input tokens: {final_q}"
+    );
+    assert_eq!(final_q["totals"]["output_tokens"], 10, "{final_q}");
+
+    drop(gw);
+    upstream.abort();
+}
+
+#[tokio::test]
+async fn upstream_quota_rejects_oversized_body_with_readable_error() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let app = Router::new().fallback(move |req: Request| async move {
+            match req.uri().path() {
+                "/oversized-cl" => {
+                    let mut big = String::with_capacity(2 * 1024 * 1024 + 64);
+                    big.push_str("{\"pad\":\"");
+                    big.extend(std::iter::repeat_n('A', 2 * 1024 * 1024));
+                    big.push_str("\",\"info\":{\"spend\":1,\"max_budget\":10}}");
+                    (StatusCode::OK, [("content-type", "application/json")], big).into_response()
+                }
+                "/oversized-chunked" => {
+                    let stream = async_stream::stream! {
+                        yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"{\"pad\":\""));
+                        let chunk = axum::body::Bytes::from(vec![b'B'; 256 * 1024]);
+                        for _ in 0..8 {
+                            yield Ok(chunk.clone());
+                        }
+                        yield Ok(axum::body::Bytes::from_static(b"\",\"info\":{\"spend\":1,\"max_budget\":10}}"));
+                    };
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "application/json")
+                        .body(Body::from_stream(stream))
+                        .unwrap()
+                }
+                "/ok" => Json(json!({"info": {"spend": 12.5, "max_budget": 100.0}})).into_response(),
+                _ => (StatusCode::NOT_FOUND, "missing").into_response(),
+            }
+        });
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let providers_path = home.path().join("providers.json");
+    fs::write(
+        &providers_path,
+        serde_json::to_string_pretty(&json!({
+            "providers": [{
+                "id": "quota-cap-prov",
+                "key": "sk-quota-cap-secret",
+                "openai": format!("http://{addr}/v1"),
+                "baseAPI": "openai",
+                "quotaGroups": [
+                    {"name": "OversizedCL", "url": format!("http://{addr}/oversized-cl"), "used": "$info.spend", "limit": "$info.max_budget"},
+                    {"name": "OversizedChunked", "url": format!("http://{addr}/oversized-chunked"), "used": "$info.spend", "limit": "$info.max_budget"},
+                    {"name": "Healthy", "url": format!("http://{addr}/ok"), "used": "$info.spend", "limit": "$info.max_budget"}
+                ]
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    run_ok(
+        home.path(),
+        &["import-magpie", "--from", providers_path.to_str().unwrap()],
+        &[],
+    );
+
+    let home_path = home.path().to_path_buf();
+    let out = tokio::task::spawn_blocking(move || run_ok(&home_path, &["quota", "--json"], &[]))
+        .await
+        .unwrap();
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    let uq = parsed["upstream_quotas"].as_array().unwrap();
+    assert_eq!(uq.len(), 3);
+    for name in ["OversizedCL", "OversizedChunked"] {
+        let item = uq.iter().find(|q| q["group"] == name).unwrap();
+        assert_eq!(item["ok"], false, "{item}");
+        assert!(
+            item["error"].as_str().unwrap_or("").contains("too large"),
+            "{item}"
+        );
+    }
+    let ok_item = uq.iter().find(|q| q["group"] == "Healthy").unwrap();
+    assert_eq!(ok_item["ok"], true, "{ok_item}");
+    assert_eq!(ok_item["used"], 12.5);
+    assert_eq!(ok_item["limit"], 100.0);
+
+    server.abort();
 }

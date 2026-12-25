@@ -784,6 +784,7 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
         "invalid_task_id" => "X-Magpie-Task-Id must be sent once, as 1-64 characters of A-Z, a-z, 0-9, '.', '_' or '-'.".to_owned(),
         "unsupported_sse_encoding" => "the upstream compressed an SSE stream, which Magpie-Rust cannot inspect. Disable compression on the upstream.".to_owned(),
         "unknown_route_group" => "unknown routing group. Create it with `magpie-rust group add <name> --models ...` or inspect `magpie-rust group list`.".to_owned(),
+        "unknown_provider" => "unknown provider prefix in model. Check configured providers with `magpie-rust provider list`, or add one with `magpie-rust provider add <name> ...`.".to_owned(),
         "empty_route_group" => "routing group has no enabled provider targets. Check `magpie-rust group list` and `magpie-rust provider list`.".to_owned(),
         "provider_disabled" => "selected provider is disabled. Re-enable it with `magpie-rust provider add <name> ...`.".to_owned(),
         "missing_provider_credential" => "cross-protocol target provider has no API key configured. Run `magpie-rust provider add <name> --api-key-env <ENV>` or `magpie-rust setup`.".to_owned(),
@@ -839,6 +840,7 @@ fn static_reason(reason: &str) -> &'static str {
         "invalid_task_id",
         "unsupported_sse_encoding",
         "unknown_route_group",
+        "unknown_provider",
         "empty_route_group",
         "provider_disabled",
         "missing_provider_credential",
@@ -1946,36 +1948,55 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         ) || gemini_route.is_some())
     {
         let reg = &reg_snap;
+        let explicit_gateway_prefix = request_model.as_deref().is_some_and(|m| {
+            m.starts_with("magpie-rust/")
+                || m.starts_with("magpie/")
+                || legacy::strip_model_prefix(m).is_some()
+        });
         let normalized_model = request_model.as_deref().map(|m| {
             m.strip_prefix("magpie-rust/")
                 .or_else(|| m.strip_prefix("magpie/"))
                 .or_else(|| legacy::strip_model_prefix(m))
                 .unwrap_or(m)
         });
+        let bound_agent_route = explicit_agent
+            .as_deref()
+            .and_then(|agent| reg.agent_routes.get(agent))
+            .or_else(|| reg.agent_routes.get(&resolved_agent))
+            .or_else(|| {
+                (route == "/v1/chat/completions"
+                    && explicit_agent.is_none()
+                    && !reg.agent_routes.contains_key("opencode"))
+                .then(|| reg.agent_routes.get("gemini"))
+                .flatten()
+            });
         let target_spec: Option<String> = if let Some(m) = normalized_model
             && m.starts_with("group/")
         {
             Some(m.to_owned())
         } else if let Some(m) = normalized_model
             && let Some((prov, rest)) = m.split_once('/')
+            && !prov.is_empty()
             && !rest.is_empty()
             && reg.providers.contains_key(prov)
         {
             Some(m.to_owned())
-        } else if let Some(agent) = explicit_agent.as_deref()
-            && let Some(bound) = reg.agent_routes.get(agent)
+        } else if let Some(m) = normalized_model
+            && let Some((prov, rest)) = m.split_once('/')
+            && !prov.is_empty()
+            && !rest.is_empty()
+            && !reg.providers.is_empty()
+            && (explicit_gateway_prefix
+                || (!bound_agent_route.is_some_and(|b| b == "passthrough" || b.ends_with("/*"))
+                    && !reg
+                        .providers
+                        .values()
+                        .any(|p| p.enabled && p.models.iter().any(|pm| pm == m))))
         {
-            Some(bound.clone())
-        } else if let Some(bound) = reg.agent_routes.get(&resolved_agent) {
-            Some(bound.clone())
-        } else if route == "/v1/chat/completions"
-            && explicit_agent.is_none()
-            && !reg.agent_routes.contains_key("opencode")
-            && let Some(bound) = reg.agent_routes.get("gemini")
-        {
+            Some(m.to_owned())
+        } else if let Some(bound) = bound_agent_route {
             Some(bound.clone())
         } else if let Some(m) = normalized_model
-            && !m.contains('/')
             && let Some(prov) = find_provider_for_bare_model(reg, route, m)
         {
             Some(format!("{}/{m}", prov.name))

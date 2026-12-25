@@ -747,9 +747,12 @@ impl RegistryStore {
         }
 
         if let Some((prov_name, model)) = spec.split_once('/')
+            && !prov_name.is_empty()
             && !model.is_empty()
-            && let Some(provider) = reg.providers.get(prov_name)
         {
+            let Some(provider) = reg.providers.get(prov_name) else {
+                return Err("unknown_provider");
+            };
             if !provider.enabled {
                 return Err("provider_disabled");
             }

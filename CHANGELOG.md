@@ -5,6 +5,18 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-25
+
+### Fixed
+
+- **Reject unknown `<provider>/<model>` prefixes with friendly HTTP `400` (`src/lib.rs`, `src/registry.rs`)**: Unknown provider prefixes no longer silently fall through to a fixed agent route or legacy default upstream; returns structured `unknown_provider` guidance while preserving wildcard (`<provider>/*`), `passthrough`, and explicitly listed vendor-namespaced models.
+- **Prevent double-counted quota tokens on SSE mid-stream disconnect + retry (`src/ledger.rs`)**: Failed/incomplete completions (`failed == true` or non-2xx) record zero input/output tokens in `UsageLedger::record_completion` (consistent with `cost_usd = 0.0`), preventing aborted `message_start` input tokens from being billed twice on retry.
+- **Enforce 1 MiB response body cap in upstream `quotaGroups` probes (`src/upstream_quota.rs`)**: Rejects oversized `Content-Length` and chunked quota probe bodies immediately with a readable `response body too large (exceeds 1 MiB)` error instead of buffering unbounded payloads into memory.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 31 → 32, `versionName=0.10.1`), `scripts/install.sh`, website, and 8-language READMEs to `0.10.1`.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added
