@@ -374,6 +374,52 @@ try {
     }
   }
 
+  // Verify sticky header does not overlap section headings on nav anchor clicks (1440px single-row & 1024px wrapped nav)
+  for (const vp of [VIEWPORTS[0], VIEWPORTS[1]]) {
+    for (const lang of ["en", "zh-CN"]) {
+      totalChecks += 1;
+      const page = await browser.newPage();
+      await page.setRequestInterception(true);
+      page.on("request", (req) => {
+        if (req.url().startsWith("https://api.github.com/")) {
+          req.respond({ status: 200, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify({ stargazers_count: 128 }) });
+        } else {
+          req.continue();
+        }
+      });
+      await page.setViewport({ width: vp.width, height: vp.height });
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+      await page.goto(`${siteUrl}?lang=${lang}`, { waitUntil: "networkidle0" });
+      await page.evaluate(() => {
+        for (const el of document.querySelectorAll(".reveal")) el.classList.add("in");
+      });
+      const hrefs = await page.$$eval('header.top nav a[href^="#"]', (as) => as.map((a) => a.getAttribute("href")));
+      for (const href of hrefs) {
+        await page.click(`header.top nav a[href="${href}"]`);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const clearance = await page.evaluate((hash) => {
+          const header = document.querySelector("header.top");
+          const target = document.querySelector(hash);
+          if (!header || !target) return { ok: false, reason: "missing element" };
+          const hRect = header.getBoundingClientRect();
+          const heading = target.querySelector("h2, .metric-kicker") || target;
+          const tRect = heading.getBoundingClientRect();
+          const sticky = getComputedStyle(header).position === "sticky";
+          return {
+            ok: !sticky || tRect.top >= hRect.bottom - 1,
+            headerBottom: Math.round(hRect.bottom),
+            headingTop: Math.round(tRect.top),
+            sticky,
+          };
+        }, href);
+        if (!clearance.ok) {
+          failures.push(`site-anchor[${vp.name} ${lang} ${href}]: heading top ${clearance.headingTop}px overlaps sticky header bottom ${clearance.headerBottom}px`);
+        }
+      }
+      await page.close();
+    }
+  }
+
   // Audit Web Dashboard (Dashboard + Settings tabs)
   for (const vp of VIEWPORTS) {
     for (const theme of ["light", "dark"]) {

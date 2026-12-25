@@ -61,7 +61,8 @@
 @media (prefers-contrast: more) { :root { --muted: var(--text); --line: var(--text); } }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 4.8rem; overflow-x: clip; }
+html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; overflow-x: clip; }
+section[id], .stage[id] { scroll-margin-top: 5.5rem; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -530,6 +531,8 @@ footer a:hover { color: var(--text); }
 
 /* RESPONSIVE */
 @media (max-width: 72rem) {
+  html { scroll-padding-top: 7.5rem; }
+  section[id], .stage[id] { scroll-margin-top: 7.5rem; }
   .hero { grid-template-columns: minmax(0, 1fr); }
   .hero-copy { max-width: 44rem; }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -538,6 +541,8 @@ footer a:hover { color: var(--text); }
   .dl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 52rem) {
+  html { scroll-padding-top: 1.5rem; }
+  section[id], .stage[id] { scroll-margin-top: 1.5rem; }
   .stage { grid-template-columns: minmax(0, 1fr); padding: .85rem; }
   .steps-grid { grid-template-columns: minmax(0, 1fr); }
   header.top { position: static; }

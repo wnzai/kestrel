@@ -6,7 +6,7 @@ import { snippets } from "../ui/src/snippets.js";
 import { firstRunMock, runningMock } from "./mock-status.js";
 
 globalThis.__MAGPIE_RUST_NO_AUTOSTART__ = true;
-const { createApp } = await import("../ui/src/main.js");
+const { createApp, escapeHtml } = await import("../ui/src/main.js");
 
 const memoryStorage = () => {
   const data = new Map();
@@ -516,5 +516,55 @@ describe("v0.11.0 OAuth subscriptions, hybrid failover, theme toggle, and zero-P
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(storage.getItem("magpie-rust.theme")).toBe("light");
     delete document.documentElement.dataset.theme;
+  });
+
+  it("escapes HTML and attribute characters (& < > \" ' `) against malicious provider, version, and error strings", async () => {
+    expect(escapeHtml(`a&b<c>d"e'f\`g`)).toBe("a&amp;b&lt;c&gt;d&quot;e&#39;f&#96;g");
+    const maliciousProvider = `evil"'/><img src=x onerror=1>`;
+    const maliciousVersion = `0.12.0"' data-pwn="1"><svg onload=1>`;
+    const maliciousError = `boom'"><script>window.__xss=1</script>`;
+    const xssMock = {
+      ...runningMock,
+      status: {
+        ...runningMock.status,
+        providers: [
+          {
+            name: maliciousProvider,
+            protocol: `openai"'><b id="pwn">`,
+            auth: "oauth",
+            base_url: "https://example.invalid",
+            enabled: true,
+            api_key_configured: true,
+            oauth: { provider: "codex", configured: true, status: "expired", has_refresh_token: true },
+          },
+        ],
+        upstream: { reachable: false, error: maliciousError },
+      },
+      update: {
+        current_version: "0.11.0",
+        latest_version: maliciousVersion,
+        update_available: true,
+        status: "update_available",
+        cached: true,
+        auto_check: true,
+        skipped_version: null,
+        dismissed_version: null,
+        release_url: "https://github.com/wnzai/magpie-rust/releases/latest",
+        install_method: `homebrew'"><img src=x>`,
+        upgrade_command: `brew upgrade '"><img src=x>`,
+      },
+    };
+    const { root } = await mount(xssMock);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(root.querySelector("img[src='x']")).toBeNull();
+    expect(root.querySelector("svg[onload]")).toBeNull();
+    expect(root.querySelector("script")).toBeNull();
+    expect(root.querySelector("#pwn")).toBeNull();
+    const skipBtn = root.querySelector('[data-update-action="skip"]');
+    expect(skipBtn).not.toBeNull();
+    expect(skipBtn.dataset.version).toBe(maliciousVersion);
+    expect(skipBtn.hasAttribute("data-pwn")).toBe(false);
+    expect(root.querySelector('[data-testid="provider"]').textContent).toContain(maliciousProvider);
+    expect(root.querySelector('[data-testid="upstream"]').textContent).toContain(maliciousError);
   });
 });
