@@ -162,9 +162,11 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     const rows = providers.map((p) => {
       const u = used[p.name] ?? {};
       const live = p.enabled && current.startsWith(p.base_url);
-      const state = !p.enabled ? `<span class="tag off">${t("providerOff")}</span>` : !p.api_key_configured ? `<span class="tag warn">${t("keyNone")}</span>` : live ? `<span class="tag live">${t("current")}</span>` : "";
-      return `<div class="provider ${p.enabled ? "" : "disabled"}" data-testid="provider"><span class="dot ${p.enabled && p.api_key_configured ? "on" : ""}"></span>
-        <strong class="mono">${escape(p.name)}</strong><span class="muted mono small">${escape(p.protocol)}</span>${state}
+      const configured = Boolean(p.api_key_configured || p.oauth?.configured);
+      const oauthTag = p.auth === "oauth" ? `<span class="tag">OAuth</span>` : "";
+      const state = !p.enabled ? `<span class="tag off">${t("providerOff")}</span>` : !configured ? `<span class="tag warn">${t("keyNone")}</span>` : live ? `<span class="tag live">${t("current")}</span>` : "";
+      return `<div class="provider ${p.enabled ? "" : "disabled"}" data-testid="provider"><span class="dot ${p.enabled && configured ? "on" : ""}"></span>
+        <strong class="mono">${escape(p.name)}</strong><span class="muted mono small">${escape(p.protocol)}</span>${oauthTag}${state}
         <span class="muted mono small push">${num(u.requests ?? 0)} req${u.status_429 || u.status_503 ? ` · <b class="bad">${u.status_429 ?? 0}×429 ${u.status_503 ?? 0}×503</b>` : ""}</span></div>`;
     }).join("");
     const groups = (st.groups ?? []).map((g) => `<div class="group" data-testid="group"><div class="group-head"><code>group/${escape(g.name)}</code><span class="tag">${escape(g.strategy)}</span></div>

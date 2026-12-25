@@ -215,6 +215,36 @@ it("shows agent routes, provider pool, failover groups, profiles and the usage l
   expect(root.querySelector('[data-testid="gate"]').textContent).toContain("Armed");
 });
 
+it("renders OAuth subscription providers with OAuth badge and without false missing-key warning", async () => {
+  const oauthMock = {
+    ...runningMock,
+    status: {
+      ...runningMock.status,
+      providers: [
+        {
+          name: "codex-oauth",
+          protocol: "openai-responses",
+          auth: "oauth",
+          base_url: "https://chatgpt.com/backend-api/codex",
+          models: ["gpt-5.3-codex"],
+          priority: 50,
+          weight: 1,
+          enabled: true,
+          api_key_configured: true,
+          api_key_source: "oauth:codex",
+          oauth: { provider: "codex", configured: true, status: "valid", has_refresh_token: true },
+        },
+      ],
+    },
+  };
+  const { root } = await mount(oauthMock);
+  const prov = root.querySelector('[data-testid="provider"]');
+  expect(prov.textContent).toContain("codex-oauth");
+  expect(prov.textContent).toContain("OAuth");
+  expect(prov.textContent).not.toContain("No key");
+  expect(prov.querySelector(".dot.on")).not.toBeNull();
+});
+
 describe("updates", () => {
   it("shows a non-intrusive update banner that can be opened, skipped, or dismissed", async () => {
     const mock = {

@@ -221,7 +221,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
     };
     let status = inspect();
     match cmd {
-        Command::Status { json } => {
+        Command::Status { json, .. } => {
             let running = status.is_some();
             let mut data = status.unwrap_or_else(
                 || json!({"pid":null,"upstreams":[],"failover_count":0,"recent_requests":[]}),

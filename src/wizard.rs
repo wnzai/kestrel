@@ -468,6 +468,7 @@ pub fn run_with_io(
         api_key,
         api_keys: Vec::new(),
         api_key_env: api_key_env.clone(),
+        oauth: None,
         models: vec![model.clone()],
         priority: 100,
         weight: 1,

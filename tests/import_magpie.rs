@@ -183,7 +183,7 @@ fn import_magpie_dry_run_overwrite_0600_and_redaction() {
         "user@example.invalid",
     ];
 
-    // 1. --dry-run previews without creating magpie.json and leaks zero secrets.
+    // 1. --dry-run previews BOTH providers.json AND logins.json without creating magpie.json and leaks zero secrets.
     let dry_out = run_ok(
         home.path(),
         &[
@@ -200,10 +200,35 @@ fn import_magpie_dry_run_overwrite_0600_and_redaction() {
     }
     let dry_json: Value = serde_json::from_str(&dry_out).unwrap();
     assert_eq!(dry_json["dry_run"], true);
-    assert_eq!(dry_json["imported"].as_array().unwrap().len(), 3);
+    assert_eq!(dry_json["imported"].as_array().unwrap().len(), 4);
     assert_eq!(dry_json["oauth_logins_detected"], true);
+    assert_eq!(dry_json["oauth_logins_imported"], json!(["codex-oauth"]));
     let magpie_json_path = home.path().join(".config/magpie-rust/magpie.json");
     assert!(!magpie_json_path.exists());
+
+    // 1b. --no-logins skips logins.json and imports only API-key providers.
+    let no_logins_out = run_ok(
+        home.path(),
+        &[
+            "import-magpie",
+            "--from",
+            providers_path.to_str().unwrap(),
+            "--no-logins",
+            "--dry-run",
+            "--json",
+        ],
+        &[],
+    );
+    let no_logins_json: Value = serde_json::from_str(&no_logins_out).unwrap();
+    assert_eq!(no_logins_json["imported"].as_array().unwrap().len(), 3);
+    assert_eq!(no_logins_json["oauth_logins_detected"], true);
+    assert_eq!(
+        no_logins_json["oauth_logins_imported"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
 
     // 2. Real import writes magpie.json with 0600 permissions and leaks zero secrets.
     let imp_out = run_ok(
@@ -216,6 +241,7 @@ fn import_magpie_dry_run_overwrite_0600_and_redaction() {
     }
     assert!(imp_out.contains("mock-claude"));
     assert!(imp_out.contains("mock-resp"));
+    assert!(imp_out.contains("codex-oauth"));
     assert!(imp_out.contains("2 keys"));
     assert!(imp_out.contains("logins.json"));
     assert!(magpie_json_path.is_file());
@@ -238,7 +264,15 @@ fn import_magpie_dry_run_overwrite_0600_and_redaction() {
     }
     let items: Value = serde_json::from_str(&list_out).unwrap();
     let arr = items.as_array().unwrap();
-    assert_eq!(arr.len(), 3);
+    assert_eq!(arr.len(), 4);
+    let codex_oauth = arr.iter().find(|p| p["name"] == "codex-oauth").unwrap();
+    assert_eq!(codex_oauth["auth"], "oauth");
+    assert_eq!(codex_oauth["protocol"], "openai-responses");
+    assert_eq!(
+        codex_oauth["base_url"],
+        "https://chatgpt.com/backend-api/codex"
+    );
+    assert_eq!(codex_oauth["api_key_configured"], true);
     let resp = arr.iter().find(|p| p["name"] == "mock-resp").unwrap();
     assert_eq!(resp["protocol"], "openai-responses");
     assert_eq!(resp["base_url"], "https://responses.example.invalid");
@@ -261,7 +295,7 @@ fn import_magpie_dry_run_overwrite_0600_and_redaction() {
     );
     let skip_json: Value = serde_json::from_str(&skip_out).unwrap();
     assert_eq!(skip_json["imported"].as_array().unwrap().len(), 0);
-    assert_eq!(skip_json["skipped"].as_array().unwrap().len(), 3);
+    assert_eq!(skip_json["skipped"].as_array().unwrap().len(), 4);
 
     // 4. Re-import with --overwrite replaces existing providers cleanly.
     let over_out = run_ok(
@@ -276,7 +310,7 @@ fn import_magpie_dry_run_overwrite_0600_and_redaction() {
         &[],
     );
     let over_json: Value = serde_json::from_str(&over_out).unwrap();
-    assert_eq!(over_json["overwritten"].as_array().unwrap().len(), 3);
+    assert_eq!(over_json["overwritten"].as_array().unwrap().len(), 4);
     assert_eq!(over_json["skipped"].as_array().unwrap().len(), 0);
 }
 

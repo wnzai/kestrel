@@ -6,6 +6,7 @@ mod gemini;
 mod import;
 mod ledger;
 mod legacy;
+mod oauth;
 mod paths;
 mod pricing;
 mod privacy;
@@ -63,7 +64,8 @@ Usage: {usage}
 
 Start:
   setup          Interactive first-run wizard (provider, agent, start, smoke test)
-  import-magpie  Import providers, key pools, and quotaGroups from original Magpie
+  import-magpie  Import providers, key pools, quotaGroups, and OAuth logins from original Magpie
+  auth           Import and inspect official subscription OAuth accounts (Codex / Claude / Gemini)
   up             Start the configured gateway in the background
   down           Stop the managed gateway
 
@@ -85,7 +87,7 @@ Observe:
   status      Show gateway status, privacy redactions, and connected clients
   doctor      Diagnose port, config, upstream reachability, and client wiring
   quota       Show tokens, USD cost, 429/503 counts, failovers, and redactions
-  update      Check for stable updates and show upgrade instructions (never auto-installs)
+  update      Check for stable updates and show upgrade instructions (alias: `upgrade`)
 
 Options:
 {options}
@@ -107,8 +109,13 @@ struct Cli {
 enum Command {
     /// Interactive first-run setup wizard (also supports `--yes` for scripts and CI).
     Setup(wizard::SetupArgs),
-    /// Import providers, multi-key pools, models, and quotaGroups from original Magpie.
+    /// Import providers, multi-key pools, models, quotaGroups, and OAuth logins from original Magpie.
     ImportMagpie(import::ImportMagpieArgs),
+    /// Import, inspect, and refresh official subscription OAuth accounts (pure Rust, zero browser runtime).
+    Auth {
+        #[command(subcommand)]
+        command: oauth::AuthCmd,
+    },
     /// Run the gateway in the foreground.
     #[command(hide = true, after_help = QUICK_START)]
     Serve(Config),
@@ -120,6 +127,9 @@ enum Command {
     Status {
         #[arg(long)]
         json: bool,
+        /// Skip non-blocking update check notices and background cache refresh.
+        #[arg(long)]
+        offline: bool,
     },
     /// Write a config file plus Codex and OpenCode snippets that point at the gateway.
     #[command(hide = true)]
@@ -137,6 +147,9 @@ enum Command {
         /// Print raw machine-readable JSON instead of the human checklist.
         #[arg(long)]
         json: bool,
+        /// Skip non-blocking update check notices and background cache refresh.
+        #[arg(long)]
+        offline: bool,
         /// Test an unsaved set of URLs instead of the saved routes.
         #[arg(long, requires = "upstream")]
         preview: bool,
@@ -213,6 +226,7 @@ enum Command {
         offline: bool,
     },
     /// Check for stable updates and print platform-appropriate upgrade instructions (no silent install).
+    #[command(alias = "upgrade")]
     Update(update::UpdateArgs),
 }
 
@@ -325,6 +339,7 @@ struct Gateway {
     health: Vec<Arc<status::Health>>,
     history: Mutex<routes::History>,
     registry: Arc<registry::RegistryStore>,
+    oauth: Arc<oauth::OAuthManager>,
     usage_ledger: Arc<ledger::UsageLedger>,
     sessions: Arc<sessions::SessionStore>,
     privacy: Arc<privacy::PrivacyVault>,
@@ -393,7 +408,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
     let replace = cmd == Some("configure") || (cmd == Some("doctor") && preview);
     let config = if matches!(
         cmd,
-        Some("configure" | "disconnect" | "down" | "update" | "import-magpie")
+        Some("configure" | "disconnect" | "down" | "update" | "upgrade" | "import-magpie" | "auth")
     ) {
         None
     } else {
@@ -499,6 +514,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             code
         }
         Command::ImportMagpie(args) => done(import::run(args, cli.home)),
+        Command::Auth { command } => done(oauth::run_auth(command, cli.home)),
         Command::Up => {
             let code = done(background::run(Command::Up, cli.home).map_err(|e| e.to_string()));
             if code == ExitCode::SUCCESS {
@@ -507,11 +523,12 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             code
         }
         Command::Down => done(background::run(Command::Down, cli.home).map_err(|e| e.to_string())),
-        Command::Status { json } => {
+        Command::Status { json, offline } => {
             let code = done(
-                background::run(Command::Status { json }, cli.home).map_err(|e| e.to_string()),
+                background::run(Command::Status { json, offline }, cli.home)
+                    .map_err(|e| e.to_string()),
             );
-            if code == ExitCode::SUCCESS && !json {
+            if code == ExitCode::SUCCESS && !json && !offline {
                 update::maybe_notify_cli_stderr();
             }
             code
@@ -530,6 +547,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Command::Doctor {
             clients_only,
             json,
+            offline,
             preview,
             upstream,
             routes,
@@ -545,7 +563,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
                 }
             }
             let code = done(clients::run(cli.home, None, clients_only, json, preview));
-            if code == ExitCode::SUCCESS && !json && !clients_only {
+            if code == ExitCode::SUCCESS && !json && !clients_only && !offline {
                 update::maybe_notify_cli_stderr();
             }
             code
@@ -589,7 +607,7 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
             offline,
         } => {
             let code = done(ledger::run_quota(json, reset, !offline));
-            if code == ExitCode::SUCCESS && !json && !reset {
+            if code == ExitCode::SUCCESS && !json && !reset && !offline {
                 update::maybe_notify_cli_stderr();
             }
             code
@@ -617,7 +635,9 @@ async fn serve(
     config: Config,
     config_file: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
-    let registry = Arc::new(registry::RegistryStore::open(registry::registry_path())?);
+    let registry_path = registry::registry_path();
+    let registry = Arc::new(registry::RegistryStore::open(registry_path.clone())?);
+    let oauth = Arc::new(oauth::OAuthManager::new(registry_path));
     let _managed = background::running_lock()?;
     let listener = match tokio::net::TcpListener::bind(config.listen).await {
         Ok(listener) => listener,
@@ -671,6 +691,7 @@ async fn serve(
         requests: status::Recent::default(),
         history: Mutex::default(),
         registry,
+        oauth,
         usage_ledger,
         sessions,
         privacy: Arc::new(privacy::PrivacyVault::new()),
@@ -844,6 +865,8 @@ fn static_reason(reason: &str) -> &'static str {
         "empty_route_group",
         "provider_disabled",
         "missing_provider_credential",
+        "oauth_refresh_failed",
+        "codex_oauth_requires_responses",
         "passthrough_cross_protocol_blocked",
         "bridge_translation_failed",
         "invalid_caller_key",
@@ -1039,6 +1062,8 @@ struct PreparedCandidate {
     group_name: Option<String>,
     model: String,
     key_slot: Option<(usize, usize)>,
+    oauth_cfg: Option<oauth::OAuthConfig>,
+    codex_collect_sse: bool,
     target: Url,
     path: String,
     mode: Option<bridge::Mode>,
@@ -1050,6 +1075,7 @@ struct PreparedCandidate {
 
 enum PrepError {
     Auth(&'static str),
+    OAuthRefresh(String),
     ResponsesReject(&'static str, &'static str),
     BridgeReject(&'static str, &'static str),
     Translate,
@@ -1062,6 +1088,10 @@ impl PrepError {
                 r,
                 "provider API key is missing for cross-protocol translation",
             ),
+            Self::OAuthRefresh(_) => (
+                "oauth_refresh_failed",
+                "OAuth token refresh failed before forwarding",
+            ),
             Self::ResponsesReject(r, d) | Self::BridgeReject(r, d) => (r, d),
             Self::Translate => (
                 "bridge_translation_failed",
@@ -1069,6 +1099,68 @@ impl PrepError {
             ),
         }
     }
+}
+
+fn apply_oauth_headers(headers: &mut HeaderMap, cfg: &oauth::OAuthConfig) -> Result<(), PrepError> {
+    let token = cfg
+        .effective_access_token()
+        .ok_or(PrepError::Auth("missing_provider_credential"))?;
+    let auth_val: HeaderValue = format!("Bearer {token}")
+        .parse()
+        .map_err(|_| PrepError::Translate)?;
+    headers.insert(header::AUTHORIZATION, auth_val);
+    headers.remove("x-api-key");
+    headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    headers.insert(header::ACCEPT_ENCODING, "identity".parse().unwrap());
+
+    match cfg.provider {
+        oauth::OAuthProviderKind::Codex => {
+            headers.remove("chatgpt-account-id");
+            if let Some(account_id) = cfg.effective_account_id() {
+                let acct_val: HeaderValue = account_id.parse().map_err(|_| PrepError::Translate)?;
+                headers.insert("chatgpt-account-id", acct_val);
+            }
+            headers.insert("openai-beta", "responses=experimental".parse().unwrap());
+            headers.insert("originator", "codex_cli_rs".parse().unwrap());
+            headers.insert(header::ACCEPT, "text/event-stream".parse().unwrap());
+        }
+        oauth::OAuthProviderKind::Claude => {
+            if !headers.contains_key("anthropic-version") {
+                headers.insert("anthropic-version", "2023-06-01".parse().unwrap());
+            }
+            let merged_beta = match headers
+                .get("anthropic-beta")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(existing)
+                    if existing
+                        .split(',')
+                        .any(|part| part.trim() == oauth::CLAUDE_OAUTH_BETA_HEADER) =>
+                {
+                    existing.to_owned()
+                }
+                Some(existing) => format!("{existing},{}", oauth::CLAUDE_OAUTH_BETA_HEADER),
+                None => oauth::CLAUDE_OAUTH_BETA_HEADER.to_owned(),
+            };
+            if let Ok(val) = merged_beta.parse() {
+                headers.insert("anthropic-beta", val);
+            }
+        }
+        oauth::OAuthProviderKind::Gemini => {}
+    }
+    Ok(())
+}
+
+fn clean_oauth_headers(idem: Option<&HeaderValue>) -> HeaderMap {
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    h.insert(header::ACCEPT_ENCODING, "identity".parse().unwrap());
+    if let Some(i) = idem {
+        h.insert("idempotency-key", i.clone());
+    }
+    h
 }
 
 fn is_safe_unprocessed_failover(reason: &str) -> bool {
@@ -1090,7 +1182,8 @@ fn rewrite_model(body: &Bytes, new_model: &str, ensure_chat_stream_usage: bool) 
     Some(v.to_string().into())
 }
 
-fn prepare_candidates_for_target(
+#[allow(clippy::too_many_arguments)]
+async fn prepare_candidates_for_target(
     route: &str,
     path: &str,
     original_body: &Bytes,
@@ -1098,7 +1191,33 @@ fn prepare_candidates_for_target(
     idem: Option<&HeaderValue>,
     cand: &registry::Candidate,
     sessions: &sessions::SessionStore,
+    oauth_mgr: &oauth::OAuthManager,
+    http_client: &reqwest::Client,
 ) -> Result<Vec<PreparedCandidate>, PrepError> {
+    if cand.provider.auth == registry::AuthMode::Oauth {
+        let raw_oauth = cand
+            .provider
+            .oauth
+            .as_ref()
+            .ok_or(PrepError::Auth("missing_provider_credential"))?;
+        let fresh_oauth = oauth_mgr
+            .ensure_fresh(http_client, &cand.provider.name, raw_oauth)
+            .await
+            .map_err(PrepError::OAuthRefresh)?;
+        let single = prepare_candidate_with_key(
+            route,
+            path,
+            original_body,
+            client_headers,
+            idem,
+            cand,
+            sessions,
+            None,
+            None,
+            Some(fresh_oauth),
+        )?;
+        return Ok(vec![single]);
+    }
     let keys = cand.provider.resolve_api_keys();
     if keys.len() <= 1 {
         let single = prepare_candidate_with_key(
@@ -1110,6 +1229,7 @@ fn prepare_candidates_for_target(
             cand,
             sessions,
             keys.into_iter().next(),
+            None,
             None,
         )?;
         return Ok(vec![single]);
@@ -1127,6 +1247,7 @@ fn prepare_candidates_for_target(
             sessions,
             Some(key),
             Some((idx + 1, total)),
+            None,
         )?);
     }
     Ok(out)
@@ -1143,16 +1264,26 @@ fn prepare_candidate_with_key(
     sessions: &sessions::SessionStore,
     provider_key: Option<String>,
     key_slot: Option<(usize, usize)>,
+    oauth_cfg: Option<oauth::OAuthConfig>,
 ) -> Result<PreparedCandidate, PrepError> {
     let target = cand.provider.parsed_url().ok_or(PrepError::Translate)?;
+    let is_codex_oauth = oauth_cfg
+        .as_ref()
+        .is_some_and(|o| o.provider == oauth::OAuthProviderKind::Codex);
     if let Some((_, gemini_streaming)) = gemini::parse_route(route) {
         return match cand.provider.protocol {
             registry::Protocol::Anthropic => {
                 if cand.provider.auth == registry::AuthMode::Passthrough {
                     return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
                 }
-                let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
-                let h = anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?;
+                let h = if let Some(ref ocfg) = oauth_cfg {
+                    let mut h = clean_oauth_headers(idem);
+                    apply_oauth_headers(&mut h, ocfg)?;
+                    h
+                } else {
+                    let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
+                    anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
+                };
                 let translated =
                     gemini::to_anthropic_request(original_body, &cand.model, gemini_streaming)
                         .map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
@@ -1161,6 +1292,8 @@ fn prepare_candidate_with_key(
                     group_name: cand.group.clone(),
                     model: cand.model.clone(),
                     key_slot,
+                    oauth_cfg,
+                    codex_collect_sse: false,
                     target,
                     path: "/v1/messages".to_owned(),
                     mode: Some(bridge::Mode::GeminiToMessages),
@@ -1174,7 +1307,17 @@ fn prepare_candidate_with_key(
                 if cand.provider.auth == registry::AuthMode::Passthrough {
                     return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
                 }
-                let h = if let Some(key) = provider_key {
+                if is_codex_oauth {
+                    return Err(PrepError::BridgeReject(
+                        "codex_oauth_requires_responses",
+                        "Codex OAuth subscription endpoints support /v1/responses and /v1/messages",
+                    ));
+                }
+                let h = if let Some(ref ocfg) = oauth_cfg {
+                    let mut h = clean_oauth_headers(idem);
+                    apply_oauth_headers(&mut h, ocfg)?;
+                    h
+                } else if let Some(key) = provider_key {
                     openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
                 } else if cand.provider.is_loopback() {
                     openai_noauth_headers(idem)
@@ -1189,6 +1332,8 @@ fn prepare_candidate_with_key(
                     group_name: cand.group.clone(),
                     model: cand.model.clone(),
                     key_slot,
+                    oauth_cfg,
+                    codex_collect_sse: false,
                     target,
                     path: "/v1/chat/completions".to_owned(),
                     mode: Some(bridge::Mode::GeminiToChat),
@@ -1211,7 +1356,9 @@ fn prepare_candidate_with_key(
     match (route, cand.provider.protocol) {
         ("/v1/messages", registry::Protocol::Anthropic) => {
             let mut h = client_headers.clone();
-            if let Some(key) = provider_key {
+            if let Some(ref ocfg) = oauth_cfg {
+                apply_oauth_headers(&mut h, ocfg)?;
+            } else if let Some(key) = provider_key {
                 let val: HeaderValue = key.parse().map_err(|_| PrepError::Translate)?;
                 h.insert("x-api-key", val);
                 h.remove(header::AUTHORIZATION);
@@ -1224,6 +1371,8 @@ fn prepare_candidate_with_key(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 key_slot,
+                oauth_cfg,
+                codex_collect_sse: false,
                 target,
                 path: path.to_owned(),
                 mode: None,
@@ -1237,8 +1386,16 @@ fn prepare_candidate_with_key(
             "/v1/chat/completions",
             registry::Protocol::Openai | registry::Protocol::OpenaiResponses,
         ) => {
+            if is_codex_oauth {
+                return Err(PrepError::BridgeReject(
+                    "codex_oauth_requires_responses",
+                    "Codex OAuth subscription endpoints support /v1/responses and /v1/messages",
+                ));
+            }
             let mut h = client_headers.clone();
-            if let Some(key) = provider_key {
+            if let Some(ref ocfg) = oauth_cfg {
+                apply_oauth_headers(&mut h, ocfg)?;
+            } else if let Some(key) = provider_key {
                 let val: HeaderValue = format!("Bearer {key}")
                     .parse()
                     .map_err(|_| PrepError::Translate)?;
@@ -1250,6 +1407,8 @@ fn prepare_candidate_with_key(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 key_slot,
+                oauth_cfg,
+                codex_collect_sse: false,
                 target,
                 path: path.to_owned(),
                 mode: None,
@@ -1260,8 +1419,32 @@ fn prepare_candidate_with_key(
             })
         }
         ("/v1/responses", registry::Protocol::Openai | registry::Protocol::OpenaiResponses) => {
+            if is_codex_oauth {
+                let ocfg = oauth_cfg.as_ref().expect("codex oauth config");
+                let (adapted, client_streaming) =
+                    oauth::adapt_codex_responses_body(&rewritten).ok_or(PrepError::Translate)?;
+                let mut h = clean_oauth_headers(idem);
+                apply_oauth_headers(&mut h, ocfg)?;
+                return Ok(PreparedCandidate {
+                    provider_name: cand.provider.name.clone(),
+                    group_name: cand.group.clone(),
+                    model: cand.model.clone(),
+                    key_slot,
+                    oauth_cfg,
+                    codex_collect_sse: !client_streaming,
+                    target,
+                    path: "/responses".to_owned(),
+                    mode: None,
+                    body: Bytes::from(adapted),
+                    headers: h,
+                    streaming: true,
+                    include_usage: false,
+                });
+            }
             let mut h = client_headers.clone();
-            if let Some(key) = provider_key {
+            if let Some(ref ocfg) = oauth_cfg {
+                apply_oauth_headers(&mut h, ocfg)?;
+            } else if let Some(key) = provider_key {
                 let val: HeaderValue = format!("Bearer {key}")
                     .parse()
                     .map_err(|_| PrepError::Translate)?;
@@ -1273,6 +1456,8 @@ fn prepare_candidate_with_key(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 key_slot,
+                oauth_cfg,
+                codex_collect_sse: false,
                 target,
                 path: path.to_owned(),
                 mode: None,
@@ -1287,7 +1472,11 @@ fn prepare_candidate_with_key(
                 return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
             }
             // Cross-protocol: never forward Anthropic x-api-key to an OpenAI provider.
-            let h = if let Some(key) = provider_key {
+            let h = if let Some(ref ocfg) = oauth_cfg {
+                let mut h = clean_oauth_headers(idem);
+                apply_oauth_headers(&mut h, ocfg)?;
+                h
+            } else if let Some(key) = provider_key {
                 openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
             } else if cand.provider.is_loopback() {
                 openai_noauth_headers(idem)
@@ -1301,6 +1490,8 @@ fn prepare_candidate_with_key(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 key_slot,
+                oauth_cfg,
+                codex_collect_sse: false,
                 target,
                 path: "/v1/chat/completions".to_owned(),
                 mode: Some(bridge::Mode::MessagesToChat),
@@ -1315,26 +1506,54 @@ fn prepare_candidate_with_key(
                 return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
             }
             // Cross-protocol: never forward Anthropic x-api-key to an OpenAI Responses provider.
-            let h = if let Some(key) = provider_key {
+            let (translated, client_streaming) = bridge::messages_to_responses_request(&rewritten)
+                .map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
+            if is_codex_oauth {
+                let ocfg = oauth_cfg.as_ref().expect("codex oauth config");
+                let (adapted, _) =
+                    oauth::adapt_codex_responses_body(&translated).ok_or(PrepError::Translate)?;
+                let mut h = clean_oauth_headers(idem);
+                apply_oauth_headers(&mut h, ocfg)?;
+                return Ok(PreparedCandidate {
+                    provider_name: cand.provider.name.clone(),
+                    group_name: cand.group.clone(),
+                    model: cand.model.clone(),
+                    key_slot,
+                    oauth_cfg,
+                    codex_collect_sse: !client_streaming,
+                    target,
+                    path: "/responses".to_owned(),
+                    mode: Some(bridge::Mode::MessagesToResponses),
+                    body: Bytes::from(adapted),
+                    headers: h,
+                    streaming: client_streaming,
+                    include_usage: false,
+                });
+            }
+            let h = if let Some(ref ocfg) = oauth_cfg {
+                let mut h = clean_oauth_headers(idem);
+                apply_oauth_headers(&mut h, ocfg)?;
+                h
+            } else if let Some(key) = provider_key {
                 openai_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
             } else if cand.provider.is_loopback() {
                 openai_noauth_headers(idem)
             } else {
                 return Err(PrepError::Auth("missing_provider_credential"));
             };
-            let (translated, streaming) = bridge::messages_to_responses_request(&rewritten)
-                .map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
             Ok(PreparedCandidate {
                 provider_name: cand.provider.name.clone(),
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 key_slot,
+                oauth_cfg,
+                codex_collect_sse: false,
                 target,
                 path: "/v1/responses".to_owned(),
                 mode: Some(bridge::Mode::MessagesToResponses),
                 body: translated,
                 headers: h,
-                streaming,
+                streaming: client_streaming,
                 include_usage: false,
             })
         }
@@ -1343,8 +1562,14 @@ fn prepare_candidate_with_key(
                 return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
             }
             // Cross-protocol: never forward OpenAI Authorization to Anthropic.
-            let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
-            let h = anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?;
+            let h = if let Some(ref ocfg) = oauth_cfg {
+                let mut h = clean_oauth_headers(idem);
+                apply_oauth_headers(&mut h, ocfg)?;
+                h
+            } else {
+                let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
+                anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
+            };
             let (translated, streaming, include_usage) =
                 bridge::chat_request(&rewritten).map_err(|(r, d)| PrepError::BridgeReject(r, d))?;
             Ok(PreparedCandidate {
@@ -1352,6 +1577,8 @@ fn prepare_candidate_with_key(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 key_slot,
+                oauth_cfg,
+                codex_collect_sse: false,
                 target,
                 path: "/v1/messages".to_owned(),
                 mode: Some(bridge::Mode::ChatToMessages),
@@ -1366,8 +1593,14 @@ fn prepare_candidate_with_key(
                 return Err(PrepError::Auth("passthrough_cross_protocol_blocked"));
             }
             // Cross-protocol: never forward OpenAI Authorization to Anthropic; expand local sessions if present.
-            let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
-            let h = anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?;
+            let h = if let Some(ref ocfg) = oauth_cfg {
+                let mut h = clean_oauth_headers(idem);
+                apply_oauth_headers(&mut h, ocfg)?;
+                h
+            } else {
+                let key = provider_key.ok_or(PrepError::Auth("missing_provider_credential"))?;
+                anthropic_bridge_headers(&key, idem).ok_or(PrepError::Translate)?
+            };
             let (translated, streaming) =
                 bridge::responses_request_with_sessions(&rewritten, Some(sessions))
                     .map_err(|(r, d)| PrepError::ResponsesReject(r, d))?;
@@ -1376,6 +1609,8 @@ fn prepare_candidate_with_key(
                 group_name: cand.group.clone(),
                 model: cand.model.clone(),
                 key_slot,
+                oauth_cfg,
+                codex_collect_sse: false,
                 target,
                 path: "/v1/messages".to_owned(),
                 mode: Some(bridge::Mode::ResponsesToMessages),
@@ -2048,7 +2283,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             idem.as_ref(),
                             cand,
                             &state.sessions,
-                        ) {
+                            &state.oauth,
+                            &state.client,
+                        )
+                        .await
+                        {
                             Ok(mut list) => prepared.append(&mut list),
                             Err(e) => {
                                 let (code, detail) = e.describe();
@@ -2072,6 +2311,20 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     if prepared.is_empty() {
                         let skipped_hdr = skipped_targets.join(",");
                         let mut resp = match first_err {
+                            Some(PrepError::OAuthRefresh(msg)) => {
+                                log(
+                                    route,
+                                    StatusCode::UNAUTHORIZED,
+                                    estimate,
+                                    0,
+                                    Some("oauth_refresh_failed"),
+                                );
+                                caller_auth_error(
+                                    StatusCode::UNAUTHORIZED,
+                                    "oauth_refresh_failed",
+                                    msg,
+                                )
+                            }
                             Some(PrepError::ResponsesReject(reason, detail)) => {
                                 log(route, REJECTED, estimate, 0, Some(reason));
                                 bridge::responses_reject(reason, detail)
@@ -2119,423 +2372,537 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     let allow_5xx_replay = replay || state.config.failover_on_5xx;
     let mut failover_diag_headers: Vec<(&'static str, String)> = Vec::new();
 
-    let (upstream, active_mode, active_streaming, active_include_usage, ledger_ctx, routed_meta) =
-        if let Some((prepared, is_group, skipped_targets)) = pool_dispatch {
-            if !skipped_targets.is_empty() {
-                failover_diag_headers.push(("x-magpie-skipped-targets", skipped_targets.join(",")));
-            }
-            let mut idx = 0usize;
-            let mut local_attempts = 0u32;
-            let total_targets = prepared.len();
-            let chosen_response = loop {
-                let cand = &prepared[idx];
-                let next = prepared.get(idx + 1);
-                let cand_ctx = ledger::RecordContext {
-                    provider: cand.provider_name.clone(),
-                    group: cand.group_name.clone(),
-                    agent: resolved_agent.clone(),
-                    caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
-                    model: Some(cand.model.clone()),
-                    route: public_path(route).to_owned(),
-                    input_bytes: estimate,
-                    price: pricing::resolve_price(
-                        &reg_snap.pricing_overrides,
-                        &cand.provider_name,
-                        Some(cand.model.as_str()),
+    let (
+        upstream,
+        active_mode,
+        active_streaming,
+        active_include_usage,
+        active_is_codex_oauth,
+        active_codex_collect_sse,
+        ledger_ctx,
+        routed_meta,
+    ) = if let Some((mut prepared, is_group, skipped_targets)) = pool_dispatch {
+        if !skipped_targets.is_empty() {
+            failover_diag_headers.push(("x-magpie-skipped-targets", skipped_targets.join(",")));
+        }
+        let mut idx = 0usize;
+        let mut local_attempts = 0u32;
+        let mut oauth_refreshed_for_idx = false;
+        let total_targets = prepared.len();
+        let chosen_response = loop {
+            let cand_provider_name = prepared[idx].provider_name.clone();
+            let cand_group_name = prepared[idx].group_name.clone();
+            let cand_model = prepared[idx].model.clone();
+            let cand_key_slot = prepared[idx].key_slot;
+            let cand_target = prepared[idx].target.clone();
+            let cand_path = prepared[idx].path.clone();
+            let cand_mode = prepared[idx].mode;
+            let cand_oauth = prepared[idx].oauth_cfg.clone();
+            let cand_headers = prepared[idx].headers.clone();
+            let cand_body = prepared[idx].body.clone();
+            let next_meta = prepared
+                .get(idx + 1)
+                .map(|n| (n.provider_name.clone(), n.key_slot, n.target.clone()));
+            let cand_ctx = ledger::RecordContext {
+                provider: cand_provider_name.clone(),
+                group: cand_group_name.clone(),
+                agent: resolved_agent.clone(),
+                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+                model: Some(cand_model.clone()),
+                route: public_path(route).to_owned(),
+                input_bytes: estimate,
+                price: pricing::resolve_price(
+                    &reg_snap.pricing_overrides,
+                    &cand_provider_name,
+                    Some(cand_model.as_str()),
+                ),
+            };
+            attempts += 1;
+            local_attempts += 1;
+            let req = state
+                .client
+                .request(
+                    parts.method.clone(),
+                    format!(
+                        "{}{}",
+                        cand_target.as_str().trim_end_matches('/'),
+                        cand_path
                     ),
-                };
-                attempts += 1;
-                local_attempts += 1;
-                let req = state
-                    .client
-                    .request(
-                        parts.method.clone(),
-                        format!(
-                            "{}{}",
-                            cand.target.as_str().trim_end_matches('/'),
-                            cand.path
-                        ),
-                    )
-                    .headers(cand.headers.clone())
-                    .body(cand.body.clone())
-                    .send();
-                let timeout_secs = state.config.upstream_timeout_secs;
-                let sent = match tokio::time::timeout(Duration::from_secs(timeout_secs), req).await
-                {
-                    Ok(result) => result,
-                    Err(_) => {
-                        if let Some(next_cand) = next.filter(|_| allow_5xx_replay) {
-                            state.usage_ledger.record_failover(&cand_ctx, 504);
-                            state.history.lock().unwrap().change_named(
-                                &cand.target,
-                                &next_cand.target,
-                                "header_timeout",
-                                cand.group_name.as_deref(),
-                                &cand.provider_name,
-                                &next_cand.provider_name,
-                            );
-                            idx += 1;
-                            local_attempts = 0;
-                            continue;
-                        }
-                        state.usage_ledger.record_completion(
-                            &cand_ctx,
-                            StatusCode::GATEWAY_TIMEOUT.as_u16(),
-                            true,
-                            0,
-                            None,
-                            None,
-                        );
-                        log(
-                            route,
-                            StatusCode::GATEWAY_TIMEOUT,
-                            estimate,
-                            attempts,
-                            Some("header_timeout"),
-                        );
-                        if let Some(mode) = cand.mode {
-                            return bridge::mode_error(mode, StatusCode::GATEWAY_TIMEOUT);
-                        }
-                        return failure(
-                            StatusCode::GATEWAY_TIMEOUT,
+                )
+                .headers(cand_headers)
+                .body(cand_body)
+                .send();
+            let timeout_secs = state.config.upstream_timeout_secs;
+            let sent = match tokio::time::timeout(Duration::from_secs(timeout_secs), req).await {
+                Ok(result) => result,
+                Err(_) => {
+                    if let Some((next_provider, _, next_target)) =
+                        next_meta.as_ref().filter(|_| allow_5xx_replay)
+                    {
+                        state.usage_ledger.record_failover(&cand_ctx, 504);
+                        state.history.lock().unwrap().change_named(
+                            &cand_target,
+                            next_target,
                             "header_timeout",
-                            timeout_secs,
-                            timeout_secs,
-                            "seconds",
+                            cand_group_name.as_deref(),
+                            &cand_provider_name,
+                            next_provider,
                         );
+                        idx += 1;
+                        local_attempts = 0;
+                        oauth_refreshed_for_idx = false;
+                        continue;
                     }
-                };
-                match sent {
-                    Ok(response) => {
-                        let status_code = response.status().as_u16();
-                        let next_is_same_provider_key = next.is_some_and(|n| {
-                            n.provider_name == cand.provider_name && n.key_slot != cand.key_slot
-                        });
-                        let (response, reason) = if (is_group
-                            || allow_5xx_replay
-                            || next_is_same_provider_key)
-                            && next.is_some()
+                    state.usage_ledger.record_completion(
+                        &cand_ctx,
+                        StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                        true,
+                        0,
+                        None,
+                        None,
+                    );
+                    log(
+                        route,
+                        StatusCode::GATEWAY_TIMEOUT,
+                        estimate,
+                        attempts,
+                        Some("header_timeout"),
+                    );
+                    if let Some(mode) = cand_mode {
+                        return bridge::mode_error(mode, StatusCode::GATEWAY_TIMEOUT);
+                    }
+                    return failure(
+                        StatusCode::GATEWAY_TIMEOUT,
+                        "header_timeout",
+                        timeout_secs,
+                        timeout_secs,
+                        "seconds",
+                    );
+                }
+            };
+            match sent {
+                Ok(response) => {
+                    // Reactive pure-Rust OAuth token refresh on HTTP 401 (serialized per provider).
+                    if response.status() == StatusCode::UNAUTHORIZED
+                        && !oauth_refreshed_for_idx
+                        && let Some(ref ocfg) = cand_oauth
+                    {
+                        oauth_refreshed_for_idx = true;
+                        let failed_tok = ocfg.access_token.clone();
+                        match state
+                            .oauth
+                            .refresh_provider(
+                                &state.client,
+                                &cand_provider_name,
+                                ocfg,
+                                failed_tok.as_deref(),
+                            )
+                            .await
                         {
-                            routes::classify_for_failover(response, next_is_same_provider_key).await
+                            Ok(fresh_cfg) => {
+                                if apply_oauth_headers(&mut prepared[idx].headers, &fresh_cfg)
+                                    .is_ok()
+                                {
+                                    prepared[idx].oauth_cfg = Some(fresh_cfg);
+                                    paths::write_stderr_line(json!({
+                                        "event": "oauth_token_refreshed",
+                                        "provider": cand_provider_name,
+                                    }));
+                                    failover_diag_headers
+                                        .push(("x-magpie-oauth-refreshed", "1".to_owned()));
+                                    continue;
+                                }
+                            }
+                            Err(refresh_err) => {
+                                paths::write_stderr_line(json!({
+                                    "event": "oauth_refresh_failed",
+                                    "provider": cand_provider_name,
+                                    "detail": refresh_err,
+                                }));
+                                if let Some((ref next_provider, _, ref next_target)) = next_meta {
+                                    state.usage_ledger.record_failover(&cand_ctx, 401);
+                                    state.history.lock().unwrap().change_named(
+                                        &cand_target,
+                                        next_target,
+                                        "oauth_refresh_failed",
+                                        cand_group_name.as_deref(),
+                                        &cand_provider_name,
+                                        next_provider,
+                                    );
+                                    idx += 1;
+                                    local_attempts = 0;
+                                    oauth_refreshed_for_idx = false;
+                                    continue;
+                                }
+                                state.usage_ledger.record_completion(
+                                    &cand_ctx,
+                                    StatusCode::UNAUTHORIZED.as_u16(),
+                                    true,
+                                    0,
+                                    None,
+                                    None,
+                                );
+                                log(
+                                    route,
+                                    StatusCode::UNAUTHORIZED,
+                                    estimate,
+                                    attempts,
+                                    Some("oauth_refresh_failed"),
+                                );
+                                return caller_auth_error(
+                                    StatusCode::UNAUTHORIZED,
+                                    "oauth_refresh_failed",
+                                    refresh_err,
+                                );
+                            }
+                        }
+                    }
+
+                    let status_code = response.status().as_u16();
+                    let next_is_same_provider_key =
+                        next_meta.as_ref().is_some_and(|(np, nks, _)| {
+                            *np == cand_provider_name && *nks != cand_key_slot
+                        });
+                    let oauth_group_auth_failover =
+                        is_group && cand_oauth.is_some() && next_meta.is_some();
+                    let (response, reason) =
+                        if (is_group || allow_5xx_replay || next_is_same_provider_key)
+                            && next_meta.is_some()
+                        {
+                            routes::classify_for_failover(
+                                response,
+                                next_is_same_provider_key || oauth_group_auth_failover,
+                            )
+                            .await
                         } else {
                             (response, None)
                         };
-                        if let (Some(next_cand), Some(reason)) = (next, reason) {
-                            let can_failover = if next_is_same_provider_key
-                                && matches!(
-                                    reason,
-                                    "http_429" | "quota_exhausted" | "http_401" | "http_403"
-                                ) {
-                                true
-                            } else if is_group {
-                                is_safe_unprocessed_failover(reason) || allow_5xx_replay
-                            } else {
-                                allow_5xx_replay
-                            };
-                            if can_failover {
-                                state.usage_ledger.record_failover(&cand_ctx, status_code);
-                                let from_label = match cand.key_slot {
-                                    Some((slot, total)) if next_is_same_provider_key => {
-                                        format!("{}#key{slot}/{total}", cand.provider_name)
-                                    }
-                                    _ => cand.provider_name.clone(),
-                                };
-                                let to_label = match next_cand.key_slot {
-                                    Some((slot, total)) if next_is_same_provider_key => {
-                                        format!("{}#key{slot}/{total}", next_cand.provider_name)
-                                    }
-                                    _ => next_cand.provider_name.clone(),
-                                };
-                                state.history.lock().unwrap().change_named(
-                                    &cand.target,
-                                    &next_cand.target,
-                                    reason,
-                                    cand.group_name.as_deref(),
-                                    &from_label,
-                                    &to_label,
-                                );
-                                idx += 1;
-                                local_attempts = 0;
-                                continue;
-                            }
-                            paths::write_stderr_line(json!({
-                                "event": "failover_blocked",
-                                "group": cand.group_name,
-                                "provider": cand.provider_name,
-                                "next_provider": next_cand.provider_name,
-                                "reason": reason,
-                                "detail": "5xx_requires_idempotency_or_failover_on_5xx",
-                            }));
-                            failover_diag_headers.push((
-                                "x-magpie-failover-skipped",
-                                format!("{reason}:requires_idempotency_or_failover_on_5xx"),
-                            ));
-                        } else if next.is_none()
-                            && !skipped_targets.is_empty()
-                            && (status_code == 429 || status_code >= 500)
-                        {
-                            failover_diag_headers.push((
-                                "x-magpie-failover-skipped",
-                                format!("backup_skipped:{}", skipped_targets.join(",")),
-                            ));
-                        }
-                        if let Some((slot, total)) = cand.key_slot {
-                            failover_diag_headers
-                                .push(("x-magpie-key-slot", format!("{slot}/{total}")));
-                        }
-                        state.history.lock().unwrap().current = Some(cand.target.to_string());
-                        break (response, idx, cand_ctx);
-                    }
-                    Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
-                    Err(err) => {
-                        let next_distinct_idx = if err.is_connect() {
-                            prepared[(idx + 1)..]
-                                .iter()
-                                .position(|c| c.target != cand.target)
-                                .map(|off| idx + 1 + off)
-                        } else {
-                            next.map(|_| idx + 1)
-                        };
-                        if let Some(next_i) = next_distinct_idx
-                            && (err.is_connect() || (allow_5xx_replay && err.is_timeout()))
-                        {
-                            let next_cand = &prepared[next_i];
-                            let reason = if err.is_timeout() {
-                                "timeout"
-                            } else {
-                                "connect_failed"
-                            };
-                            state.usage_ledger.record_failover(&cand_ctx, 502);
-                            state.history.lock().unwrap().change_named(
-                                &cand.target,
-                                &next_cand.target,
+                    if let (Some((next_provider, next_key_slot, next_target)), Some(reason)) =
+                        (&next_meta, reason)
+                    {
+                        let can_failover = if (next_is_same_provider_key
+                            && matches!(
                                 reason,
-                                cand.group_name.as_deref(),
-                                &cand.provider_name,
-                                &next_cand.provider_name,
+                                "http_429" | "quota_exhausted" | "http_401" | "http_403"
+                            ))
+                            || (oauth_group_auth_failover
+                                && matches!(reason, "http_401" | "http_403"))
+                        {
+                            true
+                        } else if is_group {
+                            is_safe_unprocessed_failover(reason) || allow_5xx_replay
+                        } else {
+                            allow_5xx_replay
+                        };
+                        if can_failover {
+                            state.usage_ledger.record_failover(&cand_ctx, status_code);
+                            let from_label = match cand_key_slot {
+                                Some((slot, total)) if next_is_same_provider_key => {
+                                    format!("{}#key{slot}/{total}", cand_provider_name)
+                                }
+                                _ => cand_provider_name.clone(),
+                            };
+                            let to_label = match next_key_slot {
+                                Some((slot, total)) if next_is_same_provider_key => {
+                                    format!("{}#key{slot}/{total}", next_provider)
+                                }
+                                _ => next_provider.clone(),
+                            };
+                            state.history.lock().unwrap().change_named(
+                                &cand_target,
+                                next_target,
+                                reason,
+                                cand_group_name.as_deref(),
+                                &from_label,
+                                &to_label,
                             );
-                            idx = next_i;
+                            idx += 1;
                             local_attempts = 0;
+                            oauth_refreshed_for_idx = false;
                             continue;
                         }
-                        if err.is_connect() {
-                            state.release_duplicate(duplicate_key);
-                        }
-                        let reason = if err.is_connect() {
-                            "upstream_connect_failed"
+                        paths::write_stderr_line(json!({
+                            "event": "failover_blocked",
+                            "group": cand_group_name,
+                            "provider": cand_provider_name,
+                            "next_provider": next_provider,
+                            "reason": reason,
+                            "detail": "5xx_requires_idempotency_or_failover_on_5xx",
+                        }));
+                        failover_diag_headers.push((
+                            "x-magpie-failover-skipped",
+                            format!("{reason}:requires_idempotency_or_failover_on_5xx"),
+                        ));
+                    } else if next_meta.is_none()
+                        && !skipped_targets.is_empty()
+                        && (status_code == 429 || status_code >= 500)
+                    {
+                        failover_diag_headers.push((
+                            "x-magpie-failover-skipped",
+                            format!("backup_skipped:{}", skipped_targets.join(",")),
+                        ));
+                    }
+                    if let Some((slot, total)) = cand_key_slot {
+                        failover_diag_headers
+                            .push(("x-magpie-key-slot", format!("{slot}/{total}")));
+                    }
+                    state.history.lock().unwrap().current = Some(cand_target.to_string());
+                    break (response, idx, cand_ctx);
+                }
+                Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
+                Err(err) => {
+                    let next_distinct_idx = if err.is_connect() {
+                        prepared[(idx + 1)..]
+                            .iter()
+                            .position(|c| c.target != cand_target)
+                            .map(|off| idx + 1 + off)
+                    } else {
+                        next_meta.as_ref().map(|_| idx + 1)
+                    };
+                    if let Some(next_i) = next_distinct_idx
+                        && (err.is_connect() || (allow_5xx_replay && err.is_timeout()))
+                    {
+                        let next_cand = &prepared[next_i];
+                        let reason = if err.is_timeout() {
+                            "timeout"
                         } else {
-                            "upstream_request_failed"
+                            "connect_failed"
                         };
-                        state.usage_ledger.record_completion(
-                            &cand_ctx,
-                            StatusCode::BAD_GATEWAY.as_u16(),
-                            true,
-                            0,
-                            None,
-                            None,
+                        state.usage_ledger.record_failover(&cand_ctx, 502);
+                        state.history.lock().unwrap().change_named(
+                            &cand_target,
+                            &next_cand.target,
+                            reason,
+                            cand_group_name.as_deref(),
+                            &cand_provider_name,
+                            &next_cand.provider_name,
                         );
+                        idx = next_i;
+                        local_attempts = 0;
+                        oauth_refreshed_for_idx = false;
+                        continue;
+                    }
+                    if err.is_connect() {
+                        state.release_duplicate(duplicate_key);
+                    }
+                    let reason = if err.is_connect() {
+                        "upstream_connect_failed"
+                    } else {
+                        "upstream_request_failed"
+                    };
+                    state.usage_ledger.record_completion(
+                        &cand_ctx,
+                        StatusCode::BAD_GATEWAY.as_u16(),
+                        true,
+                        0,
+                        None,
+                        None,
+                    );
+                    log(
+                        route,
+                        StatusCode::BAD_GATEWAY,
+                        estimate,
+                        attempts,
+                        Some(reason),
+                    );
+                    if let Some(mode) = cand_mode {
+                        return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
+                    }
+                    return failure(
+                        StatusCode::BAD_GATEWAY,
+                        reason,
+                        attempts.into(),
+                        u64::from(attempt_limit) * total_targets as u64,
+                        "attempts",
+                    );
+                }
+            }
+        };
+        let (resp, chosen_idx, ctx) = chosen_response;
+        let chosen = &prepared[chosen_idx];
+        let is_codex_oauth = chosen
+            .oauth_cfg
+            .as_ref()
+            .is_some_and(|o| o.provider == oauth::OAuthProviderKind::Codex);
+        (
+            resp,
+            chosen.mode,
+            chosen.streaming,
+            chosen.include_usage,
+            is_codex_oauth,
+            chosen.codex_collect_sse,
+            ctx,
+            Some((
+                chosen.provider_name.clone(),
+                chosen.model.clone(),
+                chosen.group_name.clone(),
+            )),
+        )
+    } else {
+        // Legacy single-upstream & explicit `/bridge/v1/*` path (preserved 100% intact).
+        let (
+            mut active_mode,
+            mut req_path,
+            mut req_body,
+            mut req_headers,
+            mut active_streaming,
+            mut active_include_usage,
+        ) = match explicit_mode {
+            Some(bridge::Mode::MessagesToChat) => {
+                if parts.method != Method::POST || parts.uri.query().is_some() {
+                    return bridge::error(REJECTED);
+                }
+                let Ok((converted, streaming)) = bridge::request(&body) else {
+                    return bridge::error(REJECTED);
+                };
+                let bridge_headers = if let Some(key) = configured_key(&state.config.openai_api_key)
+                {
+                    let Some(h) = openai_bridge_headers(key, idem.as_ref()) else {
+                        return bridge::error(REJECTED);
+                    };
+                    h
+                } else {
+                    let auth = headers.get(header::AUTHORIZATION).cloned();
+                    let key = headers.get("x-api-key").cloned();
+                    let mut h = HeaderMap::new();
+                    h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                    h.insert(header::ACCEPT_ENCODING, "identity".parse().unwrap());
+                    if let Some(a) = auth {
+                        h.insert(header::AUTHORIZATION, a);
+                    } else if let Some(k) = key {
+                        let Some(a) = k
+                            .to_str()
+                            .ok()
+                            .and_then(|v| format!("Bearer {v}").parse().ok())
+                        else {
+                            return bridge::error(REJECTED);
+                        };
+                        h.insert(header::AUTHORIZATION, a);
+                    }
+                    if let Some(i) = idem.as_ref() {
+                        h.insert("idempotency-key", i.clone());
+                    }
+                    h
+                };
+                (
+                    Some(bridge::Mode::MessagesToChat),
+                    "/v1/chat/completions",
+                    converted,
+                    bridge_headers,
+                    streaming,
+                    false,
+                )
+            }
+            Some(bridge::Mode::ChatToMessages) => {
+                if parts.method != Method::POST || parts.uri.query().is_some() {
+                    return bridge::chat_error(REJECTED);
+                }
+                let Ok((converted, streaming, include_usage)) = bridge::chat_request(&body) else {
+                    return bridge::chat_error(REJECTED);
+                };
+                let bridge_headers =
+                    if let Some(key) = configured_key(&state.config.anthropic_api_key) {
+                        let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
+                            return bridge::chat_error(REJECTED);
+                        };
+                        h
+                    } else if let Some(key) = headers
+                        .get("x-api-key")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                    {
+                        let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
+                            return bridge::chat_error(REJECTED);
+                        };
+                        h
+                    } else {
+                        // Never forward OpenAI Authorization credentials to Anthropic.
                         log(
                             route,
-                            StatusCode::BAD_GATEWAY,
+                            StatusCode::UNAUTHORIZED,
                             estimate,
-                            attempts,
-                            Some(reason),
+                            0,
+                            Some("missing_anthropic_credential"),
                         );
-                        if let Some(mode) = cand.mode {
-                            return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
+                        return bridge::chat_error(StatusCode::UNAUTHORIZED);
+                    };
+                (
+                    Some(bridge::Mode::ChatToMessages),
+                    "/v1/messages",
+                    converted,
+                    bridge_headers,
+                    streaming,
+                    include_usage,
+                )
+            }
+            Some(bridge::Mode::ResponsesToMessages) => {
+                if parts.method != Method::POST || parts.uri.query().is_some() {
+                    let reason = "unsupported_stateful_responses";
+                    log(route, REJECTED, estimate, 0, Some(reason));
+                    return bridge::responses_reject(
+                        reason,
+                        "only POST /bridge/v1/responses without query parameters is supported",
+                    );
+                }
+                let (converted, streaming) =
+                    match bridge::responses_request_with_sessions(&body, Some(&state.sessions)) {
+                        Ok(parsed) => parsed,
+                        Err((reason, detail)) => {
+                            log(route, REJECTED, estimate, 0, Some(reason));
+                            return bridge::responses_reject(reason, detail);
                         }
-                        return failure(
-                            StatusCode::BAD_GATEWAY,
-                            reason,
-                            attempts.into(),
-                            u64::from(attempt_limit) * total_targets as u64,
-                            "attempts",
+                    };
+                let bridge_headers =
+                    if let Some(key) = configured_key(&state.config.anthropic_api_key) {
+                        let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
+                            return bridge::responses_error(REJECTED);
+                        };
+                        h
+                    } else if let Some(key) = headers
+                        .get("x-api-key")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                    {
+                        let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
+                            return bridge::responses_error(REJECTED);
+                        };
+                        h
+                    } else {
+                        // Never forward OpenAI Authorization credentials to Anthropic.
+                        log(
+                            route,
+                            StatusCode::UNAUTHORIZED,
+                            estimate,
+                            0,
+                            Some("missing_anthropic_credential"),
                         );
-                    }
-                }
-            };
-            let (resp, chosen_idx, ctx) = chosen_response;
-            let chosen = &prepared[chosen_idx];
-            (
-                resp,
-                chosen.mode,
-                chosen.streaming,
-                chosen.include_usage,
-                ctx,
-                Some((
-                    chosen.provider_name.clone(),
-                    chosen.model.clone(),
-                    chosen.group_name.clone(),
-                )),
-            )
+                        return bridge::responses_error(StatusCode::UNAUTHORIZED);
+                    };
+                (
+                    Some(bridge::Mode::ResponsesToMessages),
+                    "/v1/messages",
+                    converted,
+                    bridge_headers,
+                    streaming,
+                    false,
+                )
+            }
+            Some(
+                bridge::Mode::MessagesToResponses
+                | bridge::Mode::GeminiToMessages
+                | bridge::Mode::GeminiToChat,
+            ) => unreachable!(),
+            None => (None, path, body, headers, false, false),
+        };
+        let targets = state.config.targets(Some(if explicit_mode.is_some() {
+            req_path
         } else {
-            // Legacy single-upstream & explicit `/bridge/v1/*` path (preserved 100% intact).
-            let (
-                mut active_mode,
-                mut req_path,
-                mut req_body,
-                mut req_headers,
-                mut active_streaming,
-                mut active_include_usage,
-            ) = match explicit_mode {
-                Some(bridge::Mode::MessagesToChat) => {
-                    if parts.method != Method::POST || parts.uri.query().is_some() {
-                        return bridge::error(REJECTED);
-                    }
-                    let Ok((converted, streaming)) = bridge::request(&body) else {
-                        return bridge::error(REJECTED);
-                    };
-                    let bridge_headers =
-                        if let Some(key) = configured_key(&state.config.openai_api_key) {
-                            let Some(h) = openai_bridge_headers(key, idem.as_ref()) else {
-                                return bridge::error(REJECTED);
-                            };
-                            h
-                        } else {
-                            let auth = headers.get(header::AUTHORIZATION).cloned();
-                            let key = headers.get("x-api-key").cloned();
-                            let mut h = HeaderMap::new();
-                            h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-                            h.insert(header::ACCEPT_ENCODING, "identity".parse().unwrap());
-                            if let Some(a) = auth {
-                                h.insert(header::AUTHORIZATION, a);
-                            } else if let Some(k) = key {
-                                let Some(a) = k
-                                    .to_str()
-                                    .ok()
-                                    .and_then(|v| format!("Bearer {v}").parse().ok())
-                                else {
-                                    return bridge::error(REJECTED);
-                                };
-                                h.insert(header::AUTHORIZATION, a);
-                            }
-                            if let Some(i) = idem.as_ref() {
-                                h.insert("idempotency-key", i.clone());
-                            }
-                            h
-                        };
-                    (
-                        Some(bridge::Mode::MessagesToChat),
-                        "/v1/chat/completions",
-                        converted,
-                        bridge_headers,
-                        streaming,
-                        false,
-                    )
-                }
-                Some(bridge::Mode::ChatToMessages) => {
-                    if parts.method != Method::POST || parts.uri.query().is_some() {
-                        return bridge::chat_error(REJECTED);
-                    }
-                    let Ok((converted, streaming, include_usage)) = bridge::chat_request(&body)
-                    else {
-                        return bridge::chat_error(REJECTED);
-                    };
-                    let bridge_headers =
-                        if let Some(key) = configured_key(&state.config.anthropic_api_key) {
-                            let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
-                                return bridge::chat_error(REJECTED);
-                            };
-                            h
-                        } else if let Some(key) = headers
-                            .get("x-api-key")
-                            .and_then(|v| v.to_str().ok())
-                            .map(str::trim)
-                            .filter(|v| !v.is_empty())
-                        {
-                            let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
-                                return bridge::chat_error(REJECTED);
-                            };
-                            h
-                        } else {
-                            // Never forward OpenAI Authorization credentials to Anthropic.
-                            log(
-                                route,
-                                StatusCode::UNAUTHORIZED,
-                                estimate,
-                                0,
-                                Some("missing_anthropic_credential"),
-                            );
-                            return bridge::chat_error(StatusCode::UNAUTHORIZED);
-                        };
-                    (
-                        Some(bridge::Mode::ChatToMessages),
-                        "/v1/messages",
-                        converted,
-                        bridge_headers,
-                        streaming,
-                        include_usage,
-                    )
-                }
-                Some(bridge::Mode::ResponsesToMessages) => {
-                    if parts.method != Method::POST || parts.uri.query().is_some() {
-                        let reason = "unsupported_stateful_responses";
-                        log(route, REJECTED, estimate, 0, Some(reason));
-                        return bridge::responses_reject(
-                            reason,
-                            "only POST /bridge/v1/responses without query parameters is supported",
-                        );
-                    }
-                    let (converted, streaming) =
-                        match bridge::responses_request_with_sessions(&body, Some(&state.sessions))
-                        {
-                            Ok(parsed) => parsed,
-                            Err((reason, detail)) => {
-                                log(route, REJECTED, estimate, 0, Some(reason));
-                                return bridge::responses_reject(reason, detail);
-                            }
-                        };
-                    let bridge_headers =
-                        if let Some(key) = configured_key(&state.config.anthropic_api_key) {
-                            let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
-                                return bridge::responses_error(REJECTED);
-                            };
-                            h
-                        } else if let Some(key) = headers
-                            .get("x-api-key")
-                            .and_then(|v| v.to_str().ok())
-                            .map(str::trim)
-                            .filter(|v| !v.is_empty())
-                        {
-                            let Some(h) = anthropic_bridge_headers(key, idem.as_ref()) else {
-                                return bridge::responses_error(REJECTED);
-                            };
-                            h
-                        } else {
-                            // Never forward OpenAI Authorization credentials to Anthropic.
-                            log(
-                                route,
-                                StatusCode::UNAUTHORIZED,
-                                estimate,
-                                0,
-                                Some("missing_anthropic_credential"),
-                            );
-                            return bridge::responses_error(StatusCode::UNAUTHORIZED);
-                        };
-                    (
-                        Some(bridge::Mode::ResponsesToMessages),
-                        "/v1/messages",
-                        converted,
-                        bridge_headers,
-                        streaming,
-                        false,
-                    )
-                }
-                Some(
-                    bridge::Mode::MessagesToResponses
-                    | bridge::Mode::GeminiToMessages
-                    | bridge::Mode::GeminiToChat,
-                ) => unreachable!(),
-                None => (None, path, body, headers, false, false),
-            };
-            let targets = state.config.targets(Some(if explicit_mode.is_some() {
-                req_path
-            } else {
-                route
-            }));
-            let cross_plan: Option<CrossPlan<'_>> = if explicit_mode.is_none()
-                && parts.method == Method::POST
-            {
+            route
+        }));
+        let cross_plan: Option<CrossPlan<'_>> =
+            if explicit_mode.is_none() && parts.method == Method::POST {
                 match route {
                     "/v1/chat/completions" if parts.uri.query().is_none() => state
                         .config
@@ -2607,219 +2974,221 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             } else {
                 None
             };
-            let mut index = 0;
-            let mut used_cross = false;
-            let mut local_attempts = 0;
-            let total_targets = targets.len() + usize::from(cross_plan.is_some());
-            let (resp, final_target) = loop {
-                let target = if used_cross {
-                    cross_plan.as_ref().unwrap().target
-                } else {
-                    targets[index]
-                };
-                let next = if used_cross {
-                    None
-                } else {
-                    targets
-                        .get(index + 1)
-                        .copied()
-                        .or_else(|| cross_plan.as_ref().map(|plan| plan.target))
-                };
-                attempts += 1;
-                local_attempts += 1;
-                let request = state
-                    .client
-                    .request(
-                        parts.method.clone(),
-                        format!("{}{}", target.as_str().trim_end_matches('/'), req_path),
-                    )
-                    .headers(req_headers.clone())
-                    .body(req_body.clone())
-                    .send();
-                let timeout_secs = state.config.upstream_timeout_secs;
-                let sent =
-                    match tokio::time::timeout(Duration::from_secs(timeout_secs), request).await {
-                        Ok(result) => result,
-                        Err(_) => {
-                            if let Some(next) = next.filter(|_| replay) {
-                                let ctx = ledger::RecordContext {
-                                    provider: target.origin().ascii_serialization(),
-                                    group: None,
-                                    agent: resolved_agent.clone(),
-                                    caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
-                                    model: request_model.clone(),
-                                    route: public_path(route).to_owned(),
-                                    input_bytes: estimate,
-                                    price: None,
-                                };
-                                state.usage_ledger.record_failover(&ctx, 504);
-                                state.history.lock().unwrap().change(
-                                    target,
-                                    next,
-                                    "header_timeout",
-                                );
-                                if index + 1 < targets.len() {
-                                    index += 1;
-                                } else if let Some(plan) = cross_plan.as_ref() {
-                                    used_cross = true;
-                                    active_mode = Some(plan.mode);
-                                    active_streaming = plan.streaming;
-                                    active_include_usage = plan.include_usage;
-                                    req_path = plan.path;
-                                    req_body = plan.body.clone();
-                                    req_headers = plan.headers.clone();
-                                }
-                                local_attempts = 0;
-                                continue;
-                            }
-                            log(
-                                route,
-                                StatusCode::GATEWAY_TIMEOUT,
-                                estimate,
-                                attempts,
-                                Some("header_timeout"),
-                            );
-                            if let Some(mode) = active_mode {
-                                return bridge::mode_error(mode, StatusCode::GATEWAY_TIMEOUT);
-                            }
-                            return failure(
-                                StatusCode::GATEWAY_TIMEOUT,
-                                "header_timeout",
-                                timeout_secs,
-                                timeout_secs,
-                                "seconds",
-                            );
-                        }
-                    };
-                match sent {
-                    Ok(response) => {
-                        let status_code = response.status().as_u16();
-                        let (response, reason) = if replay && next.is_some() {
-                            routes::classify(response).await
-                        } else {
-                            (response, None)
+        let mut index = 0;
+        let mut used_cross = false;
+        let mut local_attempts = 0;
+        let total_targets = targets.len() + usize::from(cross_plan.is_some());
+        let (resp, final_target) = loop {
+            let target = if used_cross {
+                cross_plan.as_ref().unwrap().target
+            } else {
+                targets[index]
+            };
+            let next = if used_cross {
+                None
+            } else {
+                targets
+                    .get(index + 1)
+                    .copied()
+                    .or_else(|| cross_plan.as_ref().map(|plan| plan.target))
+            };
+            attempts += 1;
+            local_attempts += 1;
+            let request = state
+                .client
+                .request(
+                    parts.method.clone(),
+                    format!("{}{}", target.as_str().trim_end_matches('/'), req_path),
+                )
+                .headers(req_headers.clone())
+                .body(req_body.clone())
+                .send();
+            let timeout_secs = state.config.upstream_timeout_secs;
+            let sent = match tokio::time::timeout(Duration::from_secs(timeout_secs), request).await
+            {
+                Ok(result) => result,
+                Err(_) => {
+                    if let Some(next) = next.filter(|_| replay) {
+                        let ctx = ledger::RecordContext {
+                            provider: target.origin().ascii_serialization(),
+                            group: None,
+                            agent: resolved_agent.clone(),
+                            caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+                            model: request_model.clone(),
+                            route: public_path(route).to_owned(),
+                            input_bytes: estimate,
+                            price: None,
                         };
-                        if let (Some(next), Some(reason)) = (next, reason) {
-                            let ctx = ledger::RecordContext {
-                                provider: target.origin().ascii_serialization(),
-                                group: None,
-                                agent: resolved_agent.clone(),
-                                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
-                                model: request_model.clone(),
-                                route: public_path(route).to_owned(),
-                                input_bytes: estimate,
-                                price: None,
-                            };
-                            state.usage_ledger.record_failover(&ctx, status_code);
-                            state.history.lock().unwrap().change(target, next, reason);
-                            if index + 1 < targets.len() {
-                                index += 1;
-                            } else if let Some(plan) = cross_plan.as_ref() {
-                                used_cross = true;
-                                active_mode = Some(plan.mode);
-                                active_streaming = plan.streaming;
-                                active_include_usage = plan.include_usage;
-                                req_path = plan.path;
-                                req_body = plan.body.clone();
-                                req_headers = plan.headers.clone();
-                            }
-                            local_attempts = 0;
-                            continue;
+                        state.usage_ledger.record_failover(&ctx, 504);
+                        state
+                            .history
+                            .lock()
+                            .unwrap()
+                            .change(target, next, "header_timeout");
+                        if index + 1 < targets.len() {
+                            index += 1;
+                        } else if let Some(plan) = cross_plan.as_ref() {
+                            used_cross = true;
+                            active_mode = Some(plan.mode);
+                            active_streaming = plan.streaming;
+                            active_include_usage = plan.include_usage;
+                            req_path = plan.path;
+                            req_body = plan.body.clone();
+                            req_headers = plan.headers.clone();
                         }
-                        state.history.lock().unwrap().current = Some(target.to_string());
-                        break (response, target.origin().ascii_serialization());
+                        local_attempts = 0;
+                        continue;
                     }
-                    Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
-                    Err(err) => {
-                        if let Some(next) = next
-                            && (err.is_connect() || (replay && err.is_timeout()))
-                        {
-                            let ctx = ledger::RecordContext {
-                                provider: target.origin().ascii_serialization(),
-                                group: None,
-                                agent: resolved_agent.clone(),
-                                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
-                                model: request_model.clone(),
-                                route: public_path(route).to_owned(),
-                                input_bytes: estimate,
-                                price: None,
-                            };
-                            state.usage_ledger.record_failover(&ctx, 502);
-                            state.history.lock().unwrap().change(
-                                target,
-                                next,
-                                if err.is_timeout() {
-                                    "timeout"
-                                } else {
-                                    "connect_failed"
-                                },
-                            );
-                            if index + 1 < targets.len() {
-                                index += 1;
-                            } else if let Some(plan) = cross_plan.as_ref() {
-                                used_cross = true;
-                                active_mode = Some(plan.mode);
-                                active_streaming = plan.streaming;
-                                active_include_usage = plan.include_usage;
-                                req_path = plan.path;
-                                req_body = plan.body.clone();
-                                req_headers = plan.headers.clone();
-                            }
-                            local_attempts = 0;
-                            continue;
-                        }
-                        if err.is_connect() {
-                            state.release_duplicate(duplicate_key);
-                        }
-                        let reason = if err.is_connect() {
-                            "upstream_connect_failed"
-                        } else {
-                            "upstream_request_failed"
-                        };
-                        log(
-                            route,
-                            StatusCode::BAD_GATEWAY,
-                            estimate,
-                            attempts,
-                            Some(reason),
-                        );
-                        if let Some(mode) = active_mode {
-                            return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
-                        }
-                        return failure(
-                            StatusCode::BAD_GATEWAY,
-                            reason,
-                            attempts.into(),
-                            u64::from(attempt_limit) * total_targets as u64,
-                            "attempts",
-                        );
+                    log(
+                        route,
+                        StatusCode::GATEWAY_TIMEOUT,
+                        estimate,
+                        attempts,
+                        Some("header_timeout"),
+                    );
+                    if let Some(mode) = active_mode {
+                        return bridge::mode_error(mode, StatusCode::GATEWAY_TIMEOUT);
                     }
+                    return failure(
+                        StatusCode::GATEWAY_TIMEOUT,
+                        "header_timeout",
+                        timeout_secs,
+                        timeout_secs,
+                        "seconds",
+                    );
                 }
             };
-            let price = pricing::resolve_price(
-                &reg_snap.pricing_overrides,
-                &final_target,
-                request_model.as_deref(),
-            );
-            let ctx = ledger::RecordContext {
-                provider: final_target,
-                group: None,
-                agent: resolved_agent.clone(),
-                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
-                model: request_model.clone(),
-                route: public_path(route).to_owned(),
-                input_bytes: estimate,
-                price,
-            };
-            (
-                resp,
-                active_mode,
-                active_streaming,
-                active_include_usage,
-                ctx,
-                None,
-            )
+            match sent {
+                Ok(response) => {
+                    let status_code = response.status().as_u16();
+                    let (response, reason) = if replay && next.is_some() {
+                        routes::classify(response).await
+                    } else {
+                        (response, None)
+                    };
+                    if let (Some(next), Some(reason)) = (next, reason) {
+                        let ctx = ledger::RecordContext {
+                            provider: target.origin().ascii_serialization(),
+                            group: None,
+                            agent: resolved_agent.clone(),
+                            caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+                            model: request_model.clone(),
+                            route: public_path(route).to_owned(),
+                            input_bytes: estimate,
+                            price: None,
+                        };
+                        state.usage_ledger.record_failover(&ctx, status_code);
+                        state.history.lock().unwrap().change(target, next, reason);
+                        if index + 1 < targets.len() {
+                            index += 1;
+                        } else if let Some(plan) = cross_plan.as_ref() {
+                            used_cross = true;
+                            active_mode = Some(plan.mode);
+                            active_streaming = plan.streaming;
+                            active_include_usage = plan.include_usage;
+                            req_path = plan.path;
+                            req_body = plan.body.clone();
+                            req_headers = plan.headers.clone();
+                        }
+                        local_attempts = 0;
+                        continue;
+                    }
+                    state.history.lock().unwrap().current = Some(target.to_string());
+                    break (response, target.origin().ascii_serialization());
+                }
+                Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
+                Err(err) => {
+                    if let Some(next) = next
+                        && (err.is_connect() || (replay && err.is_timeout()))
+                    {
+                        let ctx = ledger::RecordContext {
+                            provider: target.origin().ascii_serialization(),
+                            group: None,
+                            agent: resolved_agent.clone(),
+                            caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+                            model: request_model.clone(),
+                            route: public_path(route).to_owned(),
+                            input_bytes: estimate,
+                            price: None,
+                        };
+                        state.usage_ledger.record_failover(&ctx, 502);
+                        state.history.lock().unwrap().change(
+                            target,
+                            next,
+                            if err.is_timeout() {
+                                "timeout"
+                            } else {
+                                "connect_failed"
+                            },
+                        );
+                        if index + 1 < targets.len() {
+                            index += 1;
+                        } else if let Some(plan) = cross_plan.as_ref() {
+                            used_cross = true;
+                            active_mode = Some(plan.mode);
+                            active_streaming = plan.streaming;
+                            active_include_usage = plan.include_usage;
+                            req_path = plan.path;
+                            req_body = plan.body.clone();
+                            req_headers = plan.headers.clone();
+                        }
+                        local_attempts = 0;
+                        continue;
+                    }
+                    if err.is_connect() {
+                        state.release_duplicate(duplicate_key);
+                    }
+                    let reason = if err.is_connect() {
+                        "upstream_connect_failed"
+                    } else {
+                        "upstream_request_failed"
+                    };
+                    log(
+                        route,
+                        StatusCode::BAD_GATEWAY,
+                        estimate,
+                        attempts,
+                        Some(reason),
+                    );
+                    if let Some(mode) = active_mode {
+                        return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
+                    }
+                    return failure(
+                        StatusCode::BAD_GATEWAY,
+                        reason,
+                        attempts.into(),
+                        u64::from(attempt_limit) * total_targets as u64,
+                        "attempts",
+                    );
+                }
+            }
         };
+        let price = pricing::resolve_price(
+            &reg_snap.pricing_overrides,
+            &final_target,
+            request_model.as_deref(),
+        );
+        let ctx = ledger::RecordContext {
+            provider: final_target,
+            group: None,
+            agent: resolved_agent.clone(),
+            caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+            model: request_model.clone(),
+            route: public_path(route).to_owned(),
+            input_bytes: estimate,
+            price,
+        };
+        (
+            resp,
+            active_mode,
+            active_streaming,
+            active_include_usage,
+            false,
+            false,
+            ctx,
+            None,
+        )
+    };
 
     let status = upstream.status();
     let header_tokens = usage::Tokens::from_headers(upstream.headers());
@@ -2831,7 +3200,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    let is_sse = media_type == "text/event-stream";
+    // ChatGPT's `/backend-api/codex/responses` always streams SSE on HTTP 200 and
+    // sometimes omits the `Content-Type` response header.
+    let is_sse = media_type == "text/event-stream"
+        || (active_is_codex_oauth && status == StatusCode::OK && media_type.is_empty());
     let identity = upstream
         .headers()
         .get_all(header::CONTENT_ENCODING)
@@ -2864,8 +3236,12 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             "bytes",
         );
     }
+    let codex_sse_to_json =
+        active_codex_collect_sse && status == StatusCode::OK && is_sse && identity;
     if let Some(mode) = active_mode
-        && (status != StatusCode::OK || !identity || active_streaming != is_sse)
+        && (status != StatusCode::OK
+            || !identity
+            || (!codex_sse_to_json && active_streaming != is_sse))
     {
         let code = if status.is_client_error() || status.is_server_error() {
             status
@@ -2890,7 +3266,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         return bridge::mode_error(mode, code);
     }
     let translating = active_mode.is_some();
-    let mut headers = if translating {
+    let mut headers = if codex_sse_to_json {
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        h
+    } else if translating {
         let mut h = HeaderMap::new();
         h.insert(
             header::CONTENT_TYPE,
@@ -2914,7 +3294,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         !no_body && identity && (media_type == "application/json" || media_type.ends_with("+json"));
     let expected_bytes = if no_body {
         Some(0)
-    } else if is_sse || translating || (restore_privacy && inspect_json) {
+    } else if is_sse || translating || codex_sse_to_json || (restore_privacy && inspect_json) {
         None
     } else {
         upstream.content_length()
@@ -2924,7 +3304,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         status,
         ticket.map(|ticket| (Arc::clone(&state.tasks), ticket)),
         expected_bytes,
-        inspect_json || (translating && !is_sse),
+        inspect_json || codex_sse_to_json || (translating && !is_sse),
     )
     .with_usage_ledger(Arc::clone(&state.usage_ledger), ledger_ctx, header_tokens);
     if let Some(turn) = pending_responses_turn {
@@ -2933,9 +3313,59 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     let original_route = route;
     let route_owned = public_path(route).to_owned();
     let report_error = move |reason| log(&route_owned, status, estimate, attempts, Some(reason));
-    let body = if is_sse && !no_body {
+    let body = if codex_sse_to_json && !no_body {
+        let Some(collected) = oauth::collect_responses_sse_to_json(upstream).await else {
+            log(
+                original_route,
+                StatusCode::BAD_GATEWAY,
+                estimate,
+                attempts,
+                Some("invalid_responses_sse"),
+            );
+            if let Some(mode) = active_mode {
+                return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
+            }
+            return failure(
+                StatusCode::BAD_GATEWAY,
+                "upstream_request_failed",
+                attempts.into(),
+                attempts.into(),
+                "attempts",
+            );
+        };
+        let bytes: Bytes = if active_mode == Some(bridge::Mode::MessagesToResponses) {
+            let Some(translated) = bridge::messages_from_responses_json_bytes(&collected) else {
+                log(
+                    original_route,
+                    StatusCode::BAD_GATEWAY,
+                    estimate,
+                    attempts,
+                    Some("invalid_bridge_json"),
+                );
+                return bridge::mode_error(
+                    bridge::Mode::MessagesToResponses,
+                    StatusCode::BAD_GATEWAY,
+                );
+            };
+            translated
+        } else {
+            Bytes::from(collected)
+        };
+        let bytes = if restore_privacy {
+            state.privacy.restore_json_bytes(&bytes)
+        } else {
+            bytes
+        };
+        response_stream(
+            futures_util::stream::iter([Ok::<_, std::io::Error>(usage::Chunk::from(bytes))]),
+            report,
+        )
+    } else if is_sse && !no_body {
         // Invalid SSE terminates the response body after the original status and headers.
         headers.remove(header::CONTENT_LENGTH);
+        if !headers.contains_key(header::CONTENT_TYPE) {
+            headers.insert(header::CONTENT_TYPE, "text/event-stream".parse().unwrap());
+        }
         let sse_mode = if (active_mode.is_none()
             && (original_route == "/v1/responses" || original_route.starts_with("/v1/responses/")))
             || active_mode == Some(bridge::Mode::MessagesToResponses)
