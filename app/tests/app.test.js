@@ -568,3 +568,47 @@ describe("v0.11.0 OAuth subscriptions, hybrid failover, theme toggle, and zero-P
     expect(root.querySelector('[data-testid="upstream"]').textContent).toContain(maliciousError);
   });
 });
+
+describe("observability dashboard", () => {
+  it("renders 80%/90% alerts, today/7d/all windows, model/client breakdowns, cache savings, rate-limit bars, errors-only filter, and CSV export", async () => {
+    const { app, root } = await mount(runningMock);
+
+    // Alerts banner (critical + warning)
+    const alerts = root.querySelector('[data-testid="quota-alerts"]');
+    expect(alerts).not.toBeNull();
+    expect(alerts.textContent).toContain("92.0%");
+    expect(alerts.textContent).toContain("85.0%");
+
+    // Rate-limit windows with progress bars and countdowns
+    const winCard = root.querySelector('[data-testid="quota-windows"]');
+    expect(winCard).not.toBeNull();
+    expect(winCard.textContent).toContain("codex_primary");
+    expect(winCard.textContent).toContain("resets in 2m 5s");
+
+    // Switch window to Today and verify Today spend & cache savings
+    root.querySelector('[data-quota-window="today"]').click();
+    const quota = root.querySelector('[data-testid="quota"]').textContent;
+    expect(quota).toContain("$1.42");
+    expect(quota).toContain("$0.9600");
+    expect(quota).toContain("hit 75.0%");
+
+    // Switch dimension to Model and Client
+    root.querySelector('[data-quota-dim="model"]').click();
+    expect(root.querySelector('[data-testid="usage-breakdown"]').textContent).toContain("claude-opus-5-5");
+    root.querySelector('[data-quota-dim="client"]').click();
+    expect(root.querySelector('[data-testid="usage-breakdown"]').textContent).toContain("Claude Code");
+
+    // Export CSV generates RFC-4180 CSV with model & client dimensions
+    root.querySelector('[data-action="export-csv"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(app.lastExportedCsv).toContain("window,dimension,name,requests,");
+    expect(app.lastExportedCsv).toContain("today,model,claude-opus-5-5,");
+    expect(app.lastExportedCsv).toContain("today,client,Claude Code,");
+
+    // Errors-only filter restricts request stream to blocked/error rows
+    const errToggle = root.querySelector('[data-action="errors-only"]');
+    errToggle.checked = true;
+    errToggle.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(root.querySelectorAll('[data-testid="request-row"]')).toHaveLength(2);
+  });
+});

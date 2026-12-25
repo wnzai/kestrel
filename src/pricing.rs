@@ -33,6 +33,68 @@ impl ModelPrice {
         (input_tokens as f64 / 1_000_000.0) * self.input_per_m
             + (output_tokens as f64 / 1_000_000.0) * self.output_per_m
     }
+
+    /// Computes `(actual_cost_usd, estimated_cache_saved_usd)` accounting for prompt cache
+    /// read discounts and cache creation surcharges. When `cache_read_tokens == 0` and
+    /// `cache_write_tokens == 0`, returns `(self.cost_usd(input_tokens, output_tokens), 0.0)`.
+    pub fn cost_with_cache(
+        self,
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_tokens: u64,
+        cache_write_tokens: u64,
+        read_multiplier: f64,
+        write_multiplier: f64,
+    ) -> (f64, f64) {
+        if cache_read_tokens == 0 && cache_write_tokens == 0 {
+            return (self.cost_usd(input_tokens, output_tokens), 0.0);
+        }
+        let read_tok = cache_read_tokens.min(input_tokens);
+        let write_tok = cache_write_tokens.min(input_tokens.saturating_sub(read_tok));
+        let uncached_input = input_tokens
+            .saturating_sub(read_tok)
+            .saturating_sub(write_tok);
+        let baseline_input_cost = (input_tokens as f64 / 1_000_000.0) * self.input_per_m;
+        let actual_input_cost = ((uncached_input as f64
+            + (read_tok as f64) * read_multiplier
+            + (write_tok as f64) * write_multiplier)
+            / 1_000_000.0)
+            * self.input_per_m;
+        let output_cost = (output_tokens as f64 / 1_000_000.0) * self.output_per_m;
+        let saved = (baseline_input_cost - actual_input_cost).max(0.0);
+        (actual_input_cost + output_cost, saved)
+    }
+}
+
+/// Returns `(cache_read_multiplier, cache_write_multiplier)` relative to standard input token price.
+pub fn cache_multipliers(provider: &str, model: Option<&str>) -> (f64, f64) {
+    let bare = model
+        .unwrap_or_default()
+        .rsplit_once('/')
+        .map_or(model.unwrap_or_default(), |(_, m)| m)
+        .to_ascii_lowercase();
+    let prov = provider.to_ascii_lowercase();
+    if bare.starts_with("claude") || prov.contains("anthropic") || prov.contains("claude") {
+        // Anthropic prompt caching: 0.1x on cache read, 1.25x on 5m cache write.
+        (0.10, 1.25)
+    } else if bare.starts_with("deepseek") || prov.contains("deepseek") {
+        // DeepSeek context caching: 0.1x on cache hit, 1.0x on cache miss.
+        (0.10, 1.0)
+    } else if bare.starts_with("gemini") || prov.contains("gemini") {
+        // Google Gemini context caching: 0.25x on cached read, 1.0x on standard write.
+        (0.25, 1.0)
+    } else if bare.starts_with("gpt-5") || bare.contains("codex") {
+        // OpenAI GPT-5 / Codex cached input: 0.1x on cache hit.
+        (0.10, 1.0)
+    } else if bare.starts_with("gpt-4.1") {
+        // OpenAI GPT-4.1 cached input: 0.25x on cache hit.
+        (0.25, 1.0)
+    } else if bare.starts_with("gpt-4o") || bare.starts_with("o3") || bare.starts_with("o4") {
+        // OpenAI GPT-4o / o3 / o4-mini cached input: 0.5x on cache hit.
+        (0.50, 1.0)
+    } else {
+        (0.10, 1.0)
+    }
 }
 
 pub struct BuiltinPrice {

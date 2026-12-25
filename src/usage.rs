@@ -1,6 +1,6 @@
 use std::{
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{body::Bytes, http::StatusCode};
@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::{
     ledger::{RecordContext, UsageLedger},
     sessions::{PendingTurn, SessionStore},
+    status::{Recent, TraceCompletion},
     task::{Ledger, Ticket},
 };
 
@@ -19,12 +20,15 @@ pub struct Tokens {
     input: Option<u64>,
     output: Option<u64>,
     total: Option<u64>,
+    cache_read: Option<u64>,
+    cache_write: Option<u64>,
 }
 
 impl Tokens {
     pub fn from_json(body: &Value) -> Self {
         // OpenAI puts usage at the top level, the Responses API under
-        // `response`, and Anthropic's `message_start` event under `message`.
+        // `response`, Anthropic's `message_start` event under `message`,
+        // and Gemini under `usageMetadata`.
         let usage = [
             &body["usage"],
             &body["response"]["usage"],
@@ -33,12 +37,37 @@ impl Tokens {
         .into_iter()
         .find(|usage| !usage.is_null())
         .unwrap_or(&Value::Null);
+
+        if usage.is_null()
+            && let Some(gm) = body.get("usageMetadata").filter(|v| v.is_object())
+        {
+            let input = gm["promptTokenCount"].as_u64();
+            let output = gm["candidatesTokenCount"].as_u64();
+            let total = gm["totalTokenCount"].as_u64();
+            let cache_read = gm["cachedContentTokenCount"].as_u64();
+            return Self {
+                input,
+                output,
+                total,
+                cache_read,
+                cache_write: None,
+            };
+        }
+
         let base_input = usage["input_tokens"]
             .as_u64()
             .or_else(|| usage["prompt_tokens"].as_u64());
-        let cache_create = usage["cache_creation_input_tokens"].as_u64();
-        let cache_read = usage["cache_read_input_tokens"].as_u64();
-        let input = match (base_input, cache_create, cache_read) {
+        let anthropic_cache_create = usage["cache_creation_input_tokens"].as_u64();
+        let anthropic_cache_read = usage["cache_read_input_tokens"].as_u64();
+        let openai_cached = usage["prompt_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .or_else(|| usage["input_tokens_details"]["cached_tokens"].as_u64());
+        let cache_read = anthropic_cache_read.or(openai_cached);
+        let cache_write = anthropic_cache_create;
+
+        // In Anthropic responses, `input_tokens` excludes cache_read & cache_creation.
+        // In OpenAI responses, `prompt_tokens` / `input_tokens` already includes cached_tokens.
+        let input = match (base_input, anthropic_cache_create, anthropic_cache_read) {
             (None, None, None) => None,
             (b, c, r) => Some(
                 b.unwrap_or(0)
@@ -59,6 +88,8 @@ impl Tokens {
             input,
             output,
             total,
+            cache_read,
+            cache_write,
         }
     }
 
@@ -66,6 +97,8 @@ impl Tokens {
         self.input = newer.input.or(self.input);
         self.output = newer.output.or(self.output);
         self.total = newer.total.or(self.total);
+        self.cache_read = newer.cache_read.or(self.cache_read);
+        self.cache_write = newer.cache_write.or(self.cache_write);
     }
 
     pub fn add(&mut self, other: Self) {
@@ -73,6 +106,8 @@ impl Tokens {
             (&mut self.input, other.input),
             (&mut self.output, other.output),
             (&mut self.total, other.total),
+            (&mut self.cache_read, other.cache_read),
+            (&mut self.cache_write, other.cache_write),
         ] {
             if let Some(reported) = reported {
                 *total = Some(total.unwrap_or(0).saturating_add(reported));
@@ -97,6 +132,8 @@ impl Tokens {
             input: header_u64(&["x-usage-input-tokens", "x-ratelimit-tokens-input"]),
             output: header_u64(&["x-usage-output-tokens", "x-ratelimit-tokens-output"]),
             total: header_u64(&["x-usage-total-tokens"]),
+            cache_read: header_u64(&["x-usage-cache-read-tokens"]),
+            cache_write: header_u64(&["x-usage-cache-write-tokens"]),
         }
     }
 
@@ -106,6 +143,14 @@ impl Tokens {
 
     pub fn output(self) -> Option<u64> {
         self.output
+    }
+
+    pub fn cache_read(self) -> Option<u64> {
+        self.cache_read
+    }
+
+    pub fn cache_write(self) -> Option<u64> {
+        self.cache_write
     }
 }
 
@@ -130,8 +175,10 @@ impl From<Bytes> for Chunk {
 pub struct Report {
     route: String,
     status: StatusCode,
+    started: Instant,
     task: Option<(Arc<Ledger>, Ticket)>,
     usage_ledger: Option<(Arc<UsageLedger>, RecordContext)>,
+    trace: Option<(Arc<Recent>, u64)>,
     session_capture: Option<(Arc<SessionStore>, PendingTurn)>,
     completed_response: Option<Value>,
     expected_bytes: Option<u64>,
@@ -153,8 +200,10 @@ impl Report {
         Self {
             route: crate::public_path(route).to_owned(),
             status,
+            started: Instant::now(),
             task,
             usage_ledger: None,
+            trace: None,
             session_capture: None,
             completed_response: None,
             expected_bytes,
@@ -166,6 +215,11 @@ impl Report {
         }
     }
 
+    pub fn with_started(mut self, started: Instant) -> Self {
+        self.started = started;
+        self
+    }
+
     pub fn with_usage_ledger(
         mut self,
         ledger: Arc<UsageLedger>,
@@ -174,6 +228,11 @@ impl Report {
     ) -> Self {
         self.tokens.update(header_tokens);
         self.usage_ledger = Some((ledger, ctx));
+        self
+    }
+
+    pub fn with_trace(mut self, recent: Arc<Recent>, seq: u64) -> Self {
+        self.trace = Some((recent, seq));
         self
     }
 
@@ -209,6 +268,7 @@ impl Report {
 impl Drop for Report {
     fn drop(&mut self) {
         let complete = !self.failed && (self.eof || self.expected_bytes == Some(self.output_bytes));
+        let duration_ms = self.started.elapsed().as_secs_f64() * 1000.0;
         let mut parsed_json: Option<Value> = None;
         if complete
             && let Some(sample) = &self.json_sample
@@ -231,14 +291,47 @@ impl Drop for Report {
             }
         }
 
-        if let Some((usage_ledger, ctx)) = &self.usage_ledger {
-            usage_ledger.record_completion(
+        let recorded = if let Some((usage_ledger, ctx)) = &self.usage_ledger {
+            Some(usage_ledger.record_completion_detailed(
                 ctx,
                 self.status.as_u16(),
                 !complete,
                 self.output_bytes,
                 self.tokens.input(),
                 self.tokens.output(),
+                self.tokens.cache_read(),
+                self.tokens.cache_write(),
+                Some(duration_ms),
+            ))
+        } else {
+            None
+        };
+
+        if let Some((recent, seq)) = &self.trace {
+            recent.complete_trace(
+                *seq,
+                TraceCompletion {
+                    duration_ms,
+                    input_tokens: recorded
+                        .as_ref()
+                        .map(|r| r.input_tokens)
+                        .unwrap_or_else(|| self.tokens.input().unwrap_or(0)),
+                    output_tokens: recorded
+                        .as_ref()
+                        .map(|r| r.output_tokens)
+                        .unwrap_or_else(|| self.tokens.output().unwrap_or(0)),
+                    cache_read_tokens: recorded
+                        .as_ref()
+                        .map(|r| r.cache_read_tokens)
+                        .unwrap_or_else(|| self.tokens.cache_read().unwrap_or(0)),
+                    cache_write_tokens: recorded
+                        .as_ref()
+                        .map(|r| r.cache_write_tokens)
+                        .unwrap_or_else(|| self.tokens.cache_write().unwrap_or(0)),
+                    cost_usd: recorded.as_ref().map(|r| r.cost_usd).unwrap_or(0.0),
+                    cache_saved_usd: recorded.as_ref().map(|r| r.cache_saved_usd).unwrap_or(0.0),
+                    incomplete_stream: !complete,
+                },
             );
         }
 
@@ -299,5 +392,44 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn reads_cache_tokens_across_anthropic_openai_and_gemini() {
+        let ant = Tokens::from_json(&json!({
+            "usage": {
+                "input_tokens": 100,
+                "cache_read_input_tokens": 800,
+                "cache_creation_input_tokens": 200,
+                "output_tokens": 50
+            }
+        }));
+        assert_eq!(ant.input(), Some(1100));
+        assert_eq!(ant.output(), Some(50));
+        assert_eq!(ant.cache_read(), Some(800));
+        assert_eq!(ant.cache_write(), Some(200));
+
+        let oai = Tokens::from_json(&json!({
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 40,
+                "prompt_tokens_details": { "cached_tokens": 750 }
+            }
+        }));
+        assert_eq!(oai.input(), Some(1000));
+        assert_eq!(oai.output(), Some(40));
+        assert_eq!(oai.cache_read(), Some(750));
+        assert_eq!(oai.cache_write(), None);
+
+        let gem = Tokens::from_json(&json!({
+            "usageMetadata": {
+                "promptTokenCount": 500,
+                "candidatesTokenCount": 60,
+                "cachedContentTokenCount": 400
+            }
+        }));
+        assert_eq!(gem.input(), Some(500));
+        assert_eq!(gem.output(), Some(60));
+        assert_eq!(gem.cache_read(), Some(400));
     }
 }

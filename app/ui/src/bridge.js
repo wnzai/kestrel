@@ -43,6 +43,11 @@ export function createBridge(mock = globalThis.__MAGPIE_RUST_MOCK__) {
       return { running: false, address: null, error: null };
     },
     gateway_status: () => (state.running ? state.status : null),
+    gateway_quota: ({ window = "all", format = "json" } = {}) => {
+      if (!state.running || !state.status) return null;
+      if (format === "csv") return state.quotaCsv ?? null;
+      return JSON.stringify({ window, ...(state.status.usage_ledger ?? {}) });
+    },
     check_update: ({ manual = false } = {}) => {
       if (state.update) {
         const u = structuredClone(state.update);

@@ -1,12 +1,14 @@
 mod background;
 mod bridge;
 mod clients;
+mod dashboard_html;
 mod gate;
 mod gemini;
 mod import;
 mod ledger;
 mod legacy;
 mod oauth;
+mod observability;
 mod paths;
 mod pricing;
 mod privacy;
@@ -84,9 +86,10 @@ Routing:
   key         Manage per-caller API keys and daily/monthly quotas (`add` / `list` / `remove`)
 
 Observe:
-  status      Show gateway status, privacy redactions, and connected clients
+  status      Show gateway status, alerts, privacy redactions, and connected clients
   doctor      Diagnose port, config, upstream reachability, and client wiring
-  quota       Show tokens, USD cost, 429/503 counts, failovers, and redactions
+  quota       Show tokens, USD cost, cache savings, burn rate, quotas, and --watch monitor
+  tail        Stream live sanitized request traces (-n, -f/--follow, --json, --errors-only)
   update      Check for stable updates and show upgrade instructions (alias: `upgrade`)
 
 Options:
@@ -214,17 +217,10 @@ enum Command {
         #[command(subcommand)]
         command: share::KeyCmd,
     },
-    /// Show real persisted usage, USD cost, 429/503 counts, failovers, tokens, upstream quotas, and session redactions.
-    Quota {
-        #[arg(long)]
-        json: bool,
-        /// Clear the persisted local usage ledger.
-        #[arg(long)]
-        reset: bool,
-        /// Skip live upstream quotaGroup queries and show only the local usage ledger.
-        #[arg(long, alias = "no-upstream")]
-        offline: bool,
-    },
+    /// Show real persisted usage, USD cost, cache savings, burn rate, upstream quotas, alerts, and `--watch` live dashboard.
+    Quota(ledger::QuotaArgs),
+    /// Tail live sanitized request traces from the gateway ring buffer (`-n`, `-f`, `--json`, `--errors-only`).
+    Tail(status::TailArgs),
     /// Check for stable updates and print platform-appropriate upgrade instructions (no silent install).
     #[command(alias = "upgrade")]
     Update(update::UpdateArgs),
@@ -335,7 +331,8 @@ struct Gateway {
     client: reqwest::Client,
     tasks: Arc<task::Ledger>,
     recent: Mutex<HashMap<[u8; 32], (Instant, u32)>>,
-    requests: status::Recent,
+    requests: Arc<status::Recent>,
+    rate_limits: Arc<observability::RateLimitStore>,
     health: Vec<Arc<status::Health>>,
     history: Mutex<routes::History>,
     registry: Arc<registry::RegistryStore>,
@@ -601,17 +598,16 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         Command::Price { command } => done(pricing::run_price(command)),
         Command::Share { command } => done(share::run_share(command)),
         Command::Key { command } => done(share::run_key(command)),
-        Command::Quota {
-            json,
-            reset,
-            offline,
-        } => {
-            let code = done(ledger::run_quota(json, reset, !offline));
-            if code == ExitCode::SUCCESS && !json && !reset && !offline {
+        Command::Quota(args) => {
+            let silent_notify =
+                args.json || args.reset || args.offline || args.watch || args.export.is_some();
+            let code = done(ledger::run_quota(args));
+            if code == ExitCode::SUCCESS && !silent_notify {
                 update::maybe_notify_cli_stderr();
             }
             code
         }
+        Command::Tail(args) => done(status::run_tail(args)),
         Command::Update(args) => done(update::run(args)),
         Command::Serve(config) => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -688,7 +684,8 @@ async fn serve(
         client,
         tasks: Arc::default(),
         recent: Mutex::new(HashMap::new()),
-        requests: status::Recent::default(),
+        requests: Arc::new(status::Recent::default()),
+        rate_limits: Arc::new(observability::RateLimitStore::default()),
         history: Mutex::default(),
         registry,
         oauth,
@@ -713,6 +710,10 @@ async fn serve(
         .route("/healthz", get(|| async { "ok\n" }))
         .route(legacy::LEGACY_STATUS_ROUTE, get(status::handler))
         .route("/api/status", get(status::handler))
+        .route("/api/quota", get(status::quota_handler))
+        .route("/api/recent", get(status::recent_handler))
+        .route("/api/events", get(status::events_handler))
+        .route("/dashboard", get(status::dashboard_handler))
         .fallback(logged_proxy)
         .with_state(state);
     axum::serve(
@@ -882,23 +883,56 @@ fn static_reason(reason: &str) -> &'static str {
 }
 
 /// Forwards a request and records it (without query string or body) for
-/// `/api/status`. Duration is time until response headers are ready.
+/// `/api/status` and `/api/events`. Forwarded responses register their own
+/// full trace entry with streaming completion; blocked/early responses are
+/// recorded here.
 async fn logged_proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response {
     let started = Instant::now();
     let method = request.method().as_str().to_owned();
+    let (path_agent, stripped_route) = strip_agent_prefix(request.uri().path());
     let path = public_path(request.uri().path()).to_owned();
+    let header_agent = request
+        .headers()
+        .get("x-magpie-agent")
+        .or_else(|| request.headers().get(legacy::LEGACY_AGENT_HEADER))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let agent = header_agent
+        .or_else(|| path_agent.map(str::to_owned))
+        .unwrap_or_else(|| infer_agent(stripped_route).to_owned());
+    let ua = request
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let client = observability::normalize_client(&agent, ua.as_deref()).to_owned();
     let task = task::identify(request.headers())
         .ok()
         .flatten()
         .map(|(_, id)| id);
     let response = gate::forward(Arc::clone(&state), request).await;
-    let reason = response
+    if response
         .extensions()
-        .get::<status::Rejected>()
-        .map(|rejected| rejected.0);
-    state
-        .requests
-        .push(&method, &path, response.status(), started, reason, task);
+        .get::<status::TraceRecorded>()
+        .is_none()
+    {
+        let reason = response
+            .extensions()
+            .get::<status::Rejected>()
+            .map(|rejected| rejected.0);
+        state.requests.push(
+            &method,
+            &path,
+            &client,
+            &agent,
+            response.status(),
+            started,
+            reason,
+            task,
+        );
+    }
     response
 }
 
@@ -1892,6 +1926,7 @@ fn caller_quota_exceeded(
 }
 
 async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response {
+    let req_started = Instant::now();
     let (parts, body) = request.into_parts();
     let raw_route = parts.uri.path();
     let (path_agent, route) = strip_agent_prefix(raw_route);
@@ -2021,6 +2056,13 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     let resolved_agent = explicit_agent
         .clone()
         .unwrap_or_else(|| infer_agent(route).to_owned());
+    let user_agent = parts
+        .headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let client_name =
+        observability::normalize_client(&resolved_agent, user_agent.as_deref()).to_owned();
 
     let task_key = match task::identify(&parts.headers) {
         Ok(key) => key,
@@ -2030,6 +2072,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             return failure(REJECTED, reason, 0, 64, "characters");
         }
     };
+    let task_id_str = task_key.as_ref().map(|(_, id)| id.clone());
     let limit = state.config.max_request_bytes;
     let declared = parts
         .headers
@@ -2132,11 +2175,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     };
 
     let privacy_on = state.privacy_enabled(&reg_snap);
-    let body = if privacy_on && parts.method == Method::POST {
-        let (redacted, _n) = state.privacy.redact_request_json(&body);
-        redacted
+    let (body, redacted_count) = if privacy_on && parts.method == Method::POST {
+        state.privacy.redact_request_json(&body)
     } else {
-        body
+        (body, 0)
     };
 
     let replay = matches!(parts.method, Method::GET | Method::HEAD)
@@ -2330,6 +2372,8 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
 
     let allow_5xx_replay = replay || state.config.failover_on_5xx;
     let mut failover_diag_headers: Vec<(&'static str, String)> = Vec::new();
+    let mut did_failover = false;
+    let mut did_oauth_refresh = false;
 
     let (
         upstream,
@@ -2338,7 +2382,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         active_include_usage,
         active_is_codex_oauth,
         active_codex_collect_sse,
-        ledger_ctx,
+        mut ledger_ctx,
         routed_meta,
     ) = if let Some((mut prepared, is_group, mut skipped_targets)) = pool_dispatch {
         let mut idx = 0usize;
@@ -2351,6 +2395,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             let cand_group_name = prepared[idx].group_name.clone();
             let cand_model = prepared[idx].model.clone();
             let cand_key_slot = prepared[idx].key_slot;
+            let cand_account = if let Some(ref ocfg) = prepared[idx].oauth_cfg {
+                Some(format!("oauth:{}", ocfg.provider.as_str()))
+            } else {
+                cand_key_slot.map(|(slot, total)| format!("key{slot}/{total}"))
+            };
             let cand_target = prepared[idx].target.clone();
             let cand_path = prepared[idx].path.clone();
             let cand_mode = prepared[idx].mode;
@@ -2361,8 +2410,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 provider: cand_provider_name.clone(),
                 group: cand_group_name.clone(),
                 agent: resolved_agent.clone(),
+                client: client_name.clone(),
                 caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                 model: Some(cand_model.clone()),
+                request_model: request_model.clone(),
+                account: cand_account,
                 route: public_path(route).to_owned(),
                 input_bytes: estimate,
                 price: pricing::resolve_price(
@@ -2370,6 +2422,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     &cand_provider_name,
                     Some(cand_model.as_str()),
                 ),
+                ttfb_ms: None,
             };
             let refresh_timeout =
                 Duration::from_secs(state.config.upstream_timeout_secs).min(oauth::REFRESH_TIMEOUT);
@@ -2586,6 +2639,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                     }));
                                     failover_diag_headers
                                         .push(("x-magpie-oauth-refreshed", "1".to_owned()));
+                                    did_oauth_refresh = true;
                                     continue;
                                 }
                             }
@@ -2635,6 +2689,12 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         }
                     }
 
+                    // Passively capture upstream rate-limit and subscription window headers
+                    // on every response (including 429s before failover).
+                    state
+                        .rate_limits
+                        .observe_headers(&cand_provider_name, response.headers());
+
                     let status_code = response.status().as_u16();
                     let next_is_same_provider_key =
                         next_meta.as_ref().is_some_and(|(np, nks, _)| {
@@ -2672,6 +2732,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             allow_5xx_replay
                         };
                         if can_failover {
+                            did_failover = true;
                             state.usage_ledger.record_failover(&cand_ctx, status_code);
                             let from_label = match cand_key_slot {
                                 Some((slot, total)) if next_is_same_provider_key => {
@@ -2751,6 +2812,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             "connect_failed"
                         };
                         state.usage_ledger.record_failover(&cand_ctx, 502);
+                        did_failover = true;
                         state.history.lock().unwrap().change_named(
                             &cand_target,
                             &next_cand.target,
@@ -3092,15 +3154,20 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 Ok(result) => result,
                 Err(_) => {
                     if let Some(next) = next.filter(|_| replay) {
+                        did_failover = true;
                         let ctx = ledger::RecordContext {
                             provider: target.origin().ascii_serialization(),
                             group: None,
                             agent: resolved_agent.clone(),
+                            client: client_name.clone(),
                             caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                             model: request_model.clone(),
+                            request_model: request_model.clone(),
+                            account: None,
                             route: public_path(route).to_owned(),
                             input_bytes: estimate,
                             price: None,
+                            ttfb_ms: None,
                         };
                         state.usage_ledger.record_failover(&ctx, 504);
                         state
@@ -3143,6 +3210,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             };
             match sent {
                 Ok(response) => {
+                    state.rate_limits.observe_headers(
+                        &target.origin().ascii_serialization(),
+                        response.headers(),
+                    );
                     let status_code = response.status().as_u16();
                     let (response, reason) = if replay && next.is_some() {
                         routes::classify(response).await
@@ -3150,15 +3221,20 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         (response, None)
                     };
                     if let (Some(next), Some(reason)) = (next, reason) {
+                        did_failover = true;
                         let ctx = ledger::RecordContext {
                             provider: target.origin().ascii_serialization(),
                             group: None,
                             agent: resolved_agent.clone(),
+                            client: client_name.clone(),
                             caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                             model: request_model.clone(),
+                            request_model: request_model.clone(),
+                            account: None,
                             route: public_path(route).to_owned(),
                             input_bytes: estimate,
                             price: None,
+                            ttfb_ms: None,
                         };
                         state.usage_ledger.record_failover(&ctx, status_code);
                         state.history.lock().unwrap().change(target, next, reason);
@@ -3184,15 +3260,20 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     if let Some(next) = next
                         && (err.is_connect() || (replay && err.is_timeout()))
                     {
+                        did_failover = true;
                         let ctx = ledger::RecordContext {
                             provider: target.origin().ascii_serialization(),
                             group: None,
                             agent: resolved_agent.clone(),
+                            client: client_name.clone(),
                             caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
                             model: request_model.clone(),
+                            request_model: request_model.clone(),
+                            account: None,
                             route: public_path(route).to_owned(),
                             input_bytes: estimate,
                             price: None,
+                            ttfb_ms: None,
                         };
                         state.usage_ledger.record_failover(&ctx, 502);
                         state.history.lock().unwrap().change(
@@ -3255,11 +3336,15 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             provider: final_target,
             group: None,
             agent: resolved_agent.clone(),
+            client: client_name.clone(),
             caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
             model: request_model.clone(),
+            request_model: request_model.clone(),
+            account: None,
             route: public_path(route).to_owned(),
             input_bytes: estimate,
             price,
+            ttfb_ms: None,
         };
         (
             resp,
@@ -3382,6 +3467,37 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     } else {
         upstream.content_length()
     };
+    let ttfb_ms = req_started.elapsed().as_secs_f64() * 1000.0;
+    ledger_ctx.ttfb_ms = Some((ttfb_ms * 1000.0).round() / 1000.0);
+    let mut trace_flags = Vec::new();
+    if did_failover {
+        trace_flags.push("failover".to_owned());
+    }
+    if redacted_count > 0 {
+        trace_flags.push("redacted".to_owned());
+    }
+    if did_oauth_refresh {
+        trace_flags.push("oauth_refresh".to_owned());
+    }
+    let trace_seq = state.requests.push_trace(
+        status::TraceStart {
+            method: parts.method.as_str().to_owned(),
+            path: public_path(route).to_owned(),
+            client: ledger_ctx.client.clone(),
+            agent: ledger_ctx.agent.clone(),
+            request_model: ledger_ctx.request_model.clone(),
+            provider: Some(ledger_ctx.provider.clone()),
+            routed_model: ledger_ctx.model.clone(),
+            account: ledger_ctx.account.clone(),
+            group: ledger_ctx.group.clone(),
+            status: status.as_u16(),
+            ttfb_ms,
+            reason: None,
+            task: task_id_str.clone(),
+            flags: trace_flags,
+        },
+        false,
+    );
     let mut report = usage::Report::new(
         route,
         status,
@@ -3389,6 +3505,8 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         expected_bytes,
         inspect_json || codex_sse_to_json || (translating && !is_sse),
     )
+    .with_started(req_started)
+    .with_trace(Arc::clone(&state.requests), trace_seq)
     .with_usage_ledger(Arc::clone(&state.usage_ledger), ledger_ctx, header_tokens);
     if let Some(turn) = pending_responses_turn {
         report = report.with_session_capture(Arc::clone(&state.sessions), turn);
@@ -3601,6 +3719,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     response
         .headers_mut()
         .insert("x-magpie-limit-bytes", limit.into());
+    response.extensions_mut().insert(status::TraceRecorded);
     response
 }
 
