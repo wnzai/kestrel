@@ -2052,11 +2052,15 @@ mod tests {
             provider: "daily_urgent".into(),
             group: None,
             agent: "claude".into(),
+            client: "Claude Code".into(),
             caller: None,
             model: Some("m".into()),
+            request_model: Some("m".into()),
+            account: None,
             route: "/v1/chat/completions".into(),
             input_bytes: 100,
             price: None,
+            ttfb_ms: None,
         };
         ledger.record_completion(&ctx, 200, false, 100, Some(15_000), Some(5_000));
 

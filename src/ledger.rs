@@ -7,18 +7,124 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
+use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 
-use crate::{pricing, setup};
+use crate::{
+    observability::{self, AlertSeverity, QuotaAlert, RateLimitWindow},
+    pricing, setup,
+    upstream_quota::UpstreamQuotaResult,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimeWindow {
+    Today,
+    Days7,
+    Days30,
+    #[default]
+    All,
+}
+
+impl TimeWindow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Today => "today",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::All => "all",
+        }
+    }
+
+    pub fn from_query(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("today" | "1d") => Self::Today,
+            Some("7d" | "week") => Self::Days7,
+            Some("30d" | "month") => Self::Days30,
+            _ => Self::All,
+        }
+    }
+
+    pub fn since_ms(self, now_ms: u128) -> Option<u128> {
+        match self {
+            Self::Today => Some(crate::share::utc_day_window(now_ms).0),
+            Self::Days7 => Some(now_ms.saturating_sub(7 * 86_400 * 1_000)),
+            Self::Days30 => Some(now_ms.saturating_sub(30 * 86_400 * 1_000)),
+            Self::All => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ExportFormat {
+    Csv,
+    Json,
+}
+
+#[derive(Debug, Clone, Args, Default)]
+pub struct QuotaArgs {
+    /// Print machine-readable JSON (backward-compatible with additive observability fields).
+    #[arg(long)]
+    pub json: bool,
+    /// Clear the persisted local usage ledger.
+    #[arg(long)]
+    pub reset: bool,
+    /// Skip live upstream quotaGroup queries and show only local usage + cached headers.
+    #[arg(long, alias = "no-upstream")]
+    pub offline: bool,
+    /// Filter ledger to today (since 00:00 UTC).
+    #[arg(long, conflicts_with_all = ["days_7", "days_30"])]
+    pub today: bool,
+    /// Filter ledger to the last 7 days.
+    #[arg(long = "7d", conflicts_with_all = ["today", "days_30"])]
+    pub days_7: bool,
+    /// Filter ledger to the last 30 days.
+    #[arg(long = "30d", conflicts_with_all = ["today", "days_7"])]
+    pub days_30: bool,
+    /// Emphasize / export breakdown by model.
+    #[arg(long)]
+    pub by_model: bool,
+    /// Emphasize / export breakdown by client (Claude Code / Codex / OpenCode / Gemini / Generic).
+    #[arg(long)]
+    pub by_client: bool,
+    /// Emphasize / export breakdown by provider/account slot.
+    #[arg(long)]
+    pub by_account: bool,
+    /// Export usage report as `csv` or `json` (for billing/reimbursement).
+    #[arg(long, value_enum)]
+    pub export: Option<ExportFormat>,
+    /// Live in-place terminal monitoring dashboard refreshing every `--interval` seconds.
+    #[arg(long)]
+    pub watch: bool,
+    /// Refresh interval in seconds for `--watch` (default 2s, minimum 0.5s).
+    #[arg(long, default_value_t = 2.0)]
+    pub interval: f64,
+    /// Stop `--watch` after N refreshes (hidden, primarily for automated testing).
+    #[arg(long, hide = true)]
+    pub iterations: Option<u32>,
+}
+
+impl QuotaArgs {
+    pub fn window(&self) -> TimeWindow {
+        if self.today {
+            TimeWindow::Today
+        } else if self.days_7 {
+            TimeWindow::Days7
+        } else if self.days_30 {
+            TimeWindow::Days30
+        } else {
+            TimeWindow::All
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Bucket {
@@ -30,6 +136,10 @@ pub struct Bucket {
     pub failovers: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: u64,
     pub estimated_input_tokens: u64,
     pub estimated_output_tokens: u64,
     #[serde(default)]
@@ -41,12 +151,26 @@ pub struct Bucket {
     #[serde(default)]
     pub cost_usd: f64,
     #[serde(default)]
+    pub cache_saved_usd: f64,
+    #[serde(default)]
     pub unpriced_requests: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_unix_ms: Option<u128>,
 }
 
 impl Bucket {
+    pub fn cache_hit_rate_pct(&self) -> f64 {
+        if self.input_tokens == 0 {
+            return 0.0;
+        }
+        let pct = (self.cache_read_tokens as f64 / self.input_tokens as f64) * 100.0;
+        ((pct.clamp(0.0, 100.0)) * 10.0).round() / 10.0
+    }
+
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens.saturating_add(self.output_tokens)
+    }
+
     fn apply_event(&mut self, ev: &UsageEvent) {
         self.requests = self.requests.saturating_add(1);
         if (200..300).contains(&ev.status) && !ev.failed {
@@ -65,6 +189,10 @@ impl Bucket {
         }
         self.input_tokens = self.input_tokens.saturating_add(ev.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(ev.output_tokens);
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(ev.cache_read_tokens);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(ev.cache_write_tokens);
         self.estimated_input_tokens = self
             .estimated_input_tokens
             .saturating_add(ev.estimated_input_tokens);
@@ -78,6 +206,7 @@ impl Bucket {
         self.input_bytes = self.input_bytes.saturating_add(ev.input_bytes);
         self.output_bytes = self.output_bytes.saturating_add(ev.output_bytes);
         self.cost_usd += ev.cost_usd;
+        self.cache_saved_usd += ev.cache_saved_usd;
         if !ev.priced
             && (200..300).contains(&ev.status)
             && !ev.failed
@@ -96,6 +225,12 @@ pub struct LedgerSnapshot {
     pub by_group: BTreeMap<String, Bucket>,
     pub by_agent: BTreeMap<String, Bucket>,
     #[serde(default)]
+    pub by_model: BTreeMap<String, Bucket>,
+    #[serde(default)]
+    pub by_client: BTreeMap<String, Bucket>,
+    #[serde(default)]
+    pub by_account: BTreeMap<String, Bucket>,
+    #[serde(default)]
     pub by_target: BTreeMap<String, Bucket>,
     #[serde(default)]
     pub by_caller: BTreeMap<String, Bucket>,
@@ -113,6 +248,14 @@ impl LedgerSnapshot {
                 .entry(ev.provider.clone())
                 .or_default()
                 .apply_event(ev);
+            let account_key = match ev.account.as_deref().filter(|s| !s.is_empty()) {
+                Some(acct) => format!("{} ({acct})", ev.provider),
+                None => ev.provider.clone(),
+            };
+            self.by_account
+                .entry(account_key)
+                .or_default()
+                .apply_event(ev);
             if let Some(model) = ev.model.as_deref().filter(|s| !s.is_empty()) {
                 let target_key = format!("{}/{model}", ev.provider);
                 self.by_target
@@ -120,6 +263,12 @@ impl LedgerSnapshot {
                     .or_default()
                     .apply_event(ev);
             }
+        }
+        if let Some(model) = ev.model.as_deref().filter(|s| !s.is_empty()) {
+            self.by_model
+                .entry(model.to_owned())
+                .or_default()
+                .apply_event(ev);
         }
         if let Some(group) = ev.group.as_deref().filter(|s| !s.is_empty()) {
             self.by_group
@@ -133,6 +282,15 @@ impl LedgerSnapshot {
                 .or_default()
                 .apply_event(ev);
         }
+        let client_label = if ev.client.is_empty() {
+            observability::normalize_client(&ev.agent, None).to_owned()
+        } else {
+            ev.client.clone()
+        };
+        self.by_client
+            .entry(client_label)
+            .or_default()
+            .apply_event(ev);
         if let Some(caller) = ev.caller.as_deref().filter(|s| !s.is_empty()) {
             self.by_caller
                 .entry(caller.to_owned())
@@ -149,10 +307,16 @@ pub struct UsageEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     pub agent: String,
+    #[serde(default)]
+    pub client: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub route: String,
     pub status: u16,
     pub failed: bool,
@@ -161,6 +325,10 @@ pub struct UsageEvent {
     pub output_bytes: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: u64,
     pub estimated_input_tokens: u64,
     pub estimated_output_tokens: u64,
     #[serde(default)]
@@ -168,7 +336,13 @@ pub struct UsageEvent {
     #[serde(default)]
     pub cost_usd: f64,
     #[serde(default)]
+    pub cache_saved_usd: f64,
+    #[serde(default)]
     pub priced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttfb_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -176,11 +350,36 @@ pub struct RecordContext {
     pub provider: String,
     pub group: Option<String>,
     pub agent: String,
+    pub client: String,
     pub caller: Option<String>,
     pub model: Option<String>,
+    pub request_model: Option<String>,
+    pub account: Option<String>,
     pub route: String,
     pub input_bytes: u64,
     pub price: Option<pricing::ModelPrice>,
+    pub ttfb_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RecordedUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost_usd: f64,
+    pub cache_saved_usd: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BurnRate {
+    pub window_minutes: u64,
+    pub usd_per_hour: f64,
+    pub tokens_per_minute: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_daily_limit_eta_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_daily_limit_target: Option<String>,
 }
 
 /// Estimates tokens from byte length (~4 bytes per token) when upstream omits usage.
@@ -188,16 +387,8 @@ pub fn estimate_tokens(bytes: u64) -> u64 {
     if bytes == 0 { 0 } else { bytes.div_ceil(4) }
 }
 
-#[derive(Debug, Clone)]
-struct WindowRecord {
-    time_unix_ms: u128,
-    provider: String,
-    caller: Option<String>,
-    tokens: u64,
-    cost_usd: f64,
-}
-
 const MAX_PENDING_JSONL: usize = 4_096;
+const MAX_WINDOW_EVENTS: usize = 8_192;
 /// Coalesce atomic `usage-state.json` rewrites under burst load while keeping
 /// `usage.jsonl` immediately durable on every event and flushing `usage-state.json`
 /// immediately on first write, post-reset, status/quota reads, and shutdown.
@@ -312,7 +503,7 @@ pub fn reset_ledger_dir(dir: &Path) -> Result<(), String> {
 #[derive(Default)]
 struct LedgerState {
     snapshot: LedgerSnapshot,
-    window_events: Vec<WindowRecord>,
+    window_events: VecDeque<UsageEvent>,
     seen_epoch: u64,
     pending_jsonl: VecDeque<String>,
     state_dirty: bool,
@@ -507,13 +698,21 @@ impl UsageLedger {
     }
 
     pub fn record_failover(&self, ctx: &RecordContext, status: u16) {
+        let client = if ctx.client.is_empty() {
+            observability::normalize_client(&ctx.agent, None).to_owned()
+        } else {
+            ctx.client.clone()
+        };
         let ev = UsageEvent {
             time_unix_ms: now_ms(),
             provider: ctx.provider.clone(),
             group: ctx.group.clone(),
             agent: ctx.agent.clone(),
+            client,
             caller: ctx.caller.clone(),
             model: ctx.model.clone(),
+            request_model: ctx.request_model.clone(),
+            account: ctx.account.clone(),
             route: ctx.route.clone(),
             status,
             failed: true,
@@ -522,11 +721,16 @@ impl UsageLedger {
             output_bytes: 0,
             input_tokens: 0,
             output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
             estimated_input_tokens: 0,
             estimated_output_tokens: 0,
             estimated: false,
             cost_usd: 0.0,
+            cache_saved_usd: 0.0,
             priced: true,
+            ttfb_ms: ctx.ttfb_ms,
+            duration_ms: ctx.ttfb_ms,
         };
         self.record_event(ev);
     }
@@ -540,6 +744,32 @@ impl UsageLedger {
         reported_input: Option<u64>,
         reported_output: Option<u64>,
     ) {
+        let _ = self.record_completion_detailed(
+            ctx,
+            status,
+            failed,
+            output_bytes,
+            reported_input,
+            reported_output,
+            None,
+            None,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_completion_detailed(
+        &self,
+        ctx: &RecordContext,
+        status: u16,
+        failed: bool,
+        output_bytes: u64,
+        reported_input: Option<u64>,
+        reported_output: Option<u64>,
+        reported_cache_read: Option<u64>,
+        reported_cache_write: Option<u64>,
+        duration_ms: Option<f64>,
+    ) -> RecordedUsage {
         let completed_ok = (200..300).contains(&status) && !failed;
         let (input_tokens, estimated_input_tokens) = if completed_ok {
             match reported_input {
@@ -563,22 +793,55 @@ impl UsageLedger {
         } else {
             (0, 0)
         };
+        let cache_read_tokens = if completed_ok {
+            reported_cache_read.unwrap_or(0).min(input_tokens)
+        } else {
+            0
+        };
+        let cache_write_tokens = if completed_ok {
+            reported_cache_write
+                .unwrap_or(0)
+                .min(input_tokens.saturating_sub(cache_read_tokens))
+        } else {
+            0
+        };
         let estimated = estimated_input_tokens > 0 || estimated_output_tokens > 0;
-        let (cost_usd, priced) = if completed_ok && (input_tokens > 0 || output_tokens > 0) {
+        let (cost_usd, cache_saved_usd, priced) = if completed_ok
+            && (input_tokens > 0 || output_tokens > 0)
+        {
             match ctx.price {
-                Some(p) => (p.cost_usd(input_tokens, output_tokens), true),
-                None => (0.0, false),
+                Some(p) => {
+                    let (rm, wm) = pricing::cache_multipliers(&ctx.provider, ctx.model.as_deref());
+                    let (cost, saved) = p.cost_with_cache(
+                        input_tokens,
+                        output_tokens,
+                        cache_read_tokens,
+                        cache_write_tokens,
+                        rm,
+                        wm,
+                    );
+                    (cost, saved, true)
+                }
+                None => (0.0, 0.0, false),
             }
         } else {
-            (0.0, true)
+            (0.0, 0.0, true)
+        };
+        let client = if ctx.client.is_empty() {
+            observability::normalize_client(&ctx.agent, None).to_owned()
+        } else {
+            ctx.client.clone()
         };
         let ev = UsageEvent {
             time_unix_ms: now_ms(),
             provider: ctx.provider.clone(),
             group: ctx.group.clone(),
             agent: ctx.agent.clone(),
+            client,
             caller: ctx.caller.clone(),
             model: ctx.model.clone(),
+            request_model: ctx.request_model.clone(),
+            account: ctx.account.clone(),
             route: ctx.route.clone(),
             status,
             failed,
@@ -587,13 +850,26 @@ impl UsageLedger {
             output_bytes,
             input_tokens,
             output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
             estimated_input_tokens,
             estimated_output_tokens,
             estimated,
             cost_usd,
+            cache_saved_usd,
             priced,
+            ttfb_ms: ctx.ttfb_ms,
+            duration_ms,
         };
         self.record_event(ev);
+        RecordedUsage {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_usd,
+            cache_saved_usd,
+        }
     }
 
     /// Returns `(total_tokens, total_requests)` for `<provider>/<model>` (used by `usage` routing).
@@ -602,7 +878,7 @@ impl UsageLedger {
         self.sync_epoch_only(&mut state);
         let key = format!("{provider}/{model}");
         if let Some(b) = state.snapshot.by_target.get(&key) {
-            return (b.input_tokens.saturating_add(b.output_tokens), b.requests);
+            return (b.total_tokens(), b.requests);
         }
         (0, 0)
     }
@@ -615,7 +891,9 @@ impl UsageLedger {
             .window_events
             .iter()
             .filter(|e| e.time_unix_ms >= window_start_ms && e.provider == provider)
-            .fold(0u64, |acc, e| acc.saturating_add(e.tokens))
+            .fold(0u64, |acc, e| {
+                acc.saturating_add(e.input_tokens.saturating_add(e.output_tokens))
+            })
     }
 
     /// Returns `(total_tokens, total_cost_usd)` consumed by `caller` since `window_start_ms`.
@@ -626,7 +904,7 @@ impl UsageLedger {
         let mut cost = 0.0f64;
         for e in &state.window_events {
             if e.time_unix_ms >= window_start_ms && e.caller.as_deref() == Some(caller) {
-                tokens = tokens.saturating_add(e.tokens);
+                tokens = tokens.saturating_add(e.input_tokens.saturating_add(e.output_tokens));
                 cost += e.cost_usd;
             }
         }
@@ -638,21 +916,20 @@ impl UsageLedger {
         let _file_guard = LazyFileLockGuard::acquire(&self.lock_file, self.lock_path.as_deref());
         self.apply_reset_if_epoch_changed(&mut state);
 
-        let tokens = ev.input_tokens.saturating_add(ev.output_tokens);
-        if tokens > 0 || ev.cost_usd > 0.0 {
-            // Retain current month + 7-day buffer so weekly/monthly queries stay exact.
-            let cutoff = ev.time_unix_ms.saturating_sub(35 * 86_400 * 1_000);
-            if state.window_events.len() > 8_192 {
-                state.window_events.retain(|rec| rec.time_unix_ms >= cutoff);
-            }
-            state.window_events.push(WindowRecord {
-                time_unix_ms: ev.time_unix_ms,
-                provider: ev.provider.clone(),
-                caller: ev.caller.clone(),
-                tokens,
-                cost_usd: ev.cost_usd,
-            });
+        // Retain current month + 5-day buffer in bounded memory so today/7d/30d/burn-rate
+        // queries stay instant without scanning disk on every poll.
+        let cutoff = ev.time_unix_ms.saturating_sub(35 * 86_400 * 1_000);
+        while state
+            .window_events
+            .front()
+            .is_some_and(|e| e.time_unix_ms < cutoff)
+        {
+            state.window_events.pop_front();
         }
+        if state.window_events.len() >= MAX_WINDOW_EVENTS {
+            state.window_events.pop_front();
+        }
+        state.window_events.push_back(ev.clone());
         state.snapshot.apply(&ev);
         let new_line = serde_json::to_string(&ev).ok();
         self.persist_state(&mut state, new_line, true, false);
@@ -664,6 +941,59 @@ impl UsageLedger {
         state.snapshot.clone()
     }
 
+    pub fn window_snapshot(&self, window: TimeWindow, now_ms: u128) -> LedgerSnapshot {
+        let mut state = self.state.lock().expect("usage ledger poisoned");
+        self.sync_for_read(&mut state);
+        let Some(since) = window.since_ms(now_ms) else {
+            return state.snapshot.clone();
+        };
+        let mut snap = LedgerSnapshot::default();
+        for ev in &state.window_events {
+            if ev.time_unix_ms >= since {
+                snap.apply(ev);
+            }
+        }
+        snap
+    }
+
+    pub fn windows_summary_json(&self, now_ms: u128) -> Value {
+        let mut state = self.state.lock().expect("usage ledger poisoned");
+        self.sync_for_read(&mut state);
+        let summarize = |since: Option<u128>| -> Bucket {
+            let Some(cutoff) = since else {
+                return state.snapshot.totals.clone();
+            };
+            let mut b = Bucket::default();
+            for ev in &state.window_events {
+                if ev.time_unix_ms >= cutoff {
+                    b.apply_event(ev);
+                }
+            }
+            b
+        };
+        let today = summarize(TimeWindow::Today.since_ms(now_ms));
+        let d7 = summarize(TimeWindow::Days7.since_ms(now_ms));
+        let d30 = summarize(TimeWindow::Days30.since_ms(now_ms));
+        let all = state.snapshot.totals.clone();
+        json!({
+            "today": bucket_with_cache_metrics(&today),
+            "7d": bucket_with_cache_metrics(&d7),
+            "30d": bucket_with_cache_metrics(&d30),
+            "all": bucket_with_cache_metrics(&all),
+        })
+    }
+
+    pub fn burn_rate(
+        &self,
+        reg: &crate::registry::Registry,
+        upstream_quotas: &[UpstreamQuotaResult],
+        now_ms: u128,
+    ) -> BurnRate {
+        let mut state = self.state.lock().expect("usage ledger poisoned");
+        self.sync_for_read(&mut state);
+        compute_burn_rate(state.window_events.iter(), reg, upstream_quotas, now_ms)
+    }
+
     pub fn status_json(&self) -> Value {
         let snap = self.snapshot();
         json!({
@@ -671,8 +1001,12 @@ impl UsageLedger {
             "by_provider": snap.by_provider,
             "by_group": snap.by_group,
             "by_agent": snap.by_agent,
+            "by_model": snap.by_model,
+            "by_client": snap.by_client,
+            "by_account": snap.by_account,
             "by_target": snap.by_target,
             "by_caller": snap.by_caller,
+            "cache": cache_summary_json(&snap.totals),
             "jsonl_path": self.jsonl_path.as_ref().map(|p| p.display().to_string()),
             "state_path": self.state_path.as_ref().map(|p| p.display().to_string()),
         })
@@ -693,19 +1027,261 @@ impl Drop for UsageLedger {
     }
 }
 
-/// Best-effort probe of running gateway's `/api/status` (also triggers live ledger flush).
-fn query_live_status() -> Option<Value> {
+pub fn cache_summary_json(b: &Bucket) -> Value {
+    json!({
+        "cache_read_tokens": b.cache_read_tokens,
+        "cache_write_tokens": b.cache_write_tokens,
+        "hit_rate_pct": b.cache_hit_rate_pct(),
+        "saved_usd": (b.cache_saved_usd * 1_000_000.0).round() / 1_000_000.0,
+    })
+}
+
+fn bucket_with_cache_metrics(b: &Bucket) -> Value {
+    json!({
+        "requests": b.requests,
+        "success": b.success,
+        "errors": b.errors,
+        "status_429": b.status_429,
+        "status_503": b.status_503,
+        "failovers": b.failovers,
+        "input_tokens": b.input_tokens,
+        "output_tokens": b.output_tokens,
+        "cache_read_tokens": b.cache_read_tokens,
+        "cache_write_tokens": b.cache_write_tokens,
+        "cache_hit_rate_pct": b.cache_hit_rate_pct(),
+        "cost_usd": b.cost_usd,
+        "cache_saved_usd": b.cache_saved_usd,
+    })
+}
+
+pub fn compute_burn_rate<'a>(
+    events: impl Iterator<Item = &'a UsageEvent>,
+    reg: &crate::registry::Registry,
+    upstream_quotas: &[UpstreamQuotaResult],
+    now_ms: u128,
+) -> BurnRate {
+    const WINDOW_MINS: u64 = 60;
+    let since_60m = now_ms.saturating_sub(u128::from(WINDOW_MINS) * 60_000);
+    let day_start = crate::share::utc_day_window(now_ms).0;
+
+    let mut recent_usd = 0.0f64;
+    let mut recent_tokens = 0u64;
+    let mut earliest_recent_ms: Option<u128> = None;
+    let mut provider_today_tokens: BTreeMap<String, u64> = BTreeMap::new();
+    let mut caller_today_tokens: BTreeMap<String, u64> = BTreeMap::new();
+
+    for ev in events {
+        let toks = ev.input_tokens.saturating_add(ev.output_tokens);
+        if ev.time_unix_ms >= since_60m {
+            recent_usd += ev.cost_usd;
+            recent_tokens = recent_tokens.saturating_add(toks);
+            earliest_recent_ms = Some(match earliest_recent_ms {
+                Some(prev) => prev.min(ev.time_unix_ms),
+                None => ev.time_unix_ms,
+            });
+        }
+        if ev.time_unix_ms >= day_start {
+            if !ev.provider.is_empty() {
+                *provider_today_tokens
+                    .entry(ev.provider.clone())
+                    .or_default() += toks;
+            }
+            if let Some(caller) = &ev.caller {
+                *caller_today_tokens.entry(caller.clone()).or_default() += toks;
+            }
+        }
+    }
+
+    // Use elapsed span from earliest recent event (floored at 1 minute, capped at 60 minutes)
+    // so short active bursts produce meaningful burn estimates without dividing by zero.
+    let elapsed_mins = match earliest_recent_ms {
+        Some(first) => {
+            let span_ms = now_ms.saturating_sub(first);
+            (span_ms as f64 / 60_000.0).clamp(1.0, WINDOW_MINS as f64)
+        }
+        None => WINDOW_MINS as f64,
+    };
+    let tokens_per_minute = if recent_tokens > 0 {
+        ((recent_tokens as f64 / elapsed_mins) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let usd_per_hour = if recent_usd > 0.0 {
+        (((recent_usd / elapsed_mins) * 60.0) * 10_000.0).round() / 10_000.0
+    } else {
+        0.0
+    };
+
+    // Estimate shortest time until any configured daily limit is hit at the current burn rate.
+    let mut best_eta: Option<(u64, String)> = None;
+    let mut consider = |eta_secs: u64, target: String| {
+        if best_eta.as_ref().is_none_or(|(cur, _)| eta_secs < *cur) {
+            best_eta = Some((eta_secs, target));
+        }
+    };
+
+    if tokens_per_minute > 0.0 {
+        for p in reg.providers.values().filter(|p| p.enabled) {
+            if p.quota_reset == Some(crate::registry::QuotaReset::Daily)
+                && let Some(limit) = p.quota_limit
+            {
+                let used = provider_today_tokens.get(&p.name).copied().unwrap_or(0);
+                let rem = limit.saturating_sub(used);
+                let eta = if rem == 0 {
+                    0
+                } else {
+                    ((rem as f64 / tokens_per_minute) * 60.0).round() as u64
+                };
+                consider(eta, format!("provider:{}", p.name));
+            }
+        }
+        for c in reg.caller_keys.values() {
+            if let Some(limit) = c.daily_tokens {
+                let used = caller_today_tokens.get(&c.name).copied().unwrap_or(0);
+                let rem = limit.saturating_sub(used);
+                let eta = if rem == 0 {
+                    0
+                } else {
+                    ((rem as f64 / tokens_per_minute) * 60.0).round() as u64
+                };
+                consider(eta, format!("caller:{}", c.name));
+            }
+        }
+    }
+    if usd_per_hour > 0.0 {
+        for q in upstream_quotas {
+            if q.ok
+                && q.unit
+                    .as_deref()
+                    .is_some_and(|u| u.eq_ignore_ascii_case("USD"))
+                && let Some(rem) = q.remaining
+            {
+                let eta = if rem <= 0.0 {
+                    0
+                } else {
+                    ((rem / usd_per_hour) * 3600.0).round() as u64
+                };
+                consider(eta, format!("{}/{}", q.provider, q.group));
+            }
+        }
+    }
+
+    BurnRate {
+        window_minutes: WINDOW_MINS,
+        usd_per_hour,
+        tokens_per_minute,
+        estimated_daily_limit_eta_seconds: best_eta.as_ref().map(|(s, _)| *s),
+        estimated_daily_limit_target: best_eta.map(|(_, t)| t),
+    }
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_owned()
+    }
+}
+
+pub fn export_csv(
+    window: TimeWindow,
+    snap: &LedgerSnapshot,
+    by_model: bool,
+    by_client: bool,
+    by_account: bool,
+) -> String {
+    let mut out = String::from(
+        "window,dimension,name,requests,success,errors,status_429,status_503,failovers,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cache_hit_rate_pct,cost_usd,cache_saved_usd\n",
+    );
+    let mut push_row = |dim: &str, name: &str, b: &Bucket| {
+        use std::fmt::Write;
+        let _ = writeln!(
+            out,
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.6},{:.6}",
+            window.as_str(),
+            csv_escape(dim),
+            csv_escape(name),
+            b.requests,
+            b.success,
+            b.errors,
+            b.status_429,
+            b.status_503,
+            b.failovers,
+            b.input_tokens,
+            b.output_tokens,
+            b.cache_read_tokens,
+            b.cache_write_tokens,
+            b.cache_hit_rate_pct(),
+            b.cost_usd,
+            b.cache_saved_usd,
+        );
+    };
+    let explicit_filter = by_model || by_client || by_account;
+    if !explicit_filter {
+        push_row("totals", "all", &snap.totals);
+        for (k, v) in &snap.by_provider {
+            push_row("provider", k, v);
+        }
+        for (k, v) in &snap.by_model {
+            push_row("model", k, v);
+        }
+        for (k, v) in &snap.by_client {
+            push_row("client", k, v);
+        }
+        for (k, v) in &snap.by_account {
+            push_row("account", k, v);
+        }
+        for (k, v) in &snap.by_group {
+            push_row("group", k, v);
+        }
+        for (k, v) in &snap.by_caller {
+            push_row("caller", k, v);
+        }
+    } else {
+        if by_model {
+            for (k, v) in &snap.by_model {
+                push_row("model", k, v);
+            }
+        }
+        if by_client {
+            for (k, v) in &snap.by_client {
+                push_row("client", k, v);
+            }
+        }
+        if by_account {
+            for (k, v) in &snap.by_account {
+                push_row("account", k, v);
+            }
+        }
+    }
+    out
+}
+
+/// Resolves the local gateway probe address from `MAGPIE_RUST_LISTEN` or `magpie.json`.
+pub fn local_gateway_probe_addr() -> Option<SocketAddr> {
     let addr: SocketAddr = std::env::var("MAGPIE_RUST_LISTEN")
-        .unwrap_or_else(|_| "127.0.0.1:8787".into())
+        .ok()
+        .or_else(|| {
+            crate::registry::load()
+                .ok()
+                .filter(|r| r.share.enabled)
+                .and_then(|r| r.share.listen)
+        })
+        .unwrap_or_else(|| "127.0.0.1:8787".into())
         .parse()
         .ok()?;
-    let probe_addr = if addr.ip().is_unspecified() {
-        SocketAddr::from(([127, 0, 0, 1], addr.port()))
+    if addr.ip().is_unspecified() {
+        Some(SocketAddr::from(([127, 0, 0, 1], addr.port())))
     } else if addr.ip().is_loopback() {
-        addr
+        Some(addr)
     } else {
-        return None;
-    };
+        None
+    }
+}
+
+/// Best-effort probe of running gateway's `/api/status` (also triggers live ledger flush).
+pub fn query_live_status() -> Option<Value> {
+    let probe_addr = local_gateway_probe_addr()?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -713,7 +1289,7 @@ fn query_live_status() -> Option<Value> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_millis(250))
+        .timeout(Duration::from_millis(350))
         .build()
         .ok()?;
     rt.block_on(async {
@@ -752,14 +1328,38 @@ fn dir_usable(dir: &Path) -> bool {
 }
 
 fn replay_jsonl(jsonl_path: &Path) -> Option<LedgerSnapshot> {
+    replay_jsonl_since(jsonl_path, None)
+}
+
+pub fn replay_jsonl_since(jsonl_path: &Path, since_ms: Option<u128>) -> Option<LedgerSnapshot> {
     let text = fs::read_to_string(jsonl_path).ok()?;
     let mut snap = LedgerSnapshot::default();
     for line in text.lines() {
-        if let Ok(ev) = serde_json::from_str::<UsageEvent>(line) {
+        if let Ok(ev) = serde_json::from_str::<UsageEvent>(line)
+            && since_ms.is_none_or(|cutoff| ev.time_unix_ms >= cutoff)
+        {
             snap.apply(&ev);
         }
     }
     Some(snap)
+}
+
+pub fn load_recent_usage_events(jsonl_path: &Path, limit: usize) -> Vec<UsageEvent> {
+    let Ok(text) = fs::read_to_string(jsonl_path) else {
+        return Vec::new();
+    };
+    let mut buf = VecDeque::with_capacity(limit.min(512));
+    for line in text.lines() {
+        if let Ok(ev) = serde_json::from_str::<UsageEvent>(line) {
+            if buf.len() == limit && limit > 0 {
+                buf.pop_front();
+            }
+            if limit > 0 {
+                buf.push_back(ev);
+            }
+        }
+    }
+    buf.into_iter().collect()
 }
 
 fn load_snapshot(state_path: Option<&Path>, jsonl_path: Option<&Path>) -> LedgerSnapshot {
@@ -769,7 +1369,7 @@ fn load_snapshot(state_path: Option<&Path>, jsonl_path: Option<&Path>) -> Ledger
     {
         // If `usage.jsonl` grew after `usage-state.json` was written (e.g. burst coalescing
         // interrupted by SIGKILL, or atomic temp-file replacement failed in a read-only dir),
-        // replay `usage.jsonl` so `quota` reflects every persisted event.
+        // or if an older state file lacks `by_client`/`by_model` dimensions, replay `usage.jsonl`.
         if let Some(jsonl) = jsonl_path
             && let (Ok(state_meta), Ok(jsonl_meta)) = (fs::metadata(path), fs::metadata(jsonl))
         {
@@ -781,7 +1381,8 @@ fn load_snapshot(state_path: Option<&Path>, jsonl_path: Option<&Path>) -> Ledger
                 .ok()
                 .zip(jsonl_meta.modified().ok())
                 .is_some_and(|(sm, jm)| jm > sm);
-            if (bytes_behind || mtime_newer)
+            let missing_new_dims = snap.totals.requests > 0 && snap.by_client.is_empty();
+            if (bytes_behind || mtime_newer || missing_new_dims)
                 && let Some(replayed) = replay_jsonl(jsonl)
                 && replayed.totals.requests >= snap.totals.requests
             {
@@ -804,24 +1405,20 @@ fn write_snapshot(path: &Path, snap: &LedgerSnapshot) -> io::Result<()> {
     Ok(())
 }
 
-fn load_window_events(jsonl_path: Option<&Path>) -> Vec<WindowRecord> {
-    let mut out = Vec::new();
+fn load_window_events(jsonl_path: Option<&Path>) -> VecDeque<UsageEvent> {
+    let mut out = VecDeque::new();
     let cutoff = now_ms().saturating_sub(35 * 86_400 * 1_000);
     if let Some(path) = jsonl_path
         && let Ok(text) = fs::read_to_string(path)
     {
         for line in text.lines() {
-            if let Ok(ev) = serde_json::from_str::<UsageEvent>(line) {
-                let tokens = ev.input_tokens.saturating_add(ev.output_tokens);
-                if ev.time_unix_ms >= cutoff && (tokens > 0 || ev.cost_usd > 0.0) {
-                    out.push(WindowRecord {
-                        time_unix_ms: ev.time_unix_ms,
-                        provider: ev.provider,
-                        caller: ev.caller,
-                        tokens,
-                        cost_usd: ev.cost_usd,
-                    });
+            if let Ok(ev) = serde_json::from_str::<UsageEvent>(line)
+                && ev.time_unix_ms >= cutoff
+            {
+                if out.len() >= MAX_WINDOW_EVENTS {
+                    out.pop_front();
                 }
+                out.push_back(ev);
             }
         }
     }
@@ -832,51 +1429,151 @@ fn now_ms() -> u128 {
     crate::share::now_unix_ms()
 }
 
-pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(), String> {
-    let reg = crate::registry::load()?;
+struct QuotaReport {
+    window: TimeWindow,
+    snap: LedgerSnapshot,
+    today_totals: Bucket,
+    burn_rate: BurnRate,
+    upstream_quotas: Vec<UpstreamQuotaResult>,
+    rate_limits: Vec<RateLimitWindow>,
+    alerts: Vec<QuotaAlert>,
+    privacy_json: Value,
+    live_privacy: bool,
+    live_status: Option<Value>,
+    jsonl: Option<PathBuf>,
+    state: Option<PathBuf>,
+}
+
+fn collect_quota_report(
+    reg: &crate::registry::Registry,
+    window: TimeWindow,
+    query_upstream: bool,
+) -> QuotaReport {
+    let now = now_ms();
     let dir = ledger_dir();
     let jsonl = dir.as_ref().map(|d| d.join("usage.jsonl"));
     let state = dir.as_ref().map(|d| d.join("usage-state.json"));
-    if reset {
-        if let Some(dir) = dir.as_deref() {
-            reset_ledger_dir(dir)?;
-        }
-        println!("Cleared local usage ledger.");
-        return Ok(());
-    }
+
     let upstream_quotas = if query_upstream {
-        crate::upstream_quota::fetch_all(&reg)
+        crate::upstream_quota::fetch_all(reg)
     } else {
         Vec::new()
     };
+
     // Querying `/api/status` first lets a running gateway for this config dir
-    // flush any disk-full buffered events and provide its live in-memory snapshot.
+    // flush any disk-full buffered events and provide its live in-memory snapshot,
+    // passively captured rate-limit headers, and recent requests.
     let live_status = query_live_status();
     let expected_state_path = state.as_ref().map(|p| p.display().to_string());
-    let live_snap = live_status
+    let live_matches_home = live_status
         .as_ref()
         .and_then(|s| s.get("usage_ledger"))
-        .filter(|ul| {
+        .is_some_and(|ul| {
             expected_state_path.is_some()
                 && ul.get("state_path").and_then(Value::as_str) == expected_state_path.as_deref()
+        });
+
+    let all_snap = live_matches_home
+        .then(|| {
+            live_status
+                .as_ref()
+                .and_then(|s| s.get("usage_ledger"))
+                .and_then(|ul| serde_json::from_value::<LedgerSnapshot>(ul.clone()).ok())
         })
-        .and_then(|ul| serde_json::from_value::<LedgerSnapshot>(ul.clone()).ok());
-    let snap = live_snap.unwrap_or_else(|| {
-        let lock_file = dir
-            .as_deref()
-            .filter(|d| d.is_dir())
-            .and_then(|d| open_lock_file(&d.join("usage.lock")).ok());
-        let _guard = lock_file
+        .flatten()
+        .unwrap_or_else(|| {
+            let lock_file = dir
+                .as_deref()
+                .filter(|d| d.is_dir())
+                .and_then(|d| open_lock_file(&d.join("usage.lock")).ok());
+            let _guard = lock_file
+                .as_ref()
+                .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
+            load_snapshot(state.as_deref(), jsonl.as_deref())
+        });
+
+    let window_events = load_window_events(jsonl.as_deref());
+    let snap = if let Some(since) = window.since_ms(now) {
+        if let Some(j) = jsonl.as_deref()
+            && j.is_file()
+        {
+            replay_jsonl_since(j, Some(since)).unwrap_or_default()
+        } else {
+            let mut s = LedgerSnapshot::default();
+            for ev in &window_events {
+                if ev.time_unix_ms >= since {
+                    s.apply(ev);
+                }
+            }
+            s
+        }
+    } else {
+        all_snap.clone()
+    };
+
+    let today_totals = if window == TimeWindow::Today {
+        snap.totals.clone()
+    } else if let Some(today_since) = TimeWindow::Today.since_ms(now) {
+        let mut b = Bucket::default();
+        for ev in &window_events {
+            if ev.time_unix_ms >= today_since {
+                b.apply_event(ev);
+            }
+        }
+        b
+    } else {
+        all_snap.totals.clone()
+    };
+
+    let rate_limits: Vec<RateLimitWindow> = if live_matches_home {
+        live_status
             .as_ref()
-            .and_then(|f| FileLockGuard::lock_exclusive(f).ok());
-        load_snapshot(state.as_deref(), jsonl.as_deref())
-    });
-    let live_privacy = live_status
+            .and_then(|s| s.get("rate_limits"))
+            .and_then(|v| serde_json::from_value::<Vec<RateLimitWindow>>(v.clone()).ok())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let burn_rate = if live_matches_home
+        && upstream_quotas.is_empty()
+        && let Some(br) = live_status
+            .as_ref()
+            .and_then(|s| s.get("burn_rate"))
+            .and_then(|v| serde_json::from_value::<BurnRate>(v.clone()).ok())
+    {
+        br
+    } else {
+        compute_burn_rate(window_events.iter(), reg, &upstream_quotas, now)
+    };
+
+    // Build a temporary ledger view only when local provider/caller limits exist so alerts
+    // include local daily/weekly/monthly provider and caller budgets even when offline.
+    let has_local_limits = reg
+        .providers
+        .values()
+        .any(|p| p.enabled && p.quota_limit.is_some())
+        || reg
+            .caller_keys
+            .values()
+            .any(|c| c.daily_tokens.is_some() || c.monthly_usd.is_some());
+    let local_ledger = has_local_limits.then(|| UsageLedger::open(dir.clone()));
+    let alerts = observability::evaluate_alerts(
+        reg,
+        local_ledger.as_ref(),
+        &upstream_quotas,
+        &rate_limits,
+        now,
+    );
+
+    let live_privacy_val = live_status
         .as_ref()
+        .filter(|_| live_matches_home)
         .and_then(|s| s.get("privacy"))
         .filter(|p| p.is_object())
         .cloned();
-    let privacy_json = live_privacy.clone().unwrap_or_else(|| {
+    let live_privacy = live_privacy_val.is_some();
+    let privacy_json = live_privacy_val.unwrap_or_else(|| {
         json!({
             "enabled": reg.privacy_enabled,
             "redacted_count": 0,
@@ -884,18 +1581,74 @@ pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(),
             "unique_values": 0,
         })
     });
-    if as_json {
+
+    QuotaReport {
+        window,
+        snap,
+        today_totals,
+        burn_rate,
+        upstream_quotas,
+        rate_limits,
+        alerts,
+        privacy_json,
+        live_privacy,
+        live_status: live_matches_home.then_some(live_status).flatten(),
+        jsonl,
+        state,
+    }
+}
+
+pub fn run_quota(args: QuotaArgs) -> Result<(), String> {
+    let reg = crate::registry::load()?;
+    let dir = ledger_dir();
+    if args.reset {
+        if let Some(dir) = dir.as_deref() {
+            reset_ledger_dir(dir)?;
+        }
+        println!("Cleared local usage ledger.");
+        return Ok(());
+    }
+    if args.watch {
+        return run_quota_watch(&args);
+    }
+
+    let window = args.window();
+    let report = collect_quota_report(&reg, window, !args.offline);
+
+    if let Some(ExportFormat::Csv) = args.export {
+        print!(
+            "{}",
+            export_csv(
+                window,
+                &report.snap,
+                args.by_model,
+                args.by_client,
+                args.by_account,
+            )
+        );
+        return Ok(());
+    }
+
+    if args.json || matches!(args.export, Some(ExportFormat::Json)) {
         let out = json!({
-            "totals": snap.totals,
-            "by_provider": snap.by_provider,
-            "by_group": snap.by_group,
-            "by_agent": snap.by_agent,
-            "by_target": snap.by_target,
-            "by_caller": snap.by_caller,
-            "upstream_quotas": upstream_quotas,
-            "privacy": privacy_json,
-            "jsonl_path": jsonl.as_ref().map(|p| p.display().to_string()),
-            "state_path": state.as_ref().map(|p| p.display().to_string()),
+            "window": report.window.as_str(),
+            "totals": report.snap.totals,
+            "by_provider": report.snap.by_provider,
+            "by_group": report.snap.by_group,
+            "by_agent": report.snap.by_agent,
+            "by_model": report.snap.by_model,
+            "by_client": report.snap.by_client,
+            "by_account": report.snap.by_account,
+            "by_target": report.snap.by_target,
+            "by_caller": report.snap.by_caller,
+            "cache": cache_summary_json(&report.snap.totals),
+            "burn_rate": report.burn_rate,
+            "upstream_quotas": report.upstream_quotas,
+            "rate_limits": report.rate_limits,
+            "alerts": report.alerts,
+            "privacy": report.privacy_json,
+            "jsonl_path": report.jsonl.as_ref().map(|p| p.display().to_string()),
+            "state_path": report.state.as_ref().map(|p| p.display().to_string()),
         });
         println!(
             "{}",
@@ -904,10 +1657,34 @@ pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(),
         return Ok(());
     }
 
+    print_quota_human(&report, &args);
+    Ok(())
+}
+
+fn print_quota_human(report: &QuotaReport, args: &QuotaArgs) {
+    let snap = &report.snap;
+    let tty = io::stdout().is_terminal();
+
+    if !report.alerts.is_empty() {
+        for alert in &report.alerts {
+            if tty {
+                let color = if alert.severity == AlertSeverity::Critical {
+                    "\x1b[31;1m"
+                } else {
+                    "\x1b[33;1m"
+                };
+                println!("{color}! {}\x1b[0m", alert.message);
+            } else {
+                println!("! {}", alert.message);
+            }
+        }
+        println!();
+    }
+
     let print_section = |title: &str, rows: Vec<(&str, &Bucket)>| {
         println!("{title}");
         println!(
-            "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>11} {:>11} {:>11} {:>5}",
+            "  {:<22} {:>5} {:>5} {:>5} {:>4} {:>4} {:>8} {:>10} {:>10} {:>9} {:>9} {:>10} {:>9} {:>4}",
             "NAME",
             "REQ",
             "OK",
@@ -917,7 +1694,10 @@ pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(),
             "FAILOVER",
             "IN TOK",
             "OUT TOK",
+            "CACHE RD",
+            "CACHE WR",
             "COST",
+            "SAVED",
             "EST"
         );
         if rows.is_empty() {
@@ -942,13 +1722,18 @@ pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(),
             } else {
                 pricing::format_usd(b.cost_usd)
             };
+            let saved_str = if b.cache_saved_usd > 0.0 {
+                pricing::format_usd(b.cache_saved_usd)
+            } else {
+                "-".to_owned()
+            };
             let est_label = if b.estimated || b.estimated_requests > 0 {
                 format!("{}", b.estimated_requests.max(1))
             } else {
                 "-".to_owned()
             };
             println!(
-                "  {:<20} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>11} {:>11} {:>11} {:>5}",
+                "  {:<22} {:>5} {:>5} {:>5} {:>4} {:>4} {:>8} {:>10} {:>10} {:>9} {:>9} {:>10} {:>9} {:>4}",
                 name,
                 b.requests,
                 b.success,
@@ -958,49 +1743,112 @@ pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(),
                 b.failovers,
                 in_tok,
                 out_tok,
+                b.cache_read_tokens,
+                b.cache_write_tokens,
                 cost_str,
+                saved_str,
                 est_label
             );
         }
     };
 
-    print_section("Totals:", vec![("all", &snap.totals)]);
-    println!();
-    print_section(
-        "By Provider:",
-        snap.by_provider
-            .iter()
-            .map(|(k, v)| (k.as_str(), v))
-            .collect(),
+    let totals_title = match report.window {
+        TimeWindow::Today => "Totals (today):",
+        TimeWindow::Days7 => "Totals (7d):",
+        TimeWindow::Days30 => "Totals (30d):",
+        TimeWindow::All => "Totals:",
+    };
+    print_section(totals_title, vec![("all", &snap.totals)]);
+    println!(
+        "  Prompt Cache: hit {:.1}%  ·  read {} / write {}  ·  est. saved {}",
+        snap.totals.cache_hit_rate_pct(),
+        observability::format_tokens_short(snap.totals.cache_read_tokens),
+        observability::format_tokens_short(snap.totals.cache_write_tokens),
+        pricing::format_usd(snap.totals.cache_saved_usd),
     );
-    println!();
-    print_section(
-        "By Group:",
-        snap.by_group.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+    let eta_part = match (
+        report.burn_rate.estimated_daily_limit_eta_seconds,
+        report.burn_rate.estimated_daily_limit_target.as_deref(),
+    ) {
+        (Some(secs), Some(target)) => format!(
+            "  ·  daily limit ETA: {} ({target})",
+            observability::format_countdown(secs)
+        ),
+        _ => String::new(),
+    };
+    println!(
+        "  Burn Rate ({}m): {}/hr  ·  {:.1} tok/min{eta_part}",
+        report.burn_rate.window_minutes,
+        pricing::format_usd(report.burn_rate.usd_per_hour),
+        report.burn_rate.tokens_per_minute,
     );
-    println!();
-    print_section(
-        "By Agent:",
-        snap.by_agent.iter().map(|(k, v)| (k.as_str(), v)).collect(),
-    );
-    if !snap.by_caller.is_empty() {
+
+    let explicit_dim = args.by_model || args.by_client || args.by_account;
+    if args.by_model || (!explicit_dim && !snap.by_model.is_empty()) {
         println!();
         print_section(
-            "By Caller:",
-            snap.by_caller
+            "By Model:",
+            snap.by_model.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+        );
+    }
+    if args.by_client || (!explicit_dim && !snap.by_client.is_empty()) {
+        println!();
+        print_section(
+            "By Client:",
+            snap.by_client
                 .iter()
                 .map(|(k, v)| (k.as_str(), v))
                 .collect(),
         );
     }
-    if !upstream_quotas.is_empty() {
+    if args.by_account {
+        println!();
+        print_section(
+            "By Provider / Account:",
+            snap.by_account
+                .iter()
+                .map(|(k, v)| (k.as_str(), v))
+                .collect(),
+        );
+    }
+    if !explicit_dim {
+        println!();
+        print_section(
+            "By Provider:",
+            snap.by_provider
+                .iter()
+                .map(|(k, v)| (k.as_str(), v))
+                .collect(),
+        );
+        println!();
+        print_section(
+            "By Group:",
+            snap.by_group.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+        );
+        println!();
+        print_section(
+            "By Agent:",
+            snap.by_agent.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+        );
+        if !snap.by_caller.is_empty() {
+            println!();
+            print_section(
+                "By Caller:",
+                snap.by_caller
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v))
+                    .collect(),
+            );
+        }
+    }
+    if !report.upstream_quotas.is_empty() {
         println!();
         println!("Upstream Quotas:");
         println!(
-            "  {:<20} {:<18} {:>12} {:>12} {:>12} {:>7} STATUS",
+            "  {:<20} {:<16} {:>12} {:>12} {:>12} {:>7} STATUS",
             "PROVIDER", "GROUP", "USED", "LIMIT", "REMAINING", "PCT"
         );
-        for q in &upstream_quotas {
+        for q in &report.upstream_quotas {
             let unit = q.unit.as_deref();
             let used = crate::upstream_quota::format_amount(q.used, unit);
             let limit = crate::upstream_quota::format_amount(q.limit, unit);
@@ -1018,17 +1866,51 @@ pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(),
                 )
             };
             println!(
-                "  {:<20} {:<18} {:>12} {:>12} {:>12} {:>7} {}",
+                "  {:<20} {:<16} {:>12} {:>12} {:>12} {:>7} {}",
                 q.provider, q.group, used, limit, rem, pct, status
             );
         }
     }
+    if !report.rate_limits.is_empty() {
+        println!();
+        println!("Upstream Rate-Limit Windows (captured passively):");
+        println!(
+            "  {:<20} {:<16} {:>14} {:>7} {:>12} BAR",
+            "PROVIDER", "WINDOW", "REMAINING", "USED%", "RESETS IN"
+        );
+        for w in &report.rate_limits {
+            let rem = match (w.remaining, w.limit, w.unit.as_deref()) {
+                (Some(r), Some(l), Some("%")) => format!("{r:.1}/{l:.0}%"),
+                (Some(r), Some(l), _) => format!("{r:.0}/{l:.0}"),
+                (Some(r), None, _) => format!("{r:.0}"),
+                _ => "-".to_owned(),
+            };
+            let pct_val = w.used_percent.unwrap_or(0.0);
+            let pct_str = w
+                .used_percent
+                .map(|p| format!("{p:.1}%"))
+                .unwrap_or_else(|| "-".to_owned());
+            let reset_str = w
+                .reset_in_seconds
+                .map(observability::format_countdown)
+                .unwrap_or_else(|| "-".to_owned());
+            println!(
+                "  {:<20} {:<16} {:>14} {:>7} {:>12} {}",
+                w.provider,
+                w.window,
+                rem,
+                pct_str,
+                reset_str,
+                observability::ascii_bar(pct_val, 14)
+            );
+        }
+    }
     println!();
-    let priv_enabled = privacy_json["enabled"].as_bool().unwrap_or(false);
-    let priv_redacted = privacy_json["redacted_count"].as_u64().unwrap_or(0);
-    let priv_restored = privacy_json["restored_count"].as_u64().unwrap_or(0);
+    let priv_enabled = report.privacy_json["enabled"].as_bool().unwrap_or(false);
+    let priv_redacted = report.privacy_json["redacted_count"].as_u64().unwrap_or(0);
+    let priv_restored = report.privacy_json["restored_count"].as_u64().unwrap_or(0);
     if priv_enabled {
-        if live_privacy.is_some() {
+        if report.live_privacy {
             println!(
                 "Privacy (this session): ON  ({priv_redacted} redacted, {priv_restored} restored; in-memory only)"
             );
@@ -1046,6 +1928,164 @@ pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(),
             "Note: * or - includes unpriced models. Override rates with `magpie-rust price set <provider/model> --input $/M --output $/M`."
         );
     }
+}
+
+fn render_watch_frame(report: &QuotaReport, interval_secs: f64) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(2048);
+    let tty = io::stdout().is_terminal();
+    if tty {
+        out.push_str("\x1b[2J\x1b[H");
+    }
+    let listen = report
+        .live_status
+        .as_ref()
+        .and_then(|s| s["config"]["listen"].as_str())
+        .unwrap_or("offline");
+    let uptime = report
+        .live_status
+        .as_ref()
+        .and_then(|s| s["uptime_s"].as_u64())
+        .map(observability::format_countdown)
+        .unwrap_or_else(|| "-".to_owned());
+    let _ = writeln!(
+        out,
+        "Magpie-Rust Live Quota Monitor  |  {listen}  |  uptime {uptime}  |  refresh {interval_secs:.1}s  (Ctrl+C to exit)"
+    );
+    let _ = writeln!(out, "{}", "=".repeat(96));
+
+    if !report.alerts.is_empty() {
+        for alert in &report.alerts {
+            if tty {
+                let color = if alert.severity == AlertSeverity::Critical {
+                    "\x1b[31;1m"
+                } else {
+                    "\x1b[33;1m"
+                };
+                let _ = writeln!(out, "{color}! {}\x1b[0m", alert.message);
+            } else {
+                let _ = writeln!(out, "! {}", alert.message);
+            }
+        }
+        let _ = writeln!(out, "{}", "-".repeat(96));
+    }
+
+    let t = &report.today_totals;
+    let a = &report.snap.totals;
+    let _ = writeln!(
+        out,
+        "Today:  req {} ({} ok / {} err / {} 429)  |  in {}  out {}  cache {} ({:.1}%)  |  cost {}  saved {}",
+        t.requests,
+        t.success,
+        t.errors,
+        t.status_429,
+        observability::format_tokens_short(t.input_tokens),
+        observability::format_tokens_short(t.output_tokens),
+        observability::format_tokens_short(t.cache_read_tokens),
+        t.cache_hit_rate_pct(),
+        pricing::format_usd(t.cost_usd),
+        pricing::format_usd(t.cache_saved_usd),
+    );
+    let _ = writeln!(
+        out,
+        "Total:  req {}  |  in {}  out {}  cache rd {} / wr {} ({:.1}%)  |  cost {}  saved {}",
+        a.requests,
+        observability::format_tokens_short(a.input_tokens),
+        observability::format_tokens_short(a.output_tokens),
+        observability::format_tokens_short(a.cache_read_tokens),
+        observability::format_tokens_short(a.cache_write_tokens),
+        a.cache_hit_rate_pct(),
+        pricing::format_usd(a.cost_usd),
+        pricing::format_usd(a.cache_saved_usd),
+    );
+    let eta = match (
+        report.burn_rate.estimated_daily_limit_eta_seconds,
+        report.burn_rate.estimated_daily_limit_target.as_deref(),
+    ) {
+        (Some(secs), Some(target)) => format!(
+            "  |  daily limit ETA: {} ({target})",
+            observability::format_countdown(secs)
+        ),
+        _ => String::new(),
+    };
+    let _ = writeln!(
+        out,
+        "Burn:   {}/hr  |  {:.1} tok/min{eta}",
+        pricing::format_usd(report.burn_rate.usd_per_hour),
+        report.burn_rate.tokens_per_minute,
+    );
+
+    if !report.upstream_quotas.is_empty() || !report.rate_limits.is_empty() {
+        let _ = writeln!(out, "\nQuotas & Rate-Limit Windows:");
+        for q in &report.upstream_quotas {
+            if !q.ok {
+                continue;
+            }
+            let pct = q.used_percent.unwrap_or(0.0);
+            let rem = crate::upstream_quota::format_amount(q.remaining, q.unit.as_deref());
+            let _ = writeln!(
+                out,
+                "  {:<22} {} {:>5.1}%  ({rem} left)",
+                format!("{}/{}", q.provider, q.group),
+                observability::ascii_bar(pct, 18),
+                pct,
+            );
+        }
+        for w in &report.rate_limits {
+            let pct = w.used_percent.unwrap_or(0.0);
+            let reset = w
+                .reset_in_seconds
+                .map(|s| format!("resets in {}", observability::format_countdown(s)))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "  {:<22} {} {:>5.1}%  {reset}",
+                format!("{} {}", w.provider, w.window),
+                observability::ascii_bar(pct, 18),
+                pct,
+            );
+        }
+    }
+
+    if let Some(recent) = report
+        .live_status
+        .as_ref()
+        .and_then(|s| s["recent_requests"].as_array())
+        && !recent.is_empty()
+    {
+        let _ = writeln!(out, "\nRecent Requests (last {}):", recent.len().min(8));
+        for row in recent.iter().rev().take(8) {
+            let _ = writeln!(out, "  {}", crate::status::format_trace_line(row));
+        }
+    }
+    out
+}
+
+fn run_quota_watch(args: &QuotaArgs) -> Result<(), String> {
+    let interval_secs = if args.interval.is_finite() {
+        args.interval.max(0.5)
+    } else {
+        2.0
+    };
+    let sleep_dur = Duration::from_secs_f64(interval_secs);
+    let window = args.window();
+    let max_iters = args.iterations;
+    let mut iter = 0u32;
+    loop {
+        let reg = crate::registry::load()?;
+        let report = collect_quota_report(&reg, window, !args.offline);
+        let frame = render_watch_frame(&report, interval_secs);
+        let mut stdout = io::stdout().lock();
+        let _ = stdout.write_all(frame.as_bytes());
+        let _ = stdout.flush();
+        iter += 1;
+        if let Some(limit) = max_iters
+            && iter >= limit
+        {
+            break;
+        }
+        std::thread::sleep(sleep_dur);
+    }
     Ok(())
 }
 
@@ -1053,32 +2093,52 @@ pub fn run_quota(as_json: bool, reset: bool, query_upstream: bool) -> Result<(),
 mod tests {
     use super::*;
 
+    fn test_ctx(
+        provider: &str,
+        group: Option<&str>,
+        agent: &str,
+        caller: Option<&str>,
+        model: Option<&str>,
+        price: Option<pricing::ModelPrice>,
+    ) -> RecordContext {
+        RecordContext {
+            provider: provider.into(),
+            group: group.map(str::to_owned),
+            agent: agent.into(),
+            client: observability::normalize_client(agent, None).into(),
+            caller: caller.map(str::to_owned),
+            model: model.map(str::to_owned),
+            request_model: model.map(str::to_owned),
+            account: None,
+            route: "/v1/messages".into(),
+            input_bytes: 120,
+            price,
+            ttfb_ms: Some(12.5),
+        }
+    }
+
     #[test]
     fn persists_jsonl_and_aggregates_failovers_and_tokens() {
         let dir = tempfile::tempdir().unwrap();
         let ledger = UsageLedger::open(Some(dir.path().to_path_buf()));
-        let fail_ctx = RecordContext {
-            provider: "anthropic".into(),
-            group: Some("opus-pool".into()),
-            agent: "claude".into(),
-            caller: Some("alice".into()),
-            model: Some("claude-opus-5-5".into()),
-            route: "/v1/messages".into(),
-            input_bytes: 120,
-            price: pricing::resolve_price(&BTreeMap::new(), "anthropic", Some("claude-opus-5-5")),
-        };
+        let fail_ctx = test_ctx(
+            "anthropic",
+            Some("opus-pool"),
+            "claude",
+            Some("alice"),
+            Some("claude-opus-5-5"),
+            pricing::resolve_price(&BTreeMap::new(), "anthropic", Some("claude-opus-5-5")),
+        );
         ledger.record_failover(&fail_ctx, 429);
 
-        let ok_ctx = RecordContext {
-            provider: "openai".into(),
-            group: Some("opus-pool".into()),
-            agent: "claude".into(),
-            caller: Some("alice".into()),
-            model: Some("gpt-5.2".into()),
-            route: "/v1/messages".into(),
-            input_bytes: 120,
-            price: pricing::resolve_price(&BTreeMap::new(), "openai", Some("gpt-5.2")),
-        };
+        let ok_ctx = test_ctx(
+            "openai",
+            Some("opus-pool"),
+            "claude",
+            Some("alice"),
+            Some("gpt-5.2"),
+            pricing::resolve_price(&BTreeMap::new(), "openai", Some("gpt-5.2")),
+        );
         ledger.record_completion(&ok_ctx, 200, false, 400, Some(50), Some(120));
 
         // Reopen from disk to prove persistence.
@@ -1094,6 +2154,8 @@ mod tests {
         assert_eq!(reloaded.by_provider["openai"].success, 1);
         assert_eq!(reloaded.by_group["opus-pool"].failovers, 1);
         assert_eq!(reloaded.by_agent["claude"].output_tokens, 120);
+        assert_eq!(reloaded.by_client["Claude Code"].output_tokens, 120);
+        assert_eq!(reloaded.by_model["gpt-5.2"].success, 1);
 
         // Also test JSONL replay when state file is deleted.
         fs::remove_file(dir.path().join("usage-state.json")).unwrap();
@@ -1103,19 +2165,64 @@ mod tests {
     }
 
     #[test]
+    fn tracks_cache_savings_windows_burn_rate_and_csv_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = UsageLedger::open(Some(dir.path().to_path_buf()));
+        let mut ctx = test_ctx(
+            "anthropic",
+            None,
+            "claude",
+            None,
+            Some("claude-sonnet-4-6"),
+            pricing::resolve_price(&BTreeMap::new(), "anthropic", Some("claude-sonnet-4-6")),
+        );
+        ctx.account = Some("key1/2".into());
+        // 100k total input, 80k cache_read, 10k cache_write, 5k output @ $3/$15 per M
+        let rec = ledger.record_completion_detailed(
+            &ctx,
+            200,
+            false,
+            1024,
+            Some(100_000),
+            Some(5_000),
+            Some(80_000),
+            Some(10_000),
+            Some(420.0),
+        );
+        // Baseline input cost: 0.1M * $3 = $0.30
+        // Actual input cost: (10k + 80k*0.1 + 10k*1.25)/1M * $3 = 30.5k/1M * $3 = $0.0915
+        // Saved: $0.30 - $0.0915 = $0.2085
+        assert!(
+            (rec.cache_saved_usd - 0.2085).abs() < 1e-6,
+            "saved={}",
+            rec.cache_saved_usd
+        );
+
+        let snap = ledger.snapshot();
+        assert_eq!(snap.totals.cache_read_tokens, 80_000);
+        assert_eq!(snap.totals.cache_write_tokens, 10_000);
+        assert_eq!(snap.totals.cache_hit_rate_pct(), 80.0);
+        assert!(snap.by_account.contains_key("anthropic (key1/2)"));
+
+        let csv = export_csv(TimeWindow::Today, &snap, true, false, false);
+        assert!(csv.starts_with("window,dimension,name,requests,"));
+        assert!(
+            csv.contains("today,model,claude-sonnet-4-6,1,1,0,0,0,0,100000,5000,80000,10000,80.0,")
+        );
+    }
+
+    #[test]
     fn live_ledger_observes_external_reset_without_resurrecting_old_counts() {
         let dir = tempfile::tempdir().unwrap();
         let ledger = UsageLedger::open(Some(dir.path().to_path_buf()));
-        let ctx = RecordContext {
-            provider: "anthropic".into(),
-            group: None,
-            agent: "claude".into(),
-            caller: Some("bob".into()),
-            model: Some("claude-opus-5-5".into()),
-            route: "/v1/messages".into(),
-            input_bytes: 100,
-            price: None,
-        };
+        let ctx = test_ctx(
+            "anthropic",
+            None,
+            "claude",
+            Some("bob"),
+            Some("claude-opus-5-5"),
+            None,
+        );
 
         ledger.record_completion(&ctx, 502, true, 0, None, None);
         ledger.record_completion(&ctx, 502, true, 0, None, None);
@@ -1151,16 +2258,7 @@ mod tests {
         use std::sync::Arc;
         let dir = tempfile::tempdir().unwrap();
         let ledger = Arc::new(UsageLedger::open(Some(dir.path().to_path_buf())));
-        let ctx = RecordContext {
-            provider: "mock".into(),
-            group: None,
-            agent: "claude".into(),
-            caller: None,
-            model: Some("m".into()),
-            route: "/v1/messages".into(),
-            input_bytes: 64,
-            price: None,
-        };
+        let ctx = test_ctx("mock", None, "claude", None, Some("m"), None);
 
         let mut handles = Vec::new();
         for _ in 0..8 {
@@ -1204,16 +2302,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
-        let ctx = RecordContext {
-            provider: "mock".into(),
-            group: None,
-            agent: "claude".into(),
-            caller: None,
-            model: Some("m".into()),
-            route: "/v1/messages".into(),
-            input_bytes: 64,
-            price: None,
-        };
+        let ctx = test_ctx("mock", None, "claude", None, Some("m"), None);
 
         // Case 1: Start ledger while directory is already read-only (555), no lock or jsonl yet.
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
@@ -1280,16 +2369,14 @@ mod tests {
     #[test]
     fn burst_coalescing_recovers_exact_counts_from_jsonl_bytes_and_flushes_on_drop() {
         let dir = tempfile::tempdir().unwrap();
-        let ctx = RecordContext {
-            provider: "anthropic".into(),
-            group: None,
-            agent: "claude".into(),
-            caller: None,
-            model: Some("claude-sonnet-4-6".into()),
-            route: "/v1/messages".into(),
-            input_bytes: 128,
-            price: None,
-        };
+        let ctx = test_ctx(
+            "anthropic",
+            None,
+            "claude",
+            None,
+            Some("claude-sonnet-4-6"),
+            None,
+        );
         let state_path = dir.path().join("usage-state.json");
         let jsonl_path = dir.path().join("usage.jsonl");
 

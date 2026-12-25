@@ -263,6 +263,43 @@ impl Gateway {
         Self::fetch_status(&address)
     }
 
+    /// Fetches `/api/quota` (JSON or CSV) from the running gateway.
+    pub fn quota_with_config(
+        &self,
+        config: &Path,
+        window: &str,
+        format: &str,
+    ) -> Result<Option<String>, String> {
+        let Some(address) = self.state_with_config(config).address else {
+            return Ok(None);
+        };
+        let win = match window {
+            "today" | "7d" | "30d" | "all" => window,
+            _ => "all",
+        };
+        let fmt = if format.eq_ignore_ascii_case("csv") {
+            "csv"
+        } else {
+            "json"
+        };
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .proxy(None)
+            .build()
+            .into();
+        let mut response = agent
+            .get(format!(
+                "http://{address}/api/quota?window={win}&format={fmt}&offline=true"
+            ))
+            .call()
+            .map_err(|err| format!("quota request failed: {err}"))?;
+        response
+            .body_mut()
+            .read_to_string()
+            .map(Some)
+            .map_err(|err| format!("bad quota response: {err}"))
+    }
+
     fn fetch_status(address: &str) -> Result<Option<serde_json::Value>, String> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(2)))

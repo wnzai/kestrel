@@ -1,5 +1,5 @@
 import { createBridge } from "./bridge.js";
-import { bytes, clock, ms, percent, relativeExpiry, uptime } from "./format.js";
+import { buildQuotaCsv, bytes, clock, countdown, ms, percent, relativeExpiry, uptime, usd } from "./format.js";
 import { LOCALES, languageNames, initialLocale, saveLocale, translate } from "./i18n.js";
 import { snippets } from "./snippets.js";
 
@@ -67,6 +67,9 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     update: null,
     updateChecking: false,
     updateDismissed: false,
+    quotaWindow: "all",
+    quotaDim: "provider",
+    errorsOnly: false,
     busy: false,
     timer: null,
   };
@@ -306,21 +309,81 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         <span class="muted mono small">${Object.entries(p.agent_routes).map(([a, r]) => `${escape(a)} → ${escape(r)}`).join(" · ")}</span></div>`).join("")}</div></section>`;
   }
 
+  function alertsBanner(st) {
+    const alerts = st.alerts ?? [];
+    if (!alerts.length) return "";
+    return `<div class="quota-alerts" data-testid="quota-alerts" role="status">${alerts.map((a) => `
+      <div class="quota-alert ${a.severity === "critical" ? "critical" : "warning"}" data-severity="${escape(a.severity)}">
+        <span>${escape(a.message)}</span>
+        <span class="mono">${a.used_percent != null ? `${Number(a.used_percent).toFixed(1)}%` : ""}</span>
+      </div>`).join("")}</div>`;
+  }
+
   function quotaCard(st) {
     const l = st.usage_ledger;
     if (!l) return "";
-    const tot = l.totals ?? {};
-    const by = Object.entries(l.by_provider ?? {});
+    const win = app.quotaWindow;
+    const tot = (win !== "all" && st.usage_windows?.[win]) ? st.usage_windows[win] : (l.totals ?? {});
+    const cacheRead = tot.cache_read_tokens ?? 0;
+    const cacheWrite = tot.cache_write_tokens ?? 0;
+    const hitPct = tot.cache_hit_rate_pct ?? (tot.input_tokens ? Math.min(100, Math.round((cacheRead / tot.input_tokens) * 1000) / 10) : 0);
+    const savedUsd = tot.cache_saved_usd ?? l.cache?.saved_usd ?? 0;
+    const burn = st.burn_rate ?? {};
+    const dimMap = app.quotaDim === "model"
+      ? (l.by_model ?? {})
+      : app.quotaDim === "client"
+        ? (l.by_client ?? {})
+        : (l.by_provider ?? {});
+    const by = Object.entries(dimMap).sort((a, b) => ((b[1].input_tokens ?? 0) + (b[1].output_tokens ?? 0)) - ((a[1].input_tokens ?? 0) + (a[1].output_tokens ?? 0)));
     const max = Math.max(1, ...by.map(([, b]) => (b.input_tokens ?? 0) + (b.output_tokens ?? 0)));
-    return `<section class="card" data-testid="quota"><div class="card-head"><h2>${t("quotaTitle")}</h2><code class="hint">magpie-rust quota</code></div>
-      <div class="kpis"><div><span class="label">${t("requests")}</span><strong>${num(tot.requests)}</strong></div>
-        <div><span class="label">${t("tokensIn")}</span><strong>${num(tot.input_tokens)}</strong></div>
-        <div><span class="label">${t("tokensOut")}</span><strong>${num(tot.output_tokens)}</strong></div>
-        <div><span class="label">${t("rateLimits")}</span><strong class="${tot.status_429 || tot.status_503 ? "bad" : ""}">${escape(tot.status_429 ?? 0)} / ${escape(tot.status_503 ?? 0)}</strong></div></div>
-      <div class="usage">${by.map(([name, b]) => {
+    const winTabs = [["today", "windowToday"], ["7d", "window7d"], ["all", "windowAll"]]
+      .map(([w, key]) => `<button class="seg-btn ${win === w ? "on" : ""}" data-quota-window="${w}">${t(key)}</button>`).join("");
+    const dimTabs = [["provider", "dimProvider"], ["model", "dimModel"], ["client", "dimClient"]]
+      .map(([d, key]) => `<button class="seg-btn ${app.quotaDim === d ? "on" : ""}" data-quota-dim="${d}">${t(key)}</button>`).join("");
+    return `<section class="card" data-testid="quota">
+      <div class="card-head">
+        <h2>${t("quotaTitle")}</h2>
+        <div class="seg" role="group">${winTabs}</div>
+        <button class="small-btn" data-action="export-csv">${t("exportCsv")}</button>
+      </div>
+      <div class="kpis kpis-6">
+        <div><span class="label">${t("spendUsd")}</span><strong>${escape(usd(tot.cost_usd ?? 0))}</strong><span class="muted mono small">${escape(num(tot.requests ?? 0))} ${t("requests")}</span></div>
+        <div><span class="label">${t("tokensIn")}</span><strong>${escape(num(tot.input_tokens ?? 0))}</strong><span class="muted mono small">rd ${escape(num(cacheRead))} · wr ${escape(num(cacheWrite))}</span></div>
+        <div><span class="label">${t("tokensOut")}</span><strong>${escape(num(tot.output_tokens ?? 0))}</strong><span class="muted mono small">${t("rateLimits")}: <b class="${tot.status_429 || tot.status_503 ? "bad" : ""}">${escape(tot.status_429 ?? 0)}/${escape(tot.status_503 ?? 0)}</b></span></div>
+        <div><span class="label">${t("cacheSaved")}</span><strong class="good">${escape(usd(savedUsd))}</strong><span class="muted mono small">${escape(t("cacheHit", { pct: Number(hitPct).toFixed(1) }))}</span></div>
+        <div><span class="label">${t("burnRate")}</span><strong>${escape(usd(burn.usd_per_hour ?? 0))}/h</strong><span class="muted mono small">${escape(Number(burn.tokens_per_minute ?? 0).toFixed(0))} tok/m</span></div>
+      </div>
+      <div class="dim-bar"><div class="seg" role="group">${dimTabs}</div><code class="hint">magpie-rust quota --today --by-model --by-client</code></div>
+      <div class="usage" data-testid="usage-breakdown">${by.length ? by.map(([name, b]) => {
         const sum = (b.input_tokens ?? 0) + (b.output_tokens ?? 0);
-        return `<div class="usage-row"><span class="mono">${escape(name)}</span><div class="meter thin"><span class="blue" style="width:${percent(sum, max)}%"></span></div><span class="mono muted small">${num(sum)}</span></div>`;
-      }).join("")}</div></section>`;
+        return `<div class="usage-row"><span class="mono" title="${escape(name)}">${escape(name)}</span><div class="meter thin"><span class="blue" style="width:${percent(sum, max)}%"></span></div><span class="mono muted small">${num(sum)}${b.cost_usd ? ` · ${usd(b.cost_usd)}` : ""}</span></div>`;
+      }).join("") : `<p class="muted small">${t("noRequests")}</p>`}</div></section>`;
+  }
+
+  function quotaWindowsCard(st) {
+    const uq = (st.upstream_quotas ?? []).filter((q) => q.ok);
+    const rl = st.rate_limits ?? [];
+    if (!uq.length && !rl.length) return "";
+    const rows = [
+      ...uq.map((q) => {
+        const p = Math.min(100, Math.round(q.used_percent ?? 0));
+        const cls = p >= 90 ? "full" : p >= 80 ? "warn" : "";
+        return `<div class="budget" data-testid="quota-window">
+          <div class="budget-head"><span class="mono">${escape(q.provider)}/${escape(q.group)}</span>
+            <span class="mono">${Number(q.used_percent ?? 0).toFixed(1)}%${q.remaining != null ? ` · ${q.remaining.toFixed(2)} ${escape(q.unit ?? "")}` : ""}</span></div>
+          <div class="meter" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><span class="${cls}" style="width:${p}%"></span></div></div>`;
+      }),
+      ...rl.map((w) => {
+        const p = Math.min(100, Math.round(w.used_percent ?? 0));
+        const cls = p >= 90 ? "full" : p >= 80 ? "warn" : "";
+        const reset = w.reset_in_seconds != null ? ` · ${t("resetsIn", { time: countdown(w.reset_in_seconds) })}` : "";
+        return `<div class="budget" data-testid="quota-window">
+          <div class="budget-head"><span class="mono">${escape(w.provider)} · ${escape(w.window)}</span>
+            <span class="mono">${w.used_percent != null ? `${Number(w.used_percent).toFixed(1)}%` : "–"}${reset}</span></div>
+          <div class="meter" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><span class="${cls}" style="width:${p}%"></span></div></div>`;
+      }),
+    ].join("");
+    return `<section class="card" data-testid="quota-windows"><div class="card-head"><h2>${t("quotaWindowsTitle")}</h2><span class="hint mono">80% / 90%</span></div><div class="tasks">${rows}</div></section>`;
   }
 
   function dashboard() {
@@ -355,17 +418,41 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
             ${bar(task.requests, t("requests"), (n) => String(n))}${bar(task.input_bytes, t("inputBytes"), bytes)}</article>`;
         }).join("")
       : `<p class="muted">${t("noTasks")}</p>`;
-    const rows = st.recent_requests.slice().reverse().map((r) => `
+    const recentList = (st.recent_requests ?? []).slice().reverse().filter((r) => {
+      if (!app.errorsOnly) return true;
+      return r.blocked || r.status >= 400 || (r.flags ?? []).includes("incomplete_stream");
+    });
+    const rows = recentList.map((r) => {
+      const target = r.provider ? (r.routed_model ? `${r.provider}/${r.routed_model}` : r.provider) : r.path;
+      const routeText = r.request_model && r.request_model !== r.routed_model ? `${r.request_model} → ${target}` : target;
+      const timing = r.ttfb_ms != null && Math.abs((r.duration_ms ?? 0) - r.ttfb_ms) >= 1
+        ? `${ms(r.ttfb_ms)} / ${ms(r.duration_ms)}`
+        : ms(r.duration_ms);
+      const tokText = (r.input_tokens || r.output_tokens || r.cache_read_tokens)
+        ? `${num(r.input_tokens ?? 0)}/${num(r.output_tokens ?? 0)}${r.cache_read_tokens ? ` (${num(r.cache_read_tokens)}c)` : ""}`
+        : "–";
+      const flags = (r.flags ?? []).map((f) => `<span class="tag ${f.includes("blocked") || f === "incomplete_stream" ? "warn" : "live"}">${escape(f)}</span>`).join(" ");
+      const resultHtml = r.blocked
+        ? `<span class="reason">${escape(t("blocked", { reason: r.reason }))}</span>${flags ? ` ${flags}` : ""}`
+        : (flags || `<span class="muted">${t("forwarded")}</span>`);
+      return `
       <tr class="${r.blocked ? "blocked" : ""}" data-testid="request-row">
-        <td class="mono">${escape(clock(r.time_unix_ms))}</td><td class="mono">${escape(r.method)}</td><td class="mono path">${escape(r.path)}</td>
-        <td class="mono">${escape(r.status)}</td><td class="mono">${escape(ms(r.duration_ms))}</td>
-        <td>${r.blocked ? `<span class="reason">${escape(t("blocked", { reason: r.reason }))}</span>` : `<span class="muted">${t("forwarded")}</span>`}</td></tr>`).join("");
-    return `${tiles}${agentsCard(st)}
-      <div class="split">${poolCard(st)}<div class="stack">${quotaCard(st)}${profilesCard(st)}</div></div>
+        <td class="mono">${escape(clock(r.time_unix_ms))}</td>
+        <td>${escape(r.client ?? r.method)}</td>
+        <td class="mono path" title="${escape(routeText)}">${escape(routeText)}</td>
+        <td class="mono">${escape(r.status)}</td>
+        <td class="mono">${escape(timing)}</td>
+        <td class="mono">${escape(tokText)}</td>
+        <td class="mono">${escape(r.cost_usd ? usd(r.cost_usd) : "–")}</td>
+        <td>${resultHtml}</td></tr>`;
+    }).join("");
+    return `${alertsBanner(st)}${tiles}${agentsCard(st)}
+      <div class="split">${poolCard(st)}<div class="stack">${quotaCard(st)}${quotaWindowsCard(st)}${profilesCard(st)}</div></div>
       <div class="split wide-right">
         <section class="card"><h2>${t("tasks")}</h2><div class="tasks">${tasks}</div></section>
-        <section class="card"><h2>${t("recent")}</h2>
-        ${rows ? `<div class="scroll"><table><thead><tr><th>${t("colTime")}</th><th>${t("colMethod")}</th><th>${t("colPath")}</th><th>${t("colStatus")}</th><th>${t("colDuration")}</th><th>${t("colResult")}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${t("noRequests")}</p>`}
+        <section class="card" data-testid="recent-requests"><div class="card-head"><h2>${t("recent")}</h2>
+          <label class="toggle-inline small muted"><input type="checkbox" data-action="errors-only" ${app.errorsOnly ? "checked" : ""}> ${t("errorsOnly")}</label></div>
+        ${rows ? `<div class="scroll"><table><thead><tr><th>${t("colTime")}</th><th>${t("colClient")}</th><th>${t("colRoute")}</th><th>${t("colStatus")}</th><th>${t("colDuration")}</th><th>${t("colTokens")}</th><th>${t("colCost")}</th><th>${t("colResult")}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${t("noRequests")}</p>`}
         </section></div>
       ${controls()}`;
   }
@@ -576,6 +663,34 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         } catch {}
         render();
       }
+    } else if (target.dataset.quotaWindow) {
+      app.quotaWindow = target.dataset.quotaWindow;
+      render();
+    } else if (target.dataset.quotaDim) {
+      app.quotaDim = target.dataset.quotaDim;
+      render();
+    } else if (target.dataset.action === "export-csv") {
+      let csvText = null;
+      try {
+        csvText = await bridge.invoke("gateway_quota", { window: app.quotaWindow, format: "csv" });
+      } catch {}
+      const built = buildQuotaCsv(app.status, app.quotaWindow);
+      const finalCsv = csvText || built.csv;
+      const rowCount = Math.max(0, finalCsv.trim().split("\n").length - 1);
+      if (typeof Blob !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function" && !/jsdom/i.test(globalThis.navigator?.userAgent ?? "")) {
+        const blob = new Blob([finalCsv], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `magpie-rust-quota-${app.quotaWindow}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      app.lastExportedCsv = finalCsv;
+      app.notice = { kind: "ok", text: t("exportedCsv", { rows: rowCount }) };
+      render();
     } else if (target.dataset.copy) {
       const codeEl = [...root.querySelectorAll("[data-code]")].find((el) => el.dataset.code === target.dataset.copy);
       const code = codeEl?.textContent ?? "";
@@ -592,6 +707,9 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       app.locale = event.target.value;
       saveLocale(app.locale, storage);
       if (app.notice?.kind === "ok") app.notice = null;
+      render();
+    } else if (event.target.dataset.action === "errors-only") {
+      app.errorsOnly = Boolean(event.target.checked);
       render();
     } else if (event.target.dataset.action === "toggle-auto-update") {
       const enabled = Boolean(event.target.checked);

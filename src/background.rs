@@ -262,11 +262,34 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                     }
                     _ => println!("  (none)"),
                 }
+                if let Some(alerts) = data["alerts"].as_array()
+                    && !alerts.is_empty()
+                {
+                    println!("\nAlerts:");
+                    for alert in alerts {
+                        if let Some(msg) = alert["message"].as_str() {
+                            println!("  ! {msg}");
+                        }
+                    }
+                }
                 println!(
                     "\nTraffic:\n  Failovers: {}  ·  Recent requests: {}",
                     data["failover_count"].as_u64().unwrap_or(0),
                     data["recent_requests"].as_array().map_or(0, Vec::len),
                 );
+                if let Some(today) = data.get("usage_windows").and_then(|w| w.get("today")) {
+                    let req = today["requests"].as_u64().unwrap_or(0);
+                    let cost = today["cost_usd"].as_f64().unwrap_or(0.0);
+                    let saved = today["cache_saved_usd"].as_f64().unwrap_or(0.0);
+                    let hit = today["cache_hit_rate_pct"].as_f64().unwrap_or(0.0);
+                    println!(
+                        "  Today: {} req  ·  spend {}  ·  cache {:.1}% (saved {})",
+                        req,
+                        crate::pricing::format_usd(cost),
+                        hit,
+                        crate::pricing::format_usd(saved),
+                    );
+                }
                 let priv_enabled = data["privacy"]["enabled"]
                     .as_bool()
                     .unwrap_or_else(|| crate::registry::load().is_ok_and(|r| r.privacy_enabled));
