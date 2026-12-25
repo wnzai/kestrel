@@ -3383,6 +3383,14 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 ))
         {
             sse::Mode::Messages
+        } else if status.is_success()
+            && ((active_mode.is_none() && original_route == "/v1/chat/completions")
+                || matches!(
+                    active_mode,
+                    Some(bridge::Mode::MessagesToChat | bridge::Mode::GeminiToChat)
+                ))
+        {
+            sse::Mode::ChatCompletions
         } else {
             sse::Mode::Default
         };

@@ -16,8 +16,14 @@ const MAX_RESPONSES_ITEMS: usize = 1024;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Default,
+    ChatCompletions,
     Messages,
     Responses,
+}
+
+#[derive(Default)]
+struct ChatState {
+    terminated: bool,
 }
 
 #[derive(Default)]
@@ -308,6 +314,7 @@ pub fn validated(
         pin_mut!(upstream);
         let mut event = Vec::new();
         let mut tools_seen = HashSet::new();
+        let mut chat = ChatState::default();
         let mut messages = MessagesState::default();
         let mut responses = ResponsesState::default();
         let mut pending_cr = false;
@@ -328,7 +335,7 @@ pub fn validated(
             for byte in chunk.iter().copied().map(Some).chain(eof.then_some(None)) {
                 if pending_cr && byte != Some(b'\n') {
                     if line_is_empty {
-                        yield finish_event(&mut event, mode, &mut tools_seen, &mut messages, &mut responses, &report_error)?;
+                        yield finish_event(&mut event, mode, &mut tools_seen, &mut chat, &mut messages, &mut responses, &report_error)?;
                     }
                     line_is_empty = true;
                 }
@@ -343,7 +350,7 @@ pub fn validated(
                 match byte {
                     b'\n' => {
                         if line_is_empty {
-                            yield finish_event(&mut event, mode, &mut tools_seen, &mut messages, &mut responses, &report_error)?;
+                            yield finish_event(&mut event, mode, &mut tools_seen, &mut chat, &mut messages, &mut responses, &report_error)?;
                         }
                         line_is_empty = true;
                     }
@@ -367,6 +374,13 @@ pub fn validated(
                             Err(io::Error::other(reason))?;
                         }
                     }
+                    Mode::ChatCompletions => {
+                        if !event.is_empty() || !chat.terminated {
+                            let reason = "incomplete_chat_stream";
+                            report_error(reason);
+                            Err(io::Error::other(reason))?;
+                        }
+                    }
                     Mode::Default => {
                         if !event.is_empty() {
                             yield Chunk::from(Bytes::from(event));
@@ -383,6 +397,7 @@ fn finish_event(
     event: &mut Vec<u8>,
     mode: Mode,
     tools_seen: &mut HashSet<u64>,
+    chat: &mut ChatState,
     messages: &mut MessagesState,
     responses: &mut ResponsesState,
     report_error: &impl Fn(&'static str),
@@ -465,9 +480,21 @@ fn finish_event(
             parsed: Some(chunk),
         });
     }
+    if mode == Mode::ChatCompletions {
+        if data == b"[DONE]" {
+            chat.terminated = true;
+            return Ok(event.into());
+        }
+        if matches!(event_name, Some("error")) {
+            chat.terminated = true;
+        }
+    }
     let Ok(chunk) = serde_json::from_slice::<Value>(data) else {
         return Ok(event.into());
     };
+    if mode == Mode::ChatCompletions && chunk.get("error").is_some_and(|v| !v.is_null()) {
+        chat.terminated = true;
+    }
     if let Some(choices) = chunk["choices"].as_array() {
         for choice in choices {
             let index = choice["index"].as_u64().unwrap_or(0);
@@ -491,6 +518,14 @@ fn finish_event(
                 let reason = "empty_tool_calls";
                 report_error(reason);
                 return Err(io::Error::other(reason));
+            }
+            if mode == Mode::ChatCompletions
+                && choice
+                    .get("finish_reason")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+            {
+                chat.terminated = true;
             }
         }
     }
@@ -669,5 +704,77 @@ mod tests {
         let partial = Bytes::from_static(b"event: content_block_delta\ndata: {\"type\":\"content");
         let (_, err) = run_messages(vec![Ok(start), Ok(partial)]).await;
         assert_eq!(err, Some("incomplete_messages_stream"));
+    }
+
+    async fn run_chat(chunks: Vec<reqwest::Result<Bytes>>) -> (Vec<Bytes>, Option<&'static str>) {
+        let reported = Arc::new(Mutex::new(None));
+        let reported_c = Arc::clone(&reported);
+        let stream = validated(
+            futures_util::stream::iter(chunks),
+            Mode::ChatCompletions,
+            move |reason| {
+                *reported_c.lock().unwrap() = Some(reason);
+            },
+        );
+        let mut out = Vec::new();
+        let mut saw_err = false;
+        pin_mut!(stream);
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(chunk) => out.push(chunk.bytes),
+                Err(_) => {
+                    saw_err = true;
+                    break;
+                }
+            }
+        }
+        let reason = *reported.lock().unwrap();
+        assert_eq!(saw_err, reason.is_some());
+        (out, reason)
+    }
+
+    #[tokio::test]
+    async fn chat_sse_accepts_finish_reason_or_done_and_rejects_truncation() {
+        let first = Bytes::from_static(
+            b"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n",
+        );
+        let finish = Bytes::from_static(
+            b"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\n",
+        );
+        let usage = Bytes::from_static(
+            b"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\n",
+        );
+        let done = Bytes::from_static(b"data: [DONE]\n\n");
+
+        // Full stream with finish_reason + usage + [DONE] passes.
+        let (out, err) = run_chat(vec![
+            Ok(first.clone()),
+            Ok(finish.clone()),
+            Ok(usage.clone()),
+            Ok(done.clone()),
+        ])
+        .await;
+        assert!(err.is_none());
+        assert_eq!(out.len(), 4);
+
+        // Stream ending with finish_reason (without [DONE]) passes.
+        let (out, err) = run_chat(vec![Ok(first.clone()), Ok(finish)]).await;
+        assert!(err.is_none());
+        assert_eq!(out.len(), 2);
+
+        // Stream ending with [DONE] passes.
+        let (out, err) = run_chat(vec![Ok(first.clone()), Ok(done)]).await;
+        assert!(err.is_none());
+        assert_eq!(out.len(), 2);
+
+        // Clean EOF after first delta chunk without finish_reason or [DONE] fails.
+        let (out, err) = run_chat(vec![Ok(first.clone())]).await;
+        assert_eq!(err, Some("incomplete_chat_stream"));
+        assert_eq!(out.len(), 1);
+
+        // Mid-event truncation fails with incomplete_chat_stream.
+        let partial = Bytes::from_static(b"data: {\"id\":\"chatcmpl_1\",\"choices\":[{\"delta\":");
+        let (_, err) = run_chat(vec![Ok(first), Ok(partial)]).await;
+        assert_eq!(err, Some("incomplete_chat_stream"));
     }
 }
