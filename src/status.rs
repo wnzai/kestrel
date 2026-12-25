@@ -458,6 +458,7 @@ pub async fn handler(
     let now = crate::share::now_unix_ms();
     let (requests, latency) = state.requests.json();
     let rate_limits = state.rate_limits.snapshot();
+    let cooldowns = state.cooldowns.snapshot();
     let burn_rate = state.usage_ledger.burn_rate(&registry, &[], now);
     let alerts = observability::evaluate_alerts(
         &registry,
@@ -510,6 +511,7 @@ pub async fn handler(
         "usage_windows": state.usage_ledger.windows_summary_json(now),
         "burn_rate": burn_rate,
         "rate_limits": rate_limits,
+        "cooldowns": cooldowns,
         "alerts": alerts,
         "sessions": state.sessions.stats_json(),
         "privacy": state.privacy.stats_json(state.privacy_enabled(&registry)),
@@ -572,6 +574,7 @@ pub async fn quota_handler(
             .unwrap_or_default()
     };
     let rate_limits = state.rate_limits.snapshot();
+    let cooldowns = state.cooldowns.snapshot();
     let burn_rate = state
         .usage_ledger
         .burn_rate(&registry, &upstream_quotas, now);
@@ -598,6 +601,7 @@ pub async fn quota_handler(
         "burn_rate": burn_rate,
         "upstream_quotas": upstream_quotas,
         "rate_limits": rate_limits,
+        "cooldowns": cooldowns,
         "alerts": alerts,
     });
     ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 
 use crate::{
-    observability::{self, AlertSeverity, QuotaAlert, RateLimitWindow},
+    observability::{self, AlertSeverity, CooldownStatus, QuotaAlert, RateLimitWindow},
     pricing, setup,
     upstream_quota::UpstreamQuotaResult,
 };
@@ -1436,6 +1436,7 @@ struct QuotaReport {
     burn_rate: BurnRate,
     upstream_quotas: Vec<UpstreamQuotaResult>,
     rate_limits: Vec<RateLimitWindow>,
+    cooldowns: Vec<CooldownStatus>,
     alerts: Vec<QuotaAlert>,
     privacy_json: Value,
     live_privacy: bool,
@@ -1535,6 +1536,16 @@ fn collect_quota_report(
         Vec::new()
     };
 
+    let cooldowns: Vec<CooldownStatus> = if live_matches_home {
+        live_status
+            .as_ref()
+            .and_then(|s| s.get("cooldowns"))
+            .and_then(|v| serde_json::from_value::<Vec<CooldownStatus>>(v.clone()).ok())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
     let burn_rate = if live_matches_home
         && upstream_quotas.is_empty()
         && let Some(br) = live_status
@@ -1589,6 +1600,7 @@ fn collect_quota_report(
         burn_rate,
         upstream_quotas,
         rate_limits,
+        cooldowns,
         alerts,
         privacy_json,
         live_privacy,
@@ -1645,6 +1657,7 @@ pub fn run_quota(args: QuotaArgs) -> Result<(), String> {
             "burn_rate": report.burn_rate,
             "upstream_quotas": report.upstream_quotas,
             "rate_limits": report.rate_limits,
+            "cooldowns": report.cooldowns,
             "alerts": report.alerts,
             "privacy": report.privacy_json,
             "jsonl_path": report.jsonl.as_ref().map(|p| p.display().to_string()),
@@ -1905,6 +1918,23 @@ fn print_quota_human(report: &QuotaReport, args: &QuotaArgs) {
             );
         }
     }
+    if !report.cooldowns.is_empty() {
+        println!();
+        println!("Account Cooldowns (active 429 Retry-After backoff):");
+        println!(
+            "  {:<24} {:<16} {:<12} {:>12}",
+            "ACCOUNT", "GROUP", "REASON", "REMAINING"
+        );
+        for cd in &report.cooldowns {
+            println!(
+                "  {:<24} {:<16} {:<12} {:>12}",
+                cd.key,
+                cd.group.as_deref().unwrap_or("-"),
+                cd.reason,
+                observability::format_countdown(cd.remaining_seconds),
+            );
+        }
+    }
     println!();
     let priv_enabled = report.privacy_json["enabled"].as_bool().unwrap_or(false);
     let priv_redacted = report.privacy_json["redacted_count"].as_u64().unwrap_or(0);
@@ -2014,6 +2044,25 @@ fn render_watch_frame(report: &QuotaReport, interval_secs: f64) -> String {
         pricing::format_usd(report.burn_rate.usd_per_hour),
         report.burn_rate.tokens_per_minute,
     );
+
+    if !report.cooldowns.is_empty() {
+        let _ = writeln!(out, "\nActive Cooldowns (429 Retry-After):");
+        for cd in &report.cooldowns {
+            let grp = cd
+                .group
+                .as_deref()
+                .map(|g| format!(" [group/{g}]"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "  ! {:<22}{}  {}  ({} remaining)",
+                cd.key,
+                grp,
+                cd.reason,
+                observability::format_countdown(cd.remaining_seconds),
+            );
+        }
+    }
 
     if !report.upstream_quotas.is_empty() || !report.rate_limits.is_empty() {
         let _ = writeln!(out, "\nQuotas & Rate-Limit Windows:");

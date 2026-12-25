@@ -79,6 +79,255 @@ impl RateLimitWindow {
 }
 
 const MAX_TRACKED_PROVIDERS: usize = 64;
+const MAX_COOLDOWN_ENTRIES: usize = 256;
+/// Upper bound on HTTP 429 `Retry-After` cooldowns (1 hour) so a huge or
+/// malformed header cannot permanently blackhole an account.
+pub const MAX_COOLDOWN_SECS: u64 = 3_600;
+const MAX_COOLDOWN_MS: u64 = MAX_COOLDOWN_SECS * 1_000;
+
+/// Active 429 `Retry-After` cooldown entry for a provider or key slot.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CooldownStatus {
+    pub key: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    pub reason: String,
+    pub retry_after_seconds: u64,
+    pub remaining_seconds: u64,
+    pub until_unix_ms: u128,
+    pub started_unix_ms: u128,
+}
+
+impl CooldownStatus {
+    fn with_remaining(&self, now_ms: u128) -> Option<Self> {
+        if self.until_unix_ms <= now_ms {
+            return None;
+        }
+        let rem_ms = self.until_unix_ms.saturating_sub(now_ms);
+        let mut out = self.clone();
+        out.remaining_seconds = (rem_ms.div_ceil(1_000) as u64).max(1);
+        Some(out)
+    }
+}
+
+/// Canonical cooldown key for a provider or multi-key slot.
+pub fn cooldown_key(provider: &str, key_slot: Option<(usize, usize)>) -> String {
+    match key_slot {
+        Some((slot, total)) => format!("{provider}#key{slot}/{total}"),
+        None => provider.to_owned(),
+    }
+}
+
+fn parse_http_month(mon: &str) -> Option<u32> {
+    match mon {
+        "Jan" => Some(1),
+        "Feb" => Some(2),
+        "Mar" => Some(3),
+        "Apr" => Some(4),
+        "May" => Some(5),
+        "Jun" => Some(6),
+        "Jul" => Some(7),
+        "Aug" => Some(8),
+        "Sep" => Some(9),
+        "Oct" => Some(10),
+        "Nov" => Some(11),
+        "Dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn parse_hms(s: &str) -> Option<(i64, i64, i64)> {
+    let mut parts = s.split(':');
+    let hh: i64 = parts.next()?.parse().ok()?;
+    let mm: i64 = parts.next()?.parse().ok()?;
+    let ss: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some()
+        || !(0..24).contains(&hh)
+        || !(0..60).contains(&mm)
+        || !(0..=60).contains(&ss)
+    {
+        return None;
+    }
+    Some((hh, mm, ss))
+}
+
+/// Parses RFC 9110 HTTP-date formats:
+/// - IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`
+/// - RFC 850: `Sunday, 06-Nov-94 08:49:37 GMT`
+/// - ANSI C `asctime()`: `Sun Nov  6 08:49:37 1994`
+pub fn parse_http_date_ms(raw: &str) -> Option<u128> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (year, month, day, hh, mm, ss) = if let Some((_, rest)) = s.split_once(',') {
+        let tokens: Vec<&str> = rest.split_whitespace().collect();
+        if tokens.len() == 5 && matches!(tokens[4], "GMT" | "UTC") {
+            // IMF-fixdate: `06 Nov 1994 08:49:37 GMT`
+            let day: u32 = tokens[0].parse().ok()?;
+            let month = parse_http_month(tokens[1])?;
+            let year: i64 = tokens[2].parse().ok()?;
+            let (hh, mm, ss) = parse_hms(tokens[3])?;
+            (year, month, day, hh, mm, ss)
+        } else if tokens.len() == 3 && matches!(tokens[2], "GMT" | "UTC") {
+            // RFC 850: `06-Nov-94 08:49:37 GMT`
+            let mut dp = tokens[0].split('-');
+            let day: u32 = dp.next()?.parse().ok()?;
+            let month = parse_http_month(dp.next()?)?;
+            let yy: i64 = dp.next()?.parse().ok()?;
+            if dp.next().is_some() || !(0..=99).contains(&yy) {
+                return None;
+            }
+            let year = if yy >= 70 { 1900 + yy } else { 2000 + yy };
+            let (hh, mm, ss) = parse_hms(tokens[1])?;
+            (year, month, day, hh, mm, ss)
+        } else {
+            return None;
+        }
+    } else {
+        // ANSI C asctime: `Sun Nov  6 08:49:37 1994`
+        let tokens: Vec<&str> = s.split_whitespace().collect();
+        if tokens.len() != 5 {
+            return None;
+        }
+        let month = parse_http_month(tokens[1])?;
+        let day: u32 = tokens[2].parse().ok()?;
+        let (hh, mm, ss) = parse_hms(tokens[3])?;
+        let year: i64 = tokens[4].parse().ok()?;
+        (year, month, day, hh, mm, ss)
+    };
+    if !(1..=31).contains(&day) || year < 1970 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let secs = days.checked_mul(86_400)? + hh * 3600 + mm * 60 + ss;
+    if secs < 0 {
+        return None;
+    }
+    Some((secs as u128) * 1_000)
+}
+
+/// Parses an HTTP `Retry-After` header value (delay-seconds or HTTP-date) into a
+/// bounded cooldown duration in milliseconds (`1..=max_ms`). Returns `None` when
+/// missing, malformed, zero, or already in the past.
+pub fn parse_retry_after_ms(raw: &str, now_ms: u128, max_ms: u64) -> Option<u64> {
+    let s = raw.trim();
+    if s.is_empty() || max_ms == 0 {
+        return None;
+    }
+    if let Ok(secs) = s.parse::<u64>() {
+        if secs == 0 {
+            return None;
+        }
+        return Some(secs.saturating_mul(1_000).min(max_ms));
+    }
+    if !s.starts_with('-')
+        && let Ok(secs) = s.parse::<f64>()
+        && secs.is_finite()
+        && secs > 0.0
+    {
+        let ms = (secs * 1_000.0).ceil();
+        let clamped = if ms >= max_ms as f64 {
+            max_ms
+        } else {
+            (ms as u64).max(1)
+        };
+        return Some(clamped);
+    }
+    let target_ms = parse_http_date_ms(s).or_else(|| parse_rfc3339_utc_ms(s))?;
+    if target_ms <= now_ms {
+        return None;
+    }
+    let diff = target_ms.saturating_sub(now_ms).min(u128::from(max_ms)) as u64;
+    Some(diff.max(1))
+}
+
+/// In-memory per-account HTTP 429 `Retry-After` cooldown tracker.
+#[derive(Default)]
+pub struct CooldownStore {
+    entries: Mutex<BTreeMap<String, CooldownStatus>>,
+}
+
+impl CooldownStore {
+    pub fn record_429(
+        &self,
+        key: &str,
+        provider: &str,
+        account: Option<&str>,
+        group: Option<&str>,
+        headers: &HeaderMap,
+    ) -> Option<CooldownStatus> {
+        self.record_429_at(key, provider, account, group, headers, now_unix_ms())
+    }
+
+    pub fn record_429_at(
+        &self,
+        key: &str,
+        provider: &str,
+        account: Option<&str>,
+        group: Option<&str>,
+        headers: &HeaderMap,
+        now_ms: u128,
+    ) -> Option<CooldownStatus> {
+        let raw = header_str(headers, &["retry-after"])?;
+        let dur_ms = parse_retry_after_ms(raw, now_ms, MAX_COOLDOWN_MS)?;
+        let until_unix_ms = now_ms.saturating_add(u128::from(dur_ms));
+        let retry_after_seconds = dur_ms.div_ceil(1_000).max(1);
+        let entry = CooldownStatus {
+            key: key.to_owned(),
+            provider: provider.to_owned(),
+            account: account.map(str::to_owned),
+            group: group.map(str::to_owned),
+            reason: "http_429".to_owned(),
+            retry_after_seconds,
+            remaining_seconds: retry_after_seconds,
+            until_unix_ms,
+            started_unix_ms: now_ms,
+        };
+        let mut map = self.entries.lock().expect("cooldown store poisoned");
+        map.retain(|_, v| v.until_unix_ms > now_ms);
+        if map.len() >= MAX_COOLDOWN_ENTRIES
+            && !map.contains_key(key)
+            && let Some(soonest) = map
+                .iter()
+                .min_by_key(|(_, v)| v.until_unix_ms)
+                .map(|(k, _)| k.clone())
+        {
+            map.remove(&soonest);
+        }
+        map.insert(key.to_owned(), entry.clone());
+        Some(entry)
+    }
+
+    pub fn remaining_ms(&self, key: &str) -> Option<u64> {
+        self.remaining_ms_at(key, now_unix_ms())
+    }
+
+    pub fn remaining_ms_at(&self, key: &str, now_ms: u128) -> Option<u64> {
+        let mut map = self.entries.lock().expect("cooldown store poisoned");
+        let until = map.get(key)?.until_unix_ms;
+        if until <= now_ms {
+            map.remove(key);
+            return None;
+        }
+        Some(until.saturating_sub(now_ms).min(u128::from(u64::MAX)) as u64)
+    }
+
+    pub fn snapshot(&self) -> Vec<CooldownStatus> {
+        self.snapshot_at(now_unix_ms())
+    }
+
+    pub fn snapshot_at(&self, now_ms: u128) -> Vec<CooldownStatus> {
+        let mut map = self.entries.lock().expect("cooldown store poisoned");
+        map.retain(|_, v| v.until_unix_ms > now_ms);
+        map.values()
+            .filter_map(|v| v.with_remaining(now_ms))
+            .collect()
+    }
+}
 
 #[derive(Default)]
 pub struct RateLimitStore {
@@ -872,5 +1121,67 @@ mod tests {
             "Claude Code"
         );
         assert_eq!(normalize_client("unknown", Some("curl/8.7.1")), "Generic");
+    }
+
+    #[test]
+    fn parses_retry_after_seconds_http_dates_and_enforces_cap() {
+        // 2026-12-25T12:00:00Z in unix ms
+        let now = parse_rfc3339_utc_ms("2026-12-25T12:00:00Z").unwrap();
+        assert_eq!(
+            parse_retry_after_ms("60", now, MAX_COOLDOWN_MS),
+            Some(60_000)
+        );
+        assert_eq!(parse_retry_after_ms("0", now, MAX_COOLDOWN_MS), None);
+        assert_eq!(parse_retry_after_ms("-10", now, MAX_COOLDOWN_MS), None);
+        assert_eq!(
+            parse_retry_after_ms("999999", now, MAX_COOLDOWN_MS),
+            Some(MAX_COOLDOWN_MS)
+        );
+        // IMF-fixdate 90s in the future
+        assert_eq!(
+            parse_retry_after_ms("Fri, 25 Dec 2026 12:01:30 GMT", now, MAX_COOLDOWN_MS),
+            Some(90_000)
+        );
+        // RFC 850 45s in the future
+        assert_eq!(
+            parse_retry_after_ms("Friday, 25-Dec-26 12:00:45 GMT", now, MAX_COOLDOWN_MS),
+            Some(45_000)
+        );
+        // ANSI C asctime 30s in the future
+        assert_eq!(
+            parse_retry_after_ms("Fri Dec 25 12:00:30 2026", now, MAX_COOLDOWN_MS),
+            Some(30_000)
+        );
+        // Past HTTP-date -> None
+        assert_eq!(
+            parse_retry_after_ms("Fri, 25 Dec 2026 11:59:00 GMT", now, MAX_COOLDOWN_MS),
+            None
+        );
+        // Far-future HTTP-date -> capped at MAX_COOLDOWN_MS
+        assert_eq!(
+            parse_retry_after_ms("Sat, 26 Dec 2026 12:00:00 GMT", now, MAX_COOLDOWN_MS),
+            Some(MAX_COOLDOWN_MS)
+        );
+    }
+
+    #[test]
+    fn cooldown_store_tracks_and_auto_recovers_on_expiry() {
+        let store = CooldownStore::default();
+        let now = 1_798_200_000_000u128;
+        let mut h = HeaderMap::new();
+        h.insert("retry-after", HeaderValue::from_static("60"));
+
+        let rec = store
+            .record_429_at("acct-a", "acct-a", None, Some("pool"), &h, now)
+            .expect("cooldown recorded");
+        assert_eq!(rec.retry_after_seconds, 60);
+        assert_eq!(store.remaining_ms_at("acct-a", now + 15_000), Some(45_000));
+        let snap = store.snapshot_at(now + 15_000);
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].remaining_seconds, 45);
+
+        // Automatically recovers once deadline passes.
+        assert_eq!(store.remaining_ms_at("acct-a", now + 60_000), None);
+        assert!(store.snapshot_at(now + 60_000).is_empty());
     }
 }

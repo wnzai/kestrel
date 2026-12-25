@@ -333,6 +333,7 @@ struct Gateway {
     recent: Mutex<HashMap<[u8; 32], (Instant, u32)>>,
     requests: Arc<status::Recent>,
     rate_limits: Arc<observability::RateLimitStore>,
+    cooldowns: Arc<observability::CooldownStore>,
     health: Vec<Arc<status::Health>>,
     history: Mutex<routes::History>,
     registry: Arc<registry::RegistryStore>,
@@ -686,6 +687,7 @@ async fn serve(
         recent: Mutex::new(HashMap::new()),
         requests: Arc::new(status::Recent::default()),
         rate_limits: Arc::new(observability::RateLimitStore::default()),
+        cooldowns: Arc::new(observability::CooldownStore::default()),
         history: Mutex::default(),
         registry,
         oauth,
@@ -801,6 +803,11 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
         "header_timeout" => format!(
             "upstream did not send response headers within {limit}s (504 Gateway Timeout). Request was not replayed to avoid duplicate billing; retry or raise --upstream-timeout-secs (MAGPIE_RUST_UPSTREAM_TIMEOUT_SECS)."
         ),
+        "invalid_upstream_json" => "the upstream returned a truncated or invalid JSON response body (502 Bad Gateway).".to_owned(),
+        "upstream_body_error" => "the upstream connection closed before the full response body arrived (502 Bad Gateway).".to_owned(),
+        "upstream_json_too_large" => "the upstream JSON response exceeded the maximum inspectable size (502 Bad Gateway).".to_owned(),
+        "invalid_bridge_json" => "the upstream returned a JSON response that could not be translated for this protocol (502 Bad Gateway).".to_owned(),
+        "all_accounts_in_cooldown" => "all accounts in the routing group are cooling down after HTTP 429; retry after Retry-After.".to_owned(),
         "upstream_request_failed" => "the upstream request failed before a response arrived. Run `magpie-rust doctor` to check upstream status and URLs.".to_owned(),
         "request_body_error" => "the request body could not be read. Retry the request or check `magpie-rust status`.".to_owned(),
         "invalid_task_id" => "X-Magpie-Task-Id must be sent once, as 1-64 characters of A-Z, a-z, 0-9, '.', '_' or '-'.".to_owned(),
@@ -857,6 +864,11 @@ fn static_reason(reason: &str) -> &'static str {
         "task_tracker_capacity",
         "upstream_connect_failed",
         "header_timeout",
+        "invalid_upstream_json",
+        "upstream_body_error",
+        "upstream_json_too_large",
+        "invalid_bridge_json",
+        "all_accounts_in_cooldown",
         "upstream_request_failed",
         "request_body_error",
         "invalid_task_id",
@@ -1925,6 +1937,211 @@ fn caller_quota_exceeded(
     response
 }
 
+const MAX_JSON_BODY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_BRIDGE_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+enum JsonBodyError {
+    Transport,
+    TooLarge,
+    InvalidJson,
+}
+
+impl JsonBodyError {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Transport => "upstream_body_error",
+            Self::TooLarge => "upstream_json_too_large",
+            Self::InvalidJson => "invalid_upstream_json",
+        }
+    }
+}
+
+fn response_media_type(headers: &HeaderMap) -> String {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn response_is_identity(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::CONTENT_ENCODING)
+        .iter()
+        .all(|value| value.as_bytes().eq_ignore_ascii_case(b"identity"))
+}
+
+fn is_json_media_type(media_type: &str) -> bool {
+    media_type == "application/json" || media_type.ends_with("+json")
+}
+
+async fn read_validated_json_body(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<(Bytes, Value), JsonBodyError> {
+    let declared_len = response.content_length();
+    if declared_len.is_some_and(|n| n > max_bytes as u64) {
+        return Err(JsonBodyError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| JsonBodyError::Transport)?
+    {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(JsonBodyError::TooLarge);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if declared_len.is_some_and(|n| bytes.len() as u64 != n) {
+        return Err(JsonBodyError::Transport);
+    }
+    let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| JsonBodyError::InvalidJson)?;
+    Ok((Bytes::from(bytes), parsed))
+}
+
+enum UpstreamOutcome {
+    Streaming(reqwest::Response),
+    BufferedJson {
+        status: StatusCode,
+        headers: HeaderMap,
+        bytes: Bytes,
+        completed_response: Option<Value>,
+        upstream_tokens: usage::Tokens,
+    },
+}
+
+fn all_accounts_in_cooldown_response(
+    group: Option<&str>,
+    retry_after_secs: u64,
+    skipped_targets: &[String],
+) -> Response {
+    let scope = group.map_or_else(|| "the target pool".to_owned(), |g| format!("group '{g}'"));
+    let msg = format!(
+        "Magpie-Rust: all accounts in {scope} are cooling down after HTTP 429; retry after {retry_after_secs}s."
+    );
+    let mut response = (
+        StatusCode::TOO_MANY_REQUESTS,
+        [("retry-after", retry_after_secs.to_string())],
+        Json(json!({
+            "type": "error",
+            "error": {
+                "type": "rate_limit_error",
+                "code": "all_accounts_in_cooldown",
+                "reason": "all_accounts_in_cooldown",
+                "retry_after_seconds": retry_after_secs,
+                "message": msg,
+            }
+        })),
+    )
+        .into_response();
+    if !skipped_targets.is_empty()
+        && let Ok(val) = skipped_targets.join(",").parse()
+    {
+        response
+            .headers_mut()
+            .insert("x-magpie-skipped-targets", val);
+    }
+    response
+        .extensions_mut()
+        .insert(status::Rejected("all_accounts_in_cooldown"));
+    response
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_upstream_body_failure(
+    state: &Gateway,
+    method: &Method,
+    route: &str,
+    estimate: u64,
+    attempts: u32,
+    req_started: Instant,
+    task_id: Option<String>,
+    ticket: Option<task::Ticket>,
+    mut ledger_ctx: ledger::RecordContext,
+    active_mode: Option<bridge::Mode>,
+    reason: &'static str,
+    did_failover: bool,
+    redacted_count: u64,
+    did_oauth_refresh: bool,
+    failover_diag_headers: &[(&'static str, String)],
+) -> Response {
+    let duration_ms = req_started.elapsed().as_secs_f64() * 1000.0;
+    ledger_ctx.ttfb_ms = Some((duration_ms * 1000.0).round() / 1000.0);
+    state.usage_ledger.record_completion_detailed(
+        &ledger_ctx,
+        StatusCode::BAD_GATEWAY.as_u16(),
+        true,
+        0,
+        None,
+        None,
+        None,
+        None,
+        Some(duration_ms),
+    );
+    if let Some(t) = ticket {
+        state.tasks.record_output(t, 0, usage::Tokens::default());
+    }
+    let mut flags = Vec::new();
+    if did_failover {
+        flags.push("failover".to_owned());
+    }
+    if redacted_count > 0 {
+        flags.push("redacted".to_owned());
+    }
+    if did_oauth_refresh {
+        flags.push("oauth_refresh".to_owned());
+    }
+    state.requests.push_trace(
+        status::TraceStart {
+            method: method.as_str().to_owned(),
+            path: public_path(route).to_owned(),
+            client: ledger_ctx.client.clone(),
+            agent: ledger_ctx.agent.clone(),
+            request_model: ledger_ctx.request_model.clone(),
+            provider: Some(ledger_ctx.provider.clone()),
+            routed_model: ledger_ctx.model.clone(),
+            account: ledger_ctx.account.clone(),
+            group: ledger_ctx.group.clone(),
+            status: StatusCode::BAD_GATEWAY.as_u16(),
+            ttfb_ms: duration_ms,
+            reason: Some(reason),
+            task: task_id,
+            flags,
+        },
+        true,
+    );
+    log(
+        route,
+        StatusCode::BAD_GATEWAY,
+        estimate,
+        attempts,
+        Some(reason),
+    );
+    let mut resp = if let Some(mode) = active_mode {
+        bridge::mode_error(mode, StatusCode::BAD_GATEWAY)
+    } else {
+        failure(
+            StatusCode::BAD_GATEWAY,
+            reason,
+            attempts.into(),
+            attempts.into(),
+            "attempts",
+        )
+    };
+    for (name, value) in failover_diag_headers {
+        if let Ok(val) = value.parse() {
+            resp.headers_mut().insert(*name, val);
+        }
+    }
+    resp.extensions_mut().insert(status::TraceRecorded);
+    resp
+}
+
 async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response {
     let req_started = Instant::now();
     let (parts, body) = request.into_parts();
@@ -2374,9 +2591,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
     let mut failover_diag_headers: Vec<(&'static str, String)> = Vec::new();
     let mut did_failover = false;
     let mut did_oauth_refresh = false;
+    let mut retry_after_override: Option<u64> = None;
 
     let (
-        upstream,
+        upstream_outcome,
         active_mode,
         active_streaming,
         active_include_usage,
@@ -2385,6 +2603,76 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         mut ledger_ctx,
         routed_meta,
     ) = if let Some((mut prepared, is_group, mut skipped_targets)) = pool_dispatch {
+        let original_cooldown_keys: Vec<String> = prepared
+            .iter()
+            .map(|c| observability::cooldown_key(&c.provider_name, c.key_slot))
+            .collect();
+        if is_group || prepared.len() > 1 {
+            let mut ready = Vec::with_capacity(prepared.len());
+            let mut cooling: Vec<(String, u64)> = Vec::new();
+            let first_provider = prepared[0].provider_name.clone();
+            let first_group = prepared[0].group_name.clone();
+            let first_model = prepared[0].model.clone();
+            let first_account = if let Some(ref ocfg) = prepared[0].oauth_cfg {
+                Some(format!("oauth:{}", ocfg.provider.as_str()))
+            } else {
+                prepared[0]
+                    .key_slot
+                    .map(|(slot, total)| format!("key{slot}/{total}"))
+            };
+            for cand in prepared {
+                let ck = observability::cooldown_key(&cand.provider_name, cand.key_slot);
+                if let Some(rem_ms) = state.cooldowns.remaining_ms(&ck) {
+                    let rem_secs = rem_ms.div_ceil(1_000).max(1);
+                    skipped_targets.push(format!("{ck}:cooldown_{rem_secs}s"));
+                    cooling.push((ck, rem_ms));
+                } else {
+                    ready.push(cand);
+                }
+            }
+            if ready.is_empty() {
+                let min_rem_ms = cooling.iter().map(|(_, ms)| *ms).min().unwrap_or(1_000);
+                let retry_after_secs = min_rem_ms.div_ceil(1_000).max(1);
+                let cd_ctx = ledger::RecordContext {
+                    provider: first_provider,
+                    group: first_group.clone(),
+                    agent: resolved_agent.clone(),
+                    client: client_name.clone(),
+                    caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+                    model: Some(first_model),
+                    request_model: request_model.clone(),
+                    account: first_account,
+                    route: public_path(route).to_owned(),
+                    input_bytes: estimate,
+                    price: None,
+                    ttfb_ms: None,
+                };
+                state.usage_ledger.record_completion(
+                    &cd_ctx,
+                    StatusCode::TOO_MANY_REQUESTS.as_u16(),
+                    true,
+                    0,
+                    None,
+                    None,
+                );
+                if let Some(t) = ticket {
+                    state.tasks.record_output(t, 0, usage::Tokens::default());
+                }
+                log(
+                    route,
+                    StatusCode::TOO_MANY_REQUESTS,
+                    estimate,
+                    0,
+                    Some("all_accounts_in_cooldown"),
+                );
+                return all_accounts_in_cooldown_response(
+                    first_group.as_deref(),
+                    retry_after_secs,
+                    &skipped_targets,
+                );
+            }
+            prepared = ready;
+        }
         let mut idx = 0usize;
         let mut local_attempts = 0u32;
         let mut oauth_ready_for_idx = false;
@@ -2694,6 +2982,25 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     state
                         .rate_limits
                         .observe_headers(&cand_provider_name, response.headers());
+                    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                        let ck = observability::cooldown_key(&cand_provider_name, cand_key_slot);
+                        if let Some(cd) = state.cooldowns.record_429(
+                            &ck,
+                            &cand_provider_name,
+                            cand_ctx.account.as_deref(),
+                            cand_group_name.as_deref(),
+                            response.headers(),
+                        ) {
+                            paths::write_stderr_line(json!({
+                                "event": "account_cooldown",
+                                "key": cd.key,
+                                "provider": cd.provider,
+                                "account": cd.account,
+                                "group": cd.group,
+                                "retry_after_seconds": cd.retry_after_seconds,
+                            }));
+                        }
+                    }
 
                     let status_code = response.status().as_u16();
                     let next_is_same_provider_key =
@@ -2789,8 +3096,247 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         failover_diag_headers
                             .push(("x-magpie-skipped-targets", skipped_targets.join(",")));
                     }
+                    if response.status() == StatusCode::TOO_MANY_REQUESTS
+                        && (is_group || original_cooldown_keys.len() > 1)
+                    {
+                        let all_rem: Option<Vec<u64>> = original_cooldown_keys
+                            .iter()
+                            .map(|k| state.cooldowns.remaining_ms(k))
+                            .collect();
+                        if let Some(rems) = all_rem
+                            && let Some(min_ms) = rems.into_iter().min()
+                        {
+                            let min_secs = min_ms.div_ceil(1_000).max(1);
+                            retry_after_override = Some(min_secs);
+                        }
+                    }
+                    let resp_status = response.status();
+                    let resp_media = response_media_type(response.headers());
+                    let resp_identity = response_is_identity(response.headers());
+                    let cand_is_codex_oauth = prepared[idx]
+                        .oauth_cfg
+                        .as_ref()
+                        .is_some_and(|o| o.provider == oauth::OAuthProviderKind::Codex);
+                    let resp_is_sse = resp_media == "text/event-stream"
+                        || (cand_is_codex_oauth
+                            && resp_status == StatusCode::OK
+                            && resp_media.is_empty());
+                    let resp_no_body = parts.method == Method::HEAD
+                        || matches!(
+                            resp_status,
+                            StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+                        );
+                    let resp_codex_collect = prepared[idx].codex_collect_sse
+                        && resp_status == StatusCode::OK
+                        && resp_is_sse
+                        && resp_identity;
+                    let should_validate_json = !resp_no_body
+                        && !resp_is_sse
+                        && !resp_codex_collect
+                        && resp_identity
+                        && resp_status.is_success()
+                        && (is_json_media_type(&resp_media)
+                            || (cand_mode.is_some()
+                                && resp_status == StatusCode::OK
+                                && !prepared[idx].streaming));
+                    if should_validate_json {
+                        let resp_headers = response.headers().clone();
+                        let max_bytes = if cand_mode.is_some() {
+                            MAX_BRIDGE_JSON_BODY_BYTES
+                        } else {
+                            MAX_JSON_BODY_BYTES
+                        };
+                        match read_validated_json_body(response, max_bytes).await {
+                            Ok((raw_bytes, parsed_val)) => {
+                                let upstream_tokens = usage::Tokens::from_json(&parsed_val);
+                                if let Some(mode) = cand_mode {
+                                    if let Some(translated) =
+                                        bridge::translate_json_value(mode, parsed_val)
+                                    {
+                                        let completed_response = if pending_responses_turn.is_some()
+                                        {
+                                            serde_json::from_slice::<Value>(&translated)
+                                                .ok()
+                                                .filter(|v| {
+                                                    v.get("object").and_then(Value::as_str)
+                                                        == Some("response")
+                                                })
+                                        } else {
+                                            None
+                                        };
+                                        state.history.lock().unwrap().current =
+                                            Some(cand_target.to_string());
+                                        break (
+                                            UpstreamOutcome::BufferedJson {
+                                                status: resp_status,
+                                                headers: resp_headers,
+                                                bytes: translated,
+                                                completed_response,
+                                                upstream_tokens,
+                                            },
+                                            idx,
+                                            cand_ctx,
+                                        );
+                                    }
+                                    let reason = "invalid_bridge_json";
+                                    if let Some((ref next_provider, next_key_slot, ref next_target)) =
+                                        next_meta
+                                        && allow_5xx_replay
+                                    {
+                                        did_failover = true;
+                                        state.usage_ledger.record_failover(&cand_ctx, 502);
+                                        let from_label = match cand_key_slot {
+                                            Some((slot, total)) if next_is_same_provider_key => {
+                                                format!("{}#key{slot}/{total}", cand_provider_name)
+                                            }
+                                            _ => cand_provider_name.clone(),
+                                        };
+                                        let to_label = match next_key_slot {
+                                            Some((slot, total)) if next_is_same_provider_key => {
+                                                format!("{}#key{slot}/{total}", next_provider)
+                                            }
+                                            _ => next_provider.clone(),
+                                        };
+                                        state.history.lock().unwrap().change_named(
+                                            &cand_target,
+                                            next_target,
+                                            reason,
+                                            cand_group_name.as_deref(),
+                                            &from_label,
+                                            &to_label,
+                                        );
+                                        idx += 1;
+                                        local_attempts = 0;
+                                        oauth_ready_for_idx = false;
+                                        oauth_refreshed_for_idx = false;
+                                        continue;
+                                    }
+                                    if let Some((ref next_provider, _, _)) = next_meta {
+                                        paths::write_stderr_line(json!({
+                                            "event": "failover_blocked",
+                                            "group": cand_group_name,
+                                            "provider": cand_provider_name,
+                                            "next_provider": next_provider,
+                                            "reason": reason,
+                                            "detail": "5xx_requires_idempotency_or_failover_on_5xx",
+                                        }));
+                                        failover_diag_headers.push((
+                                            "x-magpie-failover-skipped",
+                                            format!(
+                                                "{reason}:requires_idempotency_or_failover_on_5xx"
+                                            ),
+                                        ));
+                                    }
+                                    return record_upstream_body_failure(
+                                        &state,
+                                        &parts.method,
+                                        route,
+                                        estimate,
+                                        attempts,
+                                        req_started,
+                                        task_id_str,
+                                        ticket,
+                                        cand_ctx,
+                                        cand_mode,
+                                        reason,
+                                        did_failover,
+                                        redacted_count,
+                                        did_oauth_refresh,
+                                        &failover_diag_headers,
+                                    );
+                                }
+                                let completed_response = if pending_responses_turn.is_some()
+                                    && parsed_val.get("object").and_then(Value::as_str)
+                                        == Some("response")
+                                {
+                                    Some(parsed_val)
+                                } else {
+                                    None
+                                };
+                                state.history.lock().unwrap().current =
+                                    Some(cand_target.to_string());
+                                break (
+                                    UpstreamOutcome::BufferedJson {
+                                        status: resp_status,
+                                        headers: resp_headers,
+                                        bytes: raw_bytes,
+                                        completed_response,
+                                        upstream_tokens,
+                                    },
+                                    idx,
+                                    cand_ctx,
+                                );
+                            }
+                            Err(json_err) => {
+                                let reason = json_err.reason();
+                                if let Some((ref next_provider, next_key_slot, ref next_target)) =
+                                    next_meta
+                                    && allow_5xx_replay
+                                {
+                                    did_failover = true;
+                                    state.usage_ledger.record_failover(&cand_ctx, 502);
+                                    let from_label = match cand_key_slot {
+                                        Some((slot, total)) if next_is_same_provider_key => {
+                                            format!("{}#key{slot}/{total}", cand_provider_name)
+                                        }
+                                        _ => cand_provider_name.clone(),
+                                    };
+                                    let to_label = match next_key_slot {
+                                        Some((slot, total)) if next_is_same_provider_key => {
+                                            format!("{}#key{slot}/{total}", next_provider)
+                                        }
+                                        _ => next_provider.clone(),
+                                    };
+                                    state.history.lock().unwrap().change_named(
+                                        &cand_target,
+                                        next_target,
+                                        reason,
+                                        cand_group_name.as_deref(),
+                                        &from_label,
+                                        &to_label,
+                                    );
+                                    idx += 1;
+                                    local_attempts = 0;
+                                    oauth_ready_for_idx = false;
+                                    oauth_refreshed_for_idx = false;
+                                    continue;
+                                }
+                                if let Some((ref next_provider, _, _)) = next_meta {
+                                    paths::write_stderr_line(json!({
+                                        "event": "failover_blocked",
+                                        "group": cand_group_name,
+                                        "provider": cand_provider_name,
+                                        "next_provider": next_provider,
+                                        "reason": reason,
+                                        "detail": "5xx_requires_idempotency_or_failover_on_5xx",
+                                    }));
+                                    failover_diag_headers.push((
+                                        "x-magpie-failover-skipped",
+                                        format!("{reason}:requires_idempotency_or_failover_on_5xx"),
+                                    ));
+                                }
+                                return record_upstream_body_failure(
+                                    &state,
+                                    &parts.method,
+                                    route,
+                                    estimate,
+                                    attempts,
+                                    req_started,
+                                    task_id_str,
+                                    ticket,
+                                    cand_ctx,
+                                    cand_mode,
+                                    reason,
+                                    did_failover,
+                                    redacted_count,
+                                    did_oauth_refresh,
+                                    &failover_diag_headers,
+                                );
+                            }
+                        }
+                    }
                     state.history.lock().unwrap().current = Some(cand_target.to_string());
-                    break (response, idx, cand_ctx);
+                    break (UpstreamOutcome::Streaming(response), idx, cand_ctx);
                 }
                 Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
                 Err(err) => {
@@ -3252,8 +3798,182 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         local_attempts = 0;
                         continue;
                     }
+                    let resp_status = response.status();
+                    let resp_media = response_media_type(response.headers());
+                    let resp_identity = response_is_identity(response.headers());
+                    let resp_is_sse = resp_media == "text/event-stream";
+                    let resp_no_body = parts.method == Method::HEAD
+                        || matches!(
+                            resp_status,
+                            StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+                        );
+                    let should_validate_json = !resp_no_body
+                        && !resp_is_sse
+                        && resp_identity
+                        && resp_status.is_success()
+                        && (is_json_media_type(&resp_media)
+                            || (active_mode.is_some()
+                                && resp_status == StatusCode::OK
+                                && !active_streaming));
+                    if should_validate_json {
+                        let resp_headers = response.headers().clone();
+                        let max_bytes = if active_mode.is_some() {
+                            MAX_BRIDGE_JSON_BODY_BYTES
+                        } else {
+                            MAX_JSON_BODY_BYTES
+                        };
+                        let origin = target.origin().ascii_serialization();
+                        let legacy_ctx = || ledger::RecordContext {
+                            provider: origin.clone(),
+                            group: None,
+                            agent: resolved_agent.clone(),
+                            client: client_name.clone(),
+                            caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+                            model: request_model.clone(),
+                            request_model: request_model.clone(),
+                            account: None,
+                            route: public_path(route).to_owned(),
+                            input_bytes: estimate,
+                            price: pricing::resolve_price(
+                                &reg_snap.pricing_overrides,
+                                &origin,
+                                request_model.as_deref(),
+                            ),
+                            ttfb_ms: None,
+                        };
+                        match read_validated_json_body(response, max_bytes).await {
+                            Ok((raw_bytes, parsed_val)) => {
+                                let upstream_tokens = usage::Tokens::from_json(&parsed_val);
+                                if let Some(mode) = active_mode {
+                                    if let Some(translated) =
+                                        bridge::translate_json_value(mode, parsed_val)
+                                    {
+                                        let completed_response = if pending_responses_turn.is_some()
+                                        {
+                                            serde_json::from_slice::<Value>(&translated)
+                                                .ok()
+                                                .filter(|v| {
+                                                    v.get("object").and_then(Value::as_str)
+                                                        == Some("response")
+                                                })
+                                        } else {
+                                            None
+                                        };
+                                        state.history.lock().unwrap().current =
+                                            Some(target.to_string());
+                                        break (
+                                            UpstreamOutcome::BufferedJson {
+                                                status: resp_status,
+                                                headers: resp_headers,
+                                                bytes: translated,
+                                                completed_response,
+                                                upstream_tokens,
+                                            },
+                                            origin,
+                                        );
+                                    }
+                                    let reason = "invalid_bridge_json";
+                                    if let Some(next) = next.filter(|_| replay) {
+                                        did_failover = true;
+                                        state.usage_ledger.record_failover(&legacy_ctx(), 502);
+                                        state.history.lock().unwrap().change(target, next, reason);
+                                        if index + 1 < targets.len() {
+                                            index += 1;
+                                        } else if let Some(plan) = cross_plan.as_ref() {
+                                            used_cross = true;
+                                            active_mode = Some(plan.mode);
+                                            active_streaming = plan.streaming;
+                                            active_include_usage = plan.include_usage;
+                                            req_path = plan.path;
+                                            req_body = plan.body.clone();
+                                            req_headers = plan.headers.clone();
+                                        }
+                                        local_attempts = 0;
+                                        continue;
+                                    }
+                                    return record_upstream_body_failure(
+                                        &state,
+                                        &parts.method,
+                                        route,
+                                        estimate,
+                                        attempts,
+                                        req_started,
+                                        task_id_str,
+                                        ticket,
+                                        legacy_ctx(),
+                                        active_mode,
+                                        reason,
+                                        did_failover,
+                                        redacted_count,
+                                        did_oauth_refresh,
+                                        &failover_diag_headers,
+                                    );
+                                }
+                                let completed_response = if pending_responses_turn.is_some()
+                                    && parsed_val.get("object").and_then(Value::as_str)
+                                        == Some("response")
+                                {
+                                    Some(parsed_val)
+                                } else {
+                                    None
+                                };
+                                state.history.lock().unwrap().current = Some(target.to_string());
+                                break (
+                                    UpstreamOutcome::BufferedJson {
+                                        status: resp_status,
+                                        headers: resp_headers,
+                                        bytes: raw_bytes,
+                                        completed_response,
+                                        upstream_tokens,
+                                    },
+                                    origin,
+                                );
+                            }
+                            Err(json_err) => {
+                                let reason = json_err.reason();
+                                if let Some(next) = next.filter(|_| replay) {
+                                    did_failover = true;
+                                    state.usage_ledger.record_failover(&legacy_ctx(), 502);
+                                    state.history.lock().unwrap().change(target, next, reason);
+                                    if index + 1 < targets.len() {
+                                        index += 1;
+                                    } else if let Some(plan) = cross_plan.as_ref() {
+                                        used_cross = true;
+                                        active_mode = Some(plan.mode);
+                                        active_streaming = plan.streaming;
+                                        active_include_usage = plan.include_usage;
+                                        req_path = plan.path;
+                                        req_body = plan.body.clone();
+                                        req_headers = plan.headers.clone();
+                                    }
+                                    local_attempts = 0;
+                                    continue;
+                                }
+                                return record_upstream_body_failure(
+                                    &state,
+                                    &parts.method,
+                                    route,
+                                    estimate,
+                                    attempts,
+                                    req_started,
+                                    task_id_str,
+                                    ticket,
+                                    legacy_ctx(),
+                                    active_mode,
+                                    reason,
+                                    did_failover,
+                                    redacted_count,
+                                    did_oauth_refresh,
+                                    &failover_diag_headers,
+                                );
+                            }
+                        }
+                    }
                     state.history.lock().unwrap().current = Some(target.to_string());
-                    break (response, target.origin().ascii_serialization());
+                    break (
+                        UpstreamOutcome::Streaming(response),
+                        target.origin().ascii_serialization(),
+                    );
                 }
                 Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
                 Err(err) => {
@@ -3358,331 +4078,453 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         )
     };
 
-    let status = upstream.status();
-    let header_tokens = usage::Tokens::from_headers(upstream.headers());
-    let media_type = upstream
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    // ChatGPT's `/backend-api/codex/responses` always streams SSE on HTTP 200 and
-    // sometimes omits the `Content-Type` response header.
-    let is_sse = media_type == "text/event-stream"
-        || (active_is_codex_oauth && status == StatusCode::OK && media_type.is_empty());
-    let identity = upstream
-        .headers()
-        .get_all(header::CONTENT_ENCODING)
-        .iter()
-        .all(|value| value.as_bytes().eq_ignore_ascii_case(b"identity"));
-    if is_sse && !identity {
-        state.usage_ledger.record_completion(
-            &ledger_ctx,
-            StatusCode::BAD_GATEWAY.as_u16(),
-            true,
-            0,
-            None,
-            None,
-        );
-        log(
-            route,
-            StatusCode::BAD_GATEWAY,
-            estimate,
-            attempts,
-            Some("unsupported_sse_encoding"),
-        );
-        if let Some(mode) = active_mode {
-            return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
-        }
-        return failure(
-            StatusCode::BAD_GATEWAY,
-            "unsupported_sse_encoding",
-            0,
-            0,
-            "bytes",
-        );
-    }
-    let codex_sse_to_json =
-        active_codex_collect_sse && status == StatusCode::OK && is_sse && identity;
-    if let Some(mode) = active_mode
-        && (status != StatusCode::OK
-            || !identity
-            || (!codex_sse_to_json && active_streaming != is_sse))
-    {
-        let code = if status.is_client_error() || status.is_server_error() {
-            status
-        } else {
-            StatusCode::BAD_GATEWAY
-        };
-        state.usage_ledger.record_completion(
-            &ledger_ctx,
-            code.as_u16(),
-            true,
-            0,
-            header_tokens.input(),
-            header_tokens.output(),
-        );
-        log(
-            route,
-            code,
-            estimate,
-            attempts,
-            Some("bridge_upstream_error"),
-        );
-        return bridge::mode_error(mode, code);
-    }
-    let translating = active_mode.is_some();
-    let mut headers = if codex_sse_to_json {
-        let mut h = HeaderMap::new();
-        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-        h
-    } else if translating {
-        let mut h = HeaderMap::new();
-        h.insert(
-            header::CONTENT_TYPE,
-            if is_sse {
-                "text/event-stream"
-            } else {
-                "application/json"
-            }
-            .parse()
-            .unwrap(),
-        );
-        h
-    } else {
-        end_to_end(upstream.headers())
-    };
-
-    let no_body = parts.method == Method::HEAD
-        || matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
     let restore_privacy = privacy_on && state.privacy.has_entries();
-    let inspect_json =
-        !no_body && identity && (media_type == "application/json" || media_type.ends_with("+json"));
-    let expected_bytes = if no_body {
-        Some(0)
-    } else if is_sse || translating || codex_sse_to_json || (restore_privacy && inspect_json) {
-        None
-    } else {
-        upstream.content_length()
-    };
-    let ttfb_ms = req_started.elapsed().as_secs_f64() * 1000.0;
-    ledger_ctx.ttfb_ms = Some((ttfb_ms * 1000.0).round() / 1000.0);
-    let mut trace_flags = Vec::new();
-    if did_failover {
-        trace_flags.push("failover".to_owned());
-    }
-    if redacted_count > 0 {
-        trace_flags.push("redacted".to_owned());
-    }
-    if did_oauth_refresh {
-        trace_flags.push("oauth_refresh".to_owned());
-    }
-    let trace_seq = state.requests.push_trace(
-        status::TraceStart {
-            method: parts.method.as_str().to_owned(),
-            path: public_path(route).to_owned(),
-            client: ledger_ctx.client.clone(),
-            agent: ledger_ctx.agent.clone(),
-            request_model: ledger_ctx.request_model.clone(),
-            provider: Some(ledger_ctx.provider.clone()),
-            routed_model: ledger_ctx.model.clone(),
-            account: ledger_ctx.account.clone(),
-            group: ledger_ctx.group.clone(),
-            status: status.as_u16(),
-            ttfb_ms,
-            reason: None,
-            task: task_id_str.clone(),
-            flags: trace_flags,
-        },
-        false,
-    );
-    let mut report = usage::Report::new(
-        route,
-        status,
-        ticket.map(|ticket| (Arc::clone(&state.tasks), ticket)),
-        expected_bytes,
-        inspect_json || codex_sse_to_json || (translating && !is_sse),
-    )
-    .with_started(req_started)
-    .with_trace(Arc::clone(&state.requests), trace_seq)
-    .with_usage_ledger(Arc::clone(&state.usage_ledger), ledger_ctx, header_tokens);
-    if let Some(turn) = pending_responses_turn {
-        report = report.with_session_capture(Arc::clone(&state.sessions), turn);
-    }
     let original_route = route;
     let route_owned = public_path(route).to_owned();
-    let report_error = move |reason| log(&route_owned, status, estimate, attempts, Some(reason));
-    let body = if codex_sse_to_json && !no_body {
-        let Some(collected) = oauth::collect_responses_sse_to_json(upstream).await else {
-            log(
-                original_route,
-                StatusCode::BAD_GATEWAY,
-                estimate,
-                attempts,
-                Some("invalid_responses_sse"),
-            );
-            if let Some(mode) = active_mode {
-                return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
+
+    let (status, mut headers, body) = match upstream_outcome {
+        UpstreamOutcome::BufferedJson {
+            status,
+            headers: resp_headers,
+            bytes,
+            completed_response,
+            upstream_tokens,
+        } => {
+            let header_tokens = usage::Tokens::from_headers(&resp_headers);
+            let translating = active_mode.is_some();
+            let bytes = if restore_privacy {
+                state.privacy.restore_json_bytes(&bytes)
+            } else {
+                bytes
+            };
+            let mut headers = if translating {
+                let mut h = HeaderMap::new();
+                h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                h
+            } else {
+                end_to_end(&resp_headers)
+            };
+            headers.remove(header::CONTENT_LENGTH);
+            headers.insert(header::CONTENT_LENGTH, bytes.len().into());
+
+            let ttfb_ms = req_started.elapsed().as_secs_f64() * 1000.0;
+            ledger_ctx.ttfb_ms = Some((ttfb_ms * 1000.0).round() / 1000.0);
+            let mut trace_flags = Vec::new();
+            if did_failover {
+                trace_flags.push("failover".to_owned());
             }
-            return failure(
-                StatusCode::BAD_GATEWAY,
-                "upstream_request_failed",
-                attempts.into(),
-                attempts.into(),
-                "attempts",
+            if redacted_count > 0 {
+                trace_flags.push("redacted".to_owned());
+            }
+            if did_oauth_refresh {
+                trace_flags.push("oauth_refresh".to_owned());
+            }
+            let trace_seq = state.requests.push_trace(
+                status::TraceStart {
+                    method: parts.method.as_str().to_owned(),
+                    path: public_path(route).to_owned(),
+                    client: ledger_ctx.client.clone(),
+                    agent: ledger_ctx.agent.clone(),
+                    request_model: ledger_ctx.request_model.clone(),
+                    provider: Some(ledger_ctx.provider.clone()),
+                    routed_model: ledger_ctx.model.clone(),
+                    account: ledger_ctx.account.clone(),
+                    group: ledger_ctx.group.clone(),
+                    status: status.as_u16(),
+                    ttfb_ms,
+                    reason: None,
+                    task: task_id_str.clone(),
+                    flags: trace_flags,
+                },
+                false,
             );
-        };
-        let bytes: Bytes = if active_mode == Some(bridge::Mode::MessagesToResponses) {
-            let Some(translated) = bridge::messages_from_responses_json_bytes(&collected) else {
+            let mut report = usage::Report::new(
+                route,
+                status,
+                ticket.map(|ticket| (Arc::clone(&state.tasks), ticket)),
+                Some(bytes.len() as u64),
+                false,
+            )
+            .with_started(req_started)
+            .with_trace(Arc::clone(&state.requests), trace_seq)
+            .with_usage_ledger(
+                Arc::clone(&state.usage_ledger),
+                ledger_ctx,
+                header_tokens,
+            );
+            if let Some(turn) = pending_responses_turn {
+                report = report.with_session_capture(Arc::clone(&state.sessions), turn);
+            }
+            let chunk = usage::Chunk {
+                bytes,
+                tokens: upstream_tokens,
+                completed_response,
+                parsed: None,
+            };
+            let body = response_stream(
+                futures_util::stream::iter([Ok::<_, std::io::Error>(chunk)]),
+                report,
+            );
+            (status, headers, body)
+        }
+        UpstreamOutcome::Streaming(upstream) => {
+            let status = upstream.status();
+            let header_tokens = usage::Tokens::from_headers(upstream.headers());
+            let media_type = response_media_type(upstream.headers());
+            // ChatGPT's `/backend-api/codex/responses` always streams SSE on HTTP 200 and
+            // sometimes omits the `Content-Type` response header.
+            let is_sse = media_type == "text/event-stream"
+                || (active_is_codex_oauth && status == StatusCode::OK && media_type.is_empty());
+            let identity = response_is_identity(upstream.headers());
+            if is_sse && !identity {
+                state.usage_ledger.record_completion(
+                    &ledger_ctx,
+                    StatusCode::BAD_GATEWAY.as_u16(),
+                    true,
+                    0,
+                    None,
+                    None,
+                );
                 log(
-                    original_route,
+                    route,
                     StatusCode::BAD_GATEWAY,
                     estimate,
                     attempts,
-                    Some("invalid_bridge_json"),
+                    Some("unsupported_sse_encoding"),
                 );
-                return bridge::mode_error(
-                    bridge::Mode::MessagesToResponses,
-                    StatusCode::BAD_GATEWAY,
-                );
-            };
-            translated
-        } else {
-            Bytes::from(collected)
-        };
-        let bytes = if restore_privacy {
-            state.privacy.restore_json_bytes(&bytes)
-        } else {
-            bytes
-        };
-        response_stream(
-            futures_util::stream::iter([Ok::<_, std::io::Error>(usage::Chunk::from(bytes))]),
-            report,
-        )
-    } else if is_sse && !no_body {
-        // Invalid SSE terminates the response body after the original status and headers.
-        headers.remove(header::CONTENT_LENGTH);
-        if !headers.contains_key(header::CONTENT_TYPE) {
-            headers.insert(header::CONTENT_TYPE, "text/event-stream".parse().unwrap());
-        }
-        let sse_mode = if (active_mode.is_none()
-            && (original_route == "/v1/responses" || original_route.starts_with("/v1/responses/")))
-            || active_mode == Some(bridge::Mode::MessagesToResponses)
-        {
-            sse::Mode::Responses
-        } else if status.is_success()
-            && ((active_mode.is_none() && original_route == "/v1/messages")
-                || matches!(
-                    active_mode,
-                    Some(
-                        bridge::Mode::ChatToMessages
-                            | bridge::Mode::ResponsesToMessages
-                            | bridge::Mode::GeminiToMessages
-                    )
-                ))
-        {
-            sse::Mode::Messages
-        } else if status.is_success()
-            && ((active_mode.is_none() && original_route == "/v1/chat/completions")
-                || matches!(
-                    active_mode,
-                    Some(bridge::Mode::MessagesToChat | bridge::Mode::GeminiToChat)
-                ))
-        {
-            sse::Mode::ChatCompletions
-        } else {
-            sse::Mode::Default
-        };
-        let events = sse::validated(upstream.bytes_stream(), sse_mode, report_error);
-        let vault = restore_privacy.then(|| Arc::clone(&state.privacy));
-        macro_rules! finish_sse {
-            ($stream:expr) => {
-                if let Some(v) = vault {
-                    response_stream(privacy::restore_sse_stream($stream, v), report)
-                } else {
-                    response_stream($stream, report)
+                if let Some(mode) = active_mode {
+                    return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
                 }
-            };
-        }
-        match active_mode {
-            Some(bridge::Mode::MessagesToChat) => finish_sse!(bridge::stream(events)),
-            Some(bridge::Mode::MessagesToResponses) => {
-                finish_sse!(bridge::messages_from_responses_stream(events))
-            }
-            Some(bridge::Mode::ChatToMessages) => {
-                finish_sse!(bridge::chat_stream(events, active_include_usage))
-            }
-            Some(bridge::Mode::ResponsesToMessages) => {
-                finish_sse!(bridge::responses_stream(events))
-            }
-            Some(bridge::Mode::GeminiToMessages) => {
-                finish_sse!(gemini::from_anthropic_stream(events))
-            }
-            Some(bridge::Mode::GeminiToChat) => {
-                finish_sse!(gemini::from_openai_chat_stream(events))
-            }
-            None => finish_sse!(events),
-        }
-    } else if let Some(mode) = active_mode {
-        let translated = match mode {
-            bridge::Mode::MessagesToChat => bridge::json_body(upstream).await,
-            bridge::Mode::MessagesToResponses => {
-                bridge::messages_from_responses_json_body(upstream).await
-            }
-            bridge::Mode::ChatToMessages => bridge::chat_json_body(upstream).await,
-            bridge::Mode::ResponsesToMessages => bridge::responses_json_body(upstream).await,
-            bridge::Mode::GeminiToMessages => gemini::from_anthropic_json(upstream).await,
-            bridge::Mode::GeminiToChat => gemini::from_openai_chat_json(upstream).await,
-        };
-        let Some(bytes) = translated else {
-            log(
-                original_route,
-                StatusCode::BAD_GATEWAY,
-                estimate,
-                attempts,
-                Some("invalid_bridge_json"),
-            );
-            return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
-        };
-        let bytes = if restore_privacy {
-            state.privacy.restore_json_bytes(&bytes)
-        } else {
-            bytes
-        };
-        response_stream(
-            futures_util::stream::iter([Ok::<_, std::io::Error>(usage::Chunk::from(bytes))]),
-            report,
-        )
-    } else if restore_privacy && inspect_json {
-        headers.remove(header::CONTENT_LENGTH);
-        match privacy::restore_json_response(upstream, Arc::clone(&state.privacy)).await {
-            Ok(bytes) => response_stream(
-                futures_util::stream::iter([Ok::<_, std::io::Error>(usage::Chunk::from(bytes))]),
-                report,
-            ),
-            Err(_) => {
-                report_error("upstream_body_error");
                 return failure(
                     StatusCode::BAD_GATEWAY,
-                    "upstream_request_failed",
-                    attempts.into(),
-                    attempts.into(),
-                    "attempts",
+                    "unsupported_sse_encoding",
+                    0,
+                    0,
+                    "bytes",
                 );
             }
-        }
-    } else {
-        response_stream(
-            upstream.bytes_stream().map(move |result| {
-                if result.is_err() {
-                    report_error("upstream_body_error");
+            let codex_sse_to_json =
+                active_codex_collect_sse && status == StatusCode::OK && is_sse && identity;
+            if let Some(mode) = active_mode
+                && (status != StatusCode::OK
+                    || !identity
+                    || (!codex_sse_to_json && active_streaming != is_sse))
+            {
+                let code = if status.is_client_error() || status.is_server_error() {
+                    status
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
+                state.usage_ledger.record_completion(
+                    &ledger_ctx,
+                    code.as_u16(),
+                    true,
+                    0,
+                    header_tokens.input(),
+                    header_tokens.output(),
+                );
+                log(
+                    route,
+                    code,
+                    estimate,
+                    attempts,
+                    Some("bridge_upstream_error"),
+                );
+                let mut err_resp = bridge::mode_error(mode, code);
+                if code == StatusCode::TOO_MANY_REQUESTS {
+                    if let Some(secs) = retry_after_override
+                        && let Ok(val) = secs.to_string().parse()
+                    {
+                        err_resp.headers_mut().insert(header::RETRY_AFTER, val);
+                    } else if let Some(ra) = upstream.headers().get(header::RETRY_AFTER) {
+                        err_resp
+                            .headers_mut()
+                            .insert(header::RETRY_AFTER, ra.clone());
+                    }
                 }
-                result.map(usage::Chunk::from)
-            }),
-            report,
-        )
+                return err_resp;
+            }
+            let no_body = parts.method == Method::HEAD
+                || matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
+            if codex_sse_to_json && !no_body {
+                let Some(collected) = oauth::collect_responses_sse_to_json(upstream).await else {
+                    return record_upstream_body_failure(
+                        &state,
+                        &parts.method,
+                        original_route,
+                        estimate,
+                        attempts,
+                        req_started,
+                        task_id_str,
+                        ticket,
+                        ledger_ctx,
+                        active_mode,
+                        "invalid_responses_sse",
+                        did_failover,
+                        redacted_count,
+                        did_oauth_refresh,
+                        &failover_diag_headers,
+                    );
+                };
+                let parsed_collected: Option<Value> = serde_json::from_slice(&collected).ok();
+                let upstream_tokens = parsed_collected
+                    .as_ref()
+                    .map(usage::Tokens::from_json)
+                    .unwrap_or_default();
+                let bytes: Bytes = if active_mode == Some(bridge::Mode::MessagesToResponses) {
+                    let Some(translated) = bridge::messages_from_responses_json_bytes(&collected)
+                    else {
+                        return record_upstream_body_failure(
+                            &state,
+                            &parts.method,
+                            original_route,
+                            estimate,
+                            attempts,
+                            req_started,
+                            task_id_str,
+                            ticket,
+                            ledger_ctx,
+                            active_mode,
+                            "invalid_bridge_json",
+                            did_failover,
+                            redacted_count,
+                            did_oauth_refresh,
+                            &failover_diag_headers,
+                        );
+                    };
+                    translated
+                } else {
+                    Bytes::from(collected)
+                };
+                let bytes = if restore_privacy {
+                    state.privacy.restore_json_bytes(&bytes)
+                } else {
+                    bytes
+                };
+                let mut headers = HeaderMap::new();
+                headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                headers.insert(header::CONTENT_LENGTH, bytes.len().into());
+                let ttfb_ms = req_started.elapsed().as_secs_f64() * 1000.0;
+                ledger_ctx.ttfb_ms = Some((ttfb_ms * 1000.0).round() / 1000.0);
+                let mut trace_flags = Vec::new();
+                if did_failover {
+                    trace_flags.push("failover".to_owned());
+                }
+                if redacted_count > 0 {
+                    trace_flags.push("redacted".to_owned());
+                }
+                if did_oauth_refresh {
+                    trace_flags.push("oauth_refresh".to_owned());
+                }
+                let trace_seq = state.requests.push_trace(
+                    status::TraceStart {
+                        method: parts.method.as_str().to_owned(),
+                        path: public_path(route).to_owned(),
+                        client: ledger_ctx.client.clone(),
+                        agent: ledger_ctx.agent.clone(),
+                        request_model: ledger_ctx.request_model.clone(),
+                        provider: Some(ledger_ctx.provider.clone()),
+                        routed_model: ledger_ctx.model.clone(),
+                        account: ledger_ctx.account.clone(),
+                        group: ledger_ctx.group.clone(),
+                        status: status.as_u16(),
+                        ttfb_ms,
+                        reason: None,
+                        task: task_id_str.clone(),
+                        flags: trace_flags,
+                    },
+                    false,
+                );
+                let mut report = usage::Report::new(
+                    route,
+                    status,
+                    ticket.map(|ticket| (Arc::clone(&state.tasks), ticket)),
+                    Some(bytes.len() as u64),
+                    false,
+                )
+                .with_started(req_started)
+                .with_trace(Arc::clone(&state.requests), trace_seq)
+                .with_usage_ledger(
+                    Arc::clone(&state.usage_ledger),
+                    ledger_ctx,
+                    header_tokens,
+                );
+                if let Some(turn) = pending_responses_turn {
+                    report = report.with_session_capture(Arc::clone(&state.sessions), turn);
+                }
+                let completed_response = parsed_collected
+                    .filter(|v| v.get("object").and_then(Value::as_str) == Some("response"));
+                let body = response_stream(
+                    futures_util::stream::iter([Ok::<_, std::io::Error>(usage::Chunk {
+                        bytes,
+                        tokens: upstream_tokens,
+                        completed_response,
+                        parsed: None,
+                    })]),
+                    report,
+                );
+                (status, headers, body)
+            } else {
+                let translating = active_mode.is_some();
+                let mut headers = if translating {
+                    let mut h = HeaderMap::new();
+                    h.insert(
+                        header::CONTENT_TYPE,
+                        if is_sse {
+                            "text/event-stream"
+                        } else {
+                            "application/json"
+                        }
+                        .parse()
+                        .unwrap(),
+                    );
+                    h
+                } else {
+                    end_to_end(upstream.headers())
+                };
+                if status == StatusCode::TOO_MANY_REQUESTS
+                    && let Some(secs) = retry_after_override
+                    && let Ok(val) = secs.to_string().parse()
+                {
+                    headers.insert(header::RETRY_AFTER, val);
+                }
+                let inspect_json = !no_body && identity && is_json_media_type(&media_type);
+                let expected_bytes = if no_body {
+                    Some(0)
+                } else if is_sse || translating {
+                    None
+                } else {
+                    upstream.content_length()
+                };
+                let ttfb_ms = req_started.elapsed().as_secs_f64() * 1000.0;
+                ledger_ctx.ttfb_ms = Some((ttfb_ms * 1000.0).round() / 1000.0);
+                let mut trace_flags = Vec::new();
+                if did_failover {
+                    trace_flags.push("failover".to_owned());
+                }
+                if redacted_count > 0 {
+                    trace_flags.push("redacted".to_owned());
+                }
+                if did_oauth_refresh {
+                    trace_flags.push("oauth_refresh".to_owned());
+                }
+                let trace_seq = state.requests.push_trace(
+                    status::TraceStart {
+                        method: parts.method.as_str().to_owned(),
+                        path: public_path(route).to_owned(),
+                        client: ledger_ctx.client.clone(),
+                        agent: ledger_ctx.agent.clone(),
+                        request_model: ledger_ctx.request_model.clone(),
+                        provider: Some(ledger_ctx.provider.clone()),
+                        routed_model: ledger_ctx.model.clone(),
+                        account: ledger_ctx.account.clone(),
+                        group: ledger_ctx.group.clone(),
+                        status: status.as_u16(),
+                        ttfb_ms,
+                        reason: None,
+                        task: task_id_str.clone(),
+                        flags: trace_flags,
+                    },
+                    false,
+                );
+                let mut report = usage::Report::new(
+                    route,
+                    status,
+                    ticket.map(|ticket| (Arc::clone(&state.tasks), ticket)),
+                    expected_bytes,
+                    inspect_json,
+                )
+                .with_started(req_started)
+                .with_trace(Arc::clone(&state.requests), trace_seq)
+                .with_usage_ledger(
+                    Arc::clone(&state.usage_ledger),
+                    ledger_ctx,
+                    header_tokens,
+                );
+                if let Some(turn) = pending_responses_turn {
+                    report = report.with_session_capture(Arc::clone(&state.sessions), turn);
+                }
+                let report_error =
+                    move |reason| log(&route_owned, status, estimate, attempts, Some(reason));
+                let body = if is_sse && !no_body {
+                    // Invalid SSE terminates the response body after the original status and headers.
+                    headers.remove(header::CONTENT_LENGTH);
+                    if !headers.contains_key(header::CONTENT_TYPE) {
+                        headers.insert(header::CONTENT_TYPE, "text/event-stream".parse().unwrap());
+                    }
+                    let sse_mode = if (active_mode.is_none()
+                        && (original_route == "/v1/responses"
+                            || original_route.starts_with("/v1/responses/")))
+                        || active_mode == Some(bridge::Mode::MessagesToResponses)
+                    {
+                        sse::Mode::Responses
+                    } else if status.is_success()
+                        && ((active_mode.is_none() && original_route == "/v1/messages")
+                            || matches!(
+                                active_mode,
+                                Some(
+                                    bridge::Mode::ChatToMessages
+                                        | bridge::Mode::ResponsesToMessages
+                                        | bridge::Mode::GeminiToMessages
+                                )
+                            ))
+                    {
+                        sse::Mode::Messages
+                    } else if status.is_success()
+                        && ((active_mode.is_none() && original_route == "/v1/chat/completions")
+                            || matches!(
+                                active_mode,
+                                Some(bridge::Mode::MessagesToChat | bridge::Mode::GeminiToChat)
+                            ))
+                    {
+                        sse::Mode::ChatCompletions
+                    } else {
+                        sse::Mode::Default
+                    };
+                    let events = sse::validated(upstream.bytes_stream(), sse_mode, report_error);
+                    let vault = restore_privacy.then(|| Arc::clone(&state.privacy));
+                    macro_rules! finish_sse {
+                        ($stream:expr) => {
+                            if let Some(v) = vault {
+                                response_stream(privacy::restore_sse_stream($stream, v), report)
+                            } else {
+                                response_stream($stream, report)
+                            }
+                        };
+                    }
+                    match active_mode {
+                        Some(bridge::Mode::MessagesToChat) => finish_sse!(bridge::stream(events)),
+                        Some(bridge::Mode::MessagesToResponses) => {
+                            finish_sse!(bridge::messages_from_responses_stream(events))
+                        }
+                        Some(bridge::Mode::ChatToMessages) => {
+                            finish_sse!(bridge::chat_stream(events, active_include_usage))
+                        }
+                        Some(bridge::Mode::ResponsesToMessages) => {
+                            finish_sse!(bridge::responses_stream(events))
+                        }
+                        Some(bridge::Mode::GeminiToMessages) => {
+                            finish_sse!(gemini::from_anthropic_stream(events))
+                        }
+                        Some(bridge::Mode::GeminiToChat) => {
+                            finish_sse!(gemini::from_openai_chat_stream(events))
+                        }
+                        None => finish_sse!(events),
+                    }
+                } else {
+                    response_stream(
+                        upstream.bytes_stream().map(move |result| {
+                            if result.is_err() {
+                                report_error("upstream_body_error");
+                            }
+                            result.map(usage::Chunk::from)
+                        }),
+                        report,
+                    )
+                };
+                (status, headers, body)
+            }
+        }
     };
     log(original_route, status, estimate, attempts, None);
     for name in ["x-magpie-task-requests", "x-magpie-task-input-bytes"] {
