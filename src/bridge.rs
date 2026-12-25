@@ -21,7 +21,16 @@ pub fn error(status: StatusCode) -> Response {
         400..=499 => "invalid_request_error",
         _ => "api_error",
     };
-    (status,Json(json!({"type":"error","error":{"type":kind,"message":format!("Messages bridge rejected request or upstream response ({status})")}}))).into_response()
+    let msg = if status == StatusCode::GATEWAY_TIMEOUT {
+        "Magpie-Rust: upstream did not send response headers before the gateway timeout (504 Gateway Timeout). Request was not replayed to avoid duplicate billing; retry or raise --upstream-timeout-secs.".to_owned()
+    } else {
+        format!("Messages bridge rejected request or upstream response ({status})")
+    };
+    (
+        status,
+        Json(json!({"type":"error","error":{"type":kind,"message":msg}})),
+    )
+        .into_response()
 }
 
 pub fn chat_error(status: StatusCode) -> Response {
@@ -32,7 +41,16 @@ pub fn chat_error(status: StatusCode) -> Response {
         400..=499 => "invalid_request_error",
         _ => "server_error",
     };
-    (status,Json(json!({"error":{"message":format!("Chat bridge rejected request or upstream response ({status})"),"type":kind,"code":kind}}))).into_response()
+    let msg = if status == StatusCode::GATEWAY_TIMEOUT {
+        "Magpie-Rust: upstream did not send response headers before the gateway timeout (504 Gateway Timeout). Request was not replayed to avoid duplicate billing; retry or raise --upstream-timeout-secs.".to_owned()
+    } else {
+        format!("Chat bridge rejected request or upstream response ({status})")
+    };
+    (
+        status,
+        Json(json!({"error":{"message":msg,"type":kind,"code":kind}})),
+    )
+        .into_response()
 }
 
 pub fn responses_error(status: StatusCode) -> Response {
@@ -43,7 +61,16 @@ pub fn responses_error(status: StatusCode) -> Response {
         400..=499 => "invalid_request_error",
         _ => "server_error",
     };
-    (status,Json(json!({"error":{"message":format!("Responses bridge rejected request or upstream response ({status})"),"type":kind,"code":kind}}))).into_response()
+    let msg = if status == StatusCode::GATEWAY_TIMEOUT {
+        "Magpie-Rust: upstream did not send response headers before the gateway timeout (504 Gateway Timeout). Request was not replayed to avoid duplicate billing; retry or raise --upstream-timeout-secs.".to_owned()
+    } else {
+        format!("Responses bridge rejected request or upstream response ({status})")
+    };
+    (
+        status,
+        Json(json!({"error":{"message":msg,"type":kind,"code":kind}})),
+    )
+        .into_response()
 }
 
 pub fn responses_reject(reason: &'static str, detail: &'static str) -> Response {

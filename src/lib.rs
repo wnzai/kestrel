@@ -250,6 +250,9 @@ struct Config {
     /// Retries after an upstream connection failure. HTTP errors are never retried.
     #[arg(long, env = "MAGPIE_RUST_RETRIES", default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=9))]
     retries: u32,
+    /// Seconds to wait for upstream response headers before returning 504 Gateway Timeout.
+    #[arg(long, env = "MAGPIE_RUST_UPSTREAM_TIMEOUT_SECS", default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=3_600))]
+    upstream_timeout_secs: u64,
     /// Independent API key used only when forwarding to an Anthropic upstream.
     #[arg(long, env = "MAGPIE_RUST_ANTHROPIC_API_KEY", hide_env_values = true)]
     anthropic_api_key: Option<String>,
@@ -763,6 +766,9 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
         "upstream_connect_failed" => format!(
             "could not connect to the upstream after {estimate} attempt(s). Check --upstream or run `magpie-rust doctor` to verify reachability."
         ),
+        "header_timeout" => format!(
+            "upstream did not send response headers within {limit}s (504 Gateway Timeout). Request was not replayed to avoid duplicate billing; retry or raise --upstream-timeout-secs (MAGPIE_RUST_UPSTREAM_TIMEOUT_SECS)."
+        ),
         "upstream_request_failed" => "the upstream request failed before a response arrived. Run `magpie-rust doctor` to check upstream status and URLs.".to_owned(),
         "request_body_error" => "the request body could not be read. Retry the request or check `magpie-rust status`.".to_owned(),
         "invalid_task_id" => "X-Magpie-Task-Id must be sent once, as 1-64 characters of A-Z, a-z, 0-9, '.', '_' or '-'.".to_owned(),
@@ -780,7 +786,7 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
 
 /// Builds a rejection that Anthropic and OpenAI SDK clients both display.
 fn failure(status: StatusCode, reason: &str, estimate: u64, limit: u64, unit: &str) -> Response {
-    let error_type = if status == StatusCode::BAD_GATEWAY {
+    let error_type = if status.is_server_error() {
         "api_error"
     } else if status == StatusCode::UNAUTHORIZED {
         "authentication_error"
@@ -817,6 +823,7 @@ fn static_reason(reason: &str) -> &'static str {
         "duplicate_tracker_capacity",
         "task_tracker_capacity",
         "upstream_connect_failed",
+        "header_timeout",
         "upstream_request_failed",
         "request_body_error",
         "invalid_task_id",
@@ -2040,7 +2047,9 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     .headers(cand.headers.clone())
                     .body(cand.body.clone())
                     .send();
-                let sent = match tokio::time::timeout(Duration::from_secs(120), req).await {
+                let timeout_secs = state.config.upstream_timeout_secs;
+                let sent = match tokio::time::timeout(Duration::from_secs(timeout_secs), req).await
+                {
                     Ok(result) => result,
                     Err(_) => {
                         if let Some(next_cand) = next.filter(|_| allow_5xx_replay) {
@@ -2077,10 +2086,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         }
                         return failure(
                             StatusCode::GATEWAY_TIMEOUT,
-                            "upstream_request_failed",
-                            attempts.into(),
-                            attempts.into(),
-                            "attempts",
+                            "header_timeout",
+                            timeout_secs,
+                            timeout_secs,
+                            "seconds",
                         );
                     }
                 };
@@ -2481,59 +2490,61 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     .headers(req_headers.clone())
                     .body(req_body.clone())
                     .send();
-                let sent = match tokio::time::timeout(Duration::from_secs(120), request).await {
-                    Ok(result) => result,
-                    Err(_) => {
-                        if let Some(next) = next.filter(|_| replay) {
-                            let ctx = ledger::RecordContext {
-                                provider: target.origin().ascii_serialization(),
-                                group: None,
-                                agent: resolved_agent.clone(),
-                                caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
-                                model: request_model.clone(),
-                                route: public_path(route).to_owned(),
-                                input_bytes: estimate,
-                                price: None,
-                            };
-                            state.usage_ledger.record_failover(&ctx, 504);
-                            state
-                                .history
-                                .lock()
-                                .unwrap()
-                                .change(target, next, "header_timeout");
-                            if index + 1 < targets.len() {
-                                index += 1;
-                            } else if let Some(plan) = cross_plan.as_ref() {
-                                used_cross = true;
-                                active_mode = Some(plan.mode);
-                                active_streaming = plan.streaming;
-                                active_include_usage = plan.include_usage;
-                                req_path = plan.path;
-                                req_body = plan.body.clone();
-                                req_headers = plan.headers.clone();
+                let timeout_secs = state.config.upstream_timeout_secs;
+                let sent =
+                    match tokio::time::timeout(Duration::from_secs(timeout_secs), request).await {
+                        Ok(result) => result,
+                        Err(_) => {
+                            if let Some(next) = next.filter(|_| replay) {
+                                let ctx = ledger::RecordContext {
+                                    provider: target.origin().ascii_serialization(),
+                                    group: None,
+                                    agent: resolved_agent.clone(),
+                                    caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+                                    model: request_model.clone(),
+                                    route: public_path(route).to_owned(),
+                                    input_bytes: estimate,
+                                    price: None,
+                                };
+                                state.usage_ledger.record_failover(&ctx, 504);
+                                state.history.lock().unwrap().change(
+                                    target,
+                                    next,
+                                    "header_timeout",
+                                );
+                                if index + 1 < targets.len() {
+                                    index += 1;
+                                } else if let Some(plan) = cross_plan.as_ref() {
+                                    used_cross = true;
+                                    active_mode = Some(plan.mode);
+                                    active_streaming = plan.streaming;
+                                    active_include_usage = plan.include_usage;
+                                    req_path = plan.path;
+                                    req_body = plan.body.clone();
+                                    req_headers = plan.headers.clone();
+                                }
+                                local_attempts = 0;
+                                continue;
                             }
-                            local_attempts = 0;
-                            continue;
+                            log(
+                                route,
+                                StatusCode::GATEWAY_TIMEOUT,
+                                estimate,
+                                attempts,
+                                Some("header_timeout"),
+                            );
+                            if let Some(mode) = active_mode {
+                                return bridge::mode_error(mode, StatusCode::GATEWAY_TIMEOUT);
+                            }
+                            return failure(
+                                StatusCode::GATEWAY_TIMEOUT,
+                                "header_timeout",
+                                timeout_secs,
+                                timeout_secs,
+                                "seconds",
+                            );
                         }
-                        log(
-                            route,
-                            StatusCode::GATEWAY_TIMEOUT,
-                            estimate,
-                            attempts,
-                            Some("header_timeout"),
-                        );
-                        if let Some(mode) = active_mode {
-                            return bridge::mode_error(mode, StatusCode::GATEWAY_TIMEOUT);
-                        }
-                        return failure(
-                            StatusCode::GATEWAY_TIMEOUT,
-                            "upstream_request_failed",
-                            attempts.into(),
-                            attempts.into(),
-                            "attempts",
-                        );
-                    }
-                };
+                    };
                 match sent {
                     Ok(response) => {
                         let status_code = response.status().as_u16();
@@ -2784,6 +2795,18 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             || active_mode == Some(bridge::Mode::MessagesToResponses)
         {
             sse::Mode::Responses
+        } else if status.is_success()
+            && ((active_mode.is_none() && original_route == "/v1/messages")
+                || matches!(
+                    active_mode,
+                    Some(
+                        bridge::Mode::ChatToMessages
+                            | bridge::Mode::ResponsesToMessages
+                            | bridge::Mode::GeminiToMessages
+                    )
+                ))
+        {
+            sse::Mode::Messages
         } else {
             sse::Mode::Default
         };
