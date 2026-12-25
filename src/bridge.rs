@@ -1,7 +1,28 @@
 //! Explicit Messages <-> Chat and Messages <-> Responses adapters. Unknown semantics fail closed.
 use crate::{sessions::SessionStore, usage::Chunk, *};
 use serde_json::Value as V;
-use std::io;
+use std::{borrow::Cow, fmt::Write as _, io};
+
+fn extract_sse_data(raw: &[u8]) -> Option<Cow<'_, str>> {
+    let s = std::str::from_utf8(raw)
+        .ok()?
+        .trim_start_matches('\u{feff}');
+    let mut data: Option<Cow<'_, str>> = None;
+    for line in s.split(['\r', '\n']) {
+        if let Some(value) = line.strip_prefix("data:") {
+            let trimmed = value.strip_prefix(' ').unwrap_or(value);
+            match &mut data {
+                None => data = Some(Cow::Borrowed(trimmed)),
+                Some(existing) => {
+                    let buf = existing.to_mut();
+                    buf.push('\n');
+                    buf.push_str(trimmed);
+                }
+            }
+        }
+    }
+    Some(data.unwrap_or(Cow::Borrowed("")))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -1149,10 +1170,11 @@ struct Events {
     done: bool,
 }
 fn emit(out: &mut String, v: V) {
-    out.push_str(&format!(
+    let _ = write!(
+        out,
         "event: {}\ndata: {v}\n\n",
         v["type"].as_str().unwrap_or_default()
-    ));
+    );
 }
 impl Events {
     fn text_block_index(&self) -> usize {
@@ -1176,20 +1198,19 @@ impl Events {
             self.text_closed = true;
         }
     }
+    fn push_chunk(&mut self, chunk: &mut Chunk) -> Option<String> {
+        if let Some(v) = chunk.parsed.take() {
+            return self.push_value(v);
+        }
+        self.push(&chunk.bytes)
+    }
     fn push(&mut self, raw: &[u8]) -> Option<String> {
-        let s = std::str::from_utf8(raw)
-            .ok()?
-            .trim_start_matches('\u{feff}');
-        let data = s
-            .split(['\r', '\n'])
-            .filter_map(|l| l.strip_prefix("data:"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut out = String::new();
+        let data = extract_sse_data(raw)?;
         if data.is_empty() {
-            return Some(out);
+            return Some(String::new());
         }
         if data.trim() == "[DONE]" {
+            let mut out = String::new();
             let mut d = json!({"type":"message_delta","delta":{"stop_reason":self.stop?,"stop_sequence":null}});
             if let Some(u) = self.counts.take() {
                 d["usage"] = u;
@@ -1200,6 +1221,10 @@ impl Events {
             return Some(out);
         }
         let v: V = serde_json::from_str(&data).ok()?;
+        self.push_value(v)
+    }
+    fn push_value(&mut self, v: V) -> Option<String> {
+        let mut out = String::new();
         if v.get("error").is_some() {
             return None;
         }
@@ -1348,7 +1373,7 @@ pub fn stream(
         pin_mut!(input);
         let mut state = Events::default();
         while let Some(Ok(mut chunk)) = input.next().await {
-            let Some(out) = state.push(&chunk.bytes) else { break };
+            let Some(out) = state.push_chunk(&mut chunk) else { break };
             chunk.bytes = out.into();
             yield Ok(chunk);
             if state.done { return }
@@ -1871,23 +1896,24 @@ struct MessagesFromResponsesEvents {
 }
 
 impl MessagesFromResponsesEvents {
+    fn push_chunk(&mut self, chunk: &mut Chunk) -> Option<String> {
+        if let Some(v) = chunk.parsed.take() {
+            return self.push_value(v);
+        }
+        self.push(&chunk.bytes)
+    }
+
     fn push(&mut self, raw: &[u8]) -> Option<String> {
-        let s = std::str::from_utf8(raw)
-            .ok()?
-            .trim_start_matches('\u{feff}');
-        let data = s
-            .split(['\r', '\n'])
-            .filter_map(|l| {
-                l.strip_prefix("data:")
-                    .map(|v| v.strip_prefix(' ').unwrap_or(v))
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut out = String::new();
+        let data = extract_sse_data(raw)?;
         if data.is_empty() {
-            return Some(out);
+            return Some(String::new());
         }
         let v: V = serde_json::from_str(&data).ok()?;
+        self.push_value(v)
+    }
+
+    fn push_value(&mut self, v: V) -> Option<String> {
+        let mut out = String::new();
         let kind = v["type"].as_str()?;
         match kind {
             "error" | "response.failed" | "response.cancelled" => None,
@@ -2203,7 +2229,7 @@ pub fn messages_from_responses_stream(
         pin_mut!(input);
         let mut state = MessagesFromResponsesEvents::default();
         while let Some(Ok(mut chunk)) = input.next().await {
-            let Some(out) = state.push(&chunk.bytes) else { break };
+            let Some(out) = state.push_chunk(&mut chunk) else { break };
             chunk.bytes = out.into();
             yield Ok(chunk);
             if state.done { return }
@@ -2889,26 +2915,27 @@ impl ChatEvents {
                 "finish_reason": finish_reason,
             }]
         });
-        out.push_str(&format!("data: {v}\n\n"));
+        let _ = write!(out, "data: {v}\n\n");
+    }
+
+    fn push_chunk(&mut self, chunk: &mut Chunk) -> Option<String> {
+        if let Some(v) = chunk.parsed.take() {
+            return self.push_value(v);
+        }
+        self.push(&chunk.bytes)
     }
 
     fn push(&mut self, raw: &[u8]) -> Option<String> {
-        let s = std::str::from_utf8(raw)
-            .ok()?
-            .trim_start_matches('\u{feff}');
-        let data = s
-            .split(['\r', '\n'])
-            .filter_map(|l| {
-                l.strip_prefix("data:")
-                    .map(|v| v.strip_prefix(' ').unwrap_or(v))
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut out = String::new();
+        let data = extract_sse_data(raw)?;
         if data.is_empty() {
-            return Some(out);
+            return Some(String::new());
         }
         let v: V = serde_json::from_str(&data).ok()?;
+        self.push_value(v)
+    }
+
+    fn push_value(&mut self, v: V) -> Option<String> {
+        let mut out = String::new();
         let kind = v["type"].as_str()?;
         match kind {
             "ping" => Some(out),
@@ -3195,7 +3222,7 @@ pub fn chat_stream(
         pin_mut!(input);
         let mut state = ChatEvents::new(include_usage);
         while let Some(Ok(mut chunk)) = input.next().await {
-            let Some(out) = state.push(&chunk.bytes) else { break };
+            let Some(out) = state.push_chunk(&mut chunk) else { break };
             chunk.bytes = out.into();
             yield Ok(chunk);
             if state.done { return }
@@ -4090,26 +4117,27 @@ impl ResponsesEvents {
             obj.insert("sequence_number".into(), json!(self.seq));
         }
         self.seq += 1;
-        out.push_str(&format!("event: {event}\ndata: {payload}\n\n"));
+        let _ = write!(out, "event: {event}\ndata: {payload}\n\n");
+    }
+
+    fn push_chunk(&mut self, chunk: &mut Chunk) -> Option<String> {
+        if let Some(v) = chunk.parsed.take() {
+            return self.push_value(v);
+        }
+        self.push(&chunk.bytes)
     }
 
     fn push(&mut self, raw: &[u8]) -> Option<String> {
-        let s = std::str::from_utf8(raw)
-            .ok()?
-            .trim_start_matches('\u{feff}');
-        let data = s
-            .split(['\r', '\n'])
-            .filter_map(|l| {
-                l.strip_prefix("data:")
-                    .map(|v| v.strip_prefix(' ').unwrap_or(v))
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut out = String::new();
+        let data = extract_sse_data(raw)?;
         if data.is_empty() {
-            return Some(out);
+            return Some(String::new());
         }
         let v: V = serde_json::from_str(&data).ok()?;
+        self.push_value(v)
+    }
+
+    fn push_value(&mut self, v: V) -> Option<String> {
+        let mut out = String::new();
         let kind = v["type"].as_str()?;
         match kind {
             "ping" => Some(out),
@@ -4837,7 +4865,7 @@ pub fn responses_stream(
         pin_mut!(input);
         let mut state = ResponsesEvents::default();
         while let Some(Ok(mut chunk)) = input.next().await {
-            let Some(out) = state.push(&chunk.bytes) else { break };
+            let Some(out) = state.push_chunk(&mut chunk) else { break };
             chunk.bytes = out.into();
             if let Some(resp) = state.completed_response.take() {
                 chunk.completed_response = Some(resp);

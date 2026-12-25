@@ -113,6 +113,7 @@ pub struct Chunk {
     pub bytes: Bytes,
     pub tokens: Tokens,
     pub completed_response: Option<Value>,
+    pub parsed: Option<Value>,
 }
 
 impl From<Bytes> for Chunk {
@@ -121,6 +122,7 @@ impl From<Bytes> for Chunk {
             bytes,
             tokens: Tokens::default(),
             completed_response: None,
+            parsed: None,
         }
     }
 }

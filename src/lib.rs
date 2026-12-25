@@ -1908,7 +1908,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         if let Some(spec) = target_spec {
             match state
                 .registry
-                .resolve_with_usage(&spec, Some(&state.usage_ledger))
+                .resolve_in_registry(&reg_snap, &spec, Some(&state.usage_ledger))
             {
                 Err(reason) => {
                     log(route, REJECTED, estimate, 0, Some(reason));
