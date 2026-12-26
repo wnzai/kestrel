@@ -1,10 +1,37 @@
 import concurrent.futures
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 import companion as c
 
 
 class Security(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires Unix symlinks and modes")
+    def test_gate_links_and_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = c.Path(tmp)
+            gate = root / "magpie-rust.gate"
+            target = root / "中文 路径" / "gate"
+            target.parent.mkdir()
+            target.write_text("active 1\n")
+            target.chmod(0o640)
+            (root / "alias").symlink_to("中文 路径/gate")
+            gate.symlink_to("alias")
+            self.assertEqual(c.change_gate(root, "/trip"), "open")
+            self.assertEqual(target.read_text(), "open 2\n")
+            self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(gate.readlink(), c.Path("alias"))
+            self.assertTrue((root / "alias").is_symlink())
+            target.chmod(0o444)
+            with self.assertRaisesRegex(PermissionError, "read-only"):
+                c.change_gate(root, "/resume")
+            self.assertEqual(target.read_text(), "open 2\n")
+            target.unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "dangling symlink"):
+                c.change_gate(root, "/resume")
+            self.assertTrue(gate.is_symlink())
+
     def test_local_only(self):
         for bad in ["0.0.0.0", "8.8.8.8", "169.254.1.1", "::"]:
             with self.assertRaises(ValueError):

@@ -5,12 +5,10 @@ use clap::{Args, Parser};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
-    io::{self, Write},
+    env, fs, io,
     net::SocketAddr,
     path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
 
 #[derive(Args)]
 pub struct Client {
@@ -42,60 +40,6 @@ fn read_mode(_path: &Path) -> io::Result<Option<u32>> {
 
 fn sidecar_mode(orig_mode: Option<u32>) -> Option<u32> {
     orig_mode.map(|m| m & 0o600)
-}
-
-struct ResolvedClientPath {
-    write_path: PathBuf,
-    is_symlink: bool,
-    exists: bool,
-}
-
-fn resolve_client_path(path: &Path) -> io::Result<ResolvedClientPath> {
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() => Ok(ResolvedClientPath {
-            write_path: path.to_path_buf(),
-            is_symlink: false,
-            exists: true,
-        }),
-        Ok(meta) if meta.file_type().is_symlink() => match fs::metadata(path) {
-            Ok(target_meta) if target_meta.is_file() => {
-                let canonical = fs::canonicalize(path)?;
-                Ok(ResolvedClientPath {
-                    write_path: canonical,
-                    is_symlink: true,
-                    exists: true,
-                })
-            }
-            Ok(_) => Err(io::Error::other(format!(
-                "symlink {} points to a non-file",
-                path.display()
-            ))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let target_desc = fs::read_link(path)
-                    .map(|t| format!(" -> {}", t.display()))
-                    .unwrap_or_default();
-                Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!(
-                        "dangling symlink {}{} (target does not exist)",
-                        path.display(),
-                        target_desc
-                    ),
-                ))
-            }
-            Err(e) => Err(io::Error::new(
-                e.kind(),
-                format!("cannot resolve symlink {}: {e}", path.display()),
-            )),
-        },
-        Ok(_) => Err(io::Error::other("refusing a non-file")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ResolvedClientPath {
-            write_path: path.to_path_buf(),
-            is_symlink: false,
-            exists: false,
-        }),
-        Err(e) => Err(e),
-    }
 }
 
 fn normalize_for_lock(path: &Path) -> PathBuf {
@@ -160,39 +104,21 @@ fn lock_client_path(home: Option<&Path>, client_path: &Path) -> io::Result<Clien
 }
 
 fn write_with_mode(path: &Path, data: &[u8], new: bool, mode: Option<u32>) -> io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| crate::paths::strip_temp_path(&e))?;
-    tmp.write_all(data)?;
-    #[cfg(unix)]
-    if let Some(bits) = mode {
-        use std::os::unix::fs::PermissionsExt;
-        tmp.as_file()
-            .set_permissions(fs::Permissions::from_mode(bits & 0o777))?;
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
-    tmp.as_file().sync_all()?;
-    if new {
-        tmp.persist_noclobber(path)
-            .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
-    } else {
-        tmp.persist(path)
-            .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
-    }
-    Ok(())
+    crate::paths::write_atomic(path, data, new, mode)
 }
 
 pub fn write(path: &Path, data: &[u8], new: bool) -> io::Result<()> {
     write_with_mode(path, data, new, None)
 }
 fn read(p: &Path) -> io::Result<Option<Vec<u8>>> {
-    match p.symlink_metadata() {
-        Ok(meta) if meta.is_file() => fs::read(p).map(Some),
-        Ok(_) => Err(io::Error::other("refusing a symlink or non-file")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+    let resolved = crate::paths::resolve_file(p)?;
+    if resolved.is_symlink {
+        return Err(io::Error::other(format!(
+            "refusing symlink to client backup or marker: {}",
+            p.display()
+        )));
     }
+    resolved.exists.then(|| fs::read(p)).transpose()
 }
 
 fn apply_line_endings(text: String, crlf: bool) -> String {
@@ -515,7 +441,7 @@ impl File {
         let meta = read(&marker)?
             .map(|bytes| serde_json::from_slice(&bytes))
             .transpose()?;
-        let resolved = resolve_client_path(&path)?;
+        let resolved = crate::paths::resolve_file(&path)?;
         let before = if resolved.exists {
             Some(fs::read(&resolved.write_path)?)
         } else {
@@ -540,7 +466,7 @@ impl File {
         })
     }
     fn verify_unchanged(&self) -> io::Result<()> {
-        let current = resolve_client_path(&self.path)?;
+        let current = crate::paths::resolve_file(&self.path)?;
         if current.write_path != self.write_path || current.is_symlink != self.is_symlink {
             return Err(io::Error::other("configuration changed"));
         }
@@ -586,36 +512,7 @@ impl File {
         if self.before.is_none() {
             return Ok(());
         }
-        let meta = fs::symlink_metadata(&self.write_path)?;
-        if !meta.is_file() {
-            return Err(io::Error::other("refusing a non-file"));
-        }
-        if meta.permissions().readonly() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} is read-only; make it writable before modifying client config",
-                    self.write_path.display()
-                ),
-            ));
-        }
-        fs::OpenOptions::new()
-            .write(true)
-            .open(&self.write_path)
-            .map_err(|err| {
-                if err.kind() == io::ErrorKind::PermissionDenied {
-                    io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        format!(
-                            "{} is not writable; check file permissions before modifying client config",
-                            self.write_path.display()
-                        ),
-                    )
-                } else {
-                    err
-                }
-            })?;
-        Ok(())
+        crate::paths::ensure_writable(&self.write_path)
     }
     fn check_codex_profile(&self) -> io::Result<()> {
         if self.name == "codex"

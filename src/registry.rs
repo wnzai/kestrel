@@ -7,7 +7,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -17,7 +17,6 @@ use clap::{Args, Subcommand, ValueEnum};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tempfile::NamedTempFile;
 
 use crate::{setup, upstream_url};
 
@@ -905,7 +904,11 @@ fn load_with_stamp_unlocked(path: &Path) -> Result<(Option<FileStamp>, Registry)
             })?;
             Ok((stamp, reg))
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((None, Registry::default())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            crate::paths::resolve_file(path)
+                .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+            Ok((None, Registry::default()))
+        }
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
 }
@@ -964,6 +967,8 @@ where
     let dir = path.parent().unwrap_or(Path::new("."));
     let _guard = lock_registry_dir(dir, path)?;
     let (_, mut reg) = load_with_stamp_unlocked(path)?;
+    crate::paths::resolve_for_write(path)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     let (dirty, out) = mutate(&mut reg)?;
     if dirty {
         save_to_path(path, &reg)?;
@@ -993,51 +998,17 @@ pub fn save(reg: &Registry) -> Result<PathBuf, String> {
 }
 
 pub fn save_to_path(path: &Path, reg: &Registry) -> Result<PathBuf, String> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let data = serde_json::to_vec_pretty(reg).map_err(|e| e.to_string())?;
-    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| {
-        format!(
-            "cannot write {}: {}",
-            path.display(),
-            crate::paths::strip_temp_path(&e)
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = tmp
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600));
-    }
-    tmp.write_all(&data).map_err(|e| {
-        format!(
-            "cannot write {}: {}",
-            path.display(),
-            crate::paths::strip_temp_path(&e)
-        )
-    })?;
-    tmp.write_all(b"\n").map_err(|e| {
-        format!(
-            "cannot write {}: {}",
-            path.display(),
-            crate::paths::strip_temp_path(&e)
-        )
-    })?;
-    tmp.as_file().sync_all().map_err(|e| {
-        format!(
-            "cannot sync {}: {}",
-            path.display(),
-            crate::paths::strip_temp_path(&e)
-        )
-    })?;
+    let mut data = serde_json::to_vec_pretty(reg).map_err(|e| e.to_string())?;
+    data.push(b'\n');
+    let (tmp, target) = crate::paths::prepare_write(path, &data, Some(0o600))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     retry_persist_loop(
         tmp,
         WINDOWS_FS_MAX_RETRIES,
-        |err| cfg!(windows) && is_transient_windows_fs_error(err) && !target_is_readonly(path),
+        |err| cfg!(windows) && is_transient_windows_fs_error(err) && !target_is_readonly(&target),
         windows_retry_delay,
         |file| {
-            file.persist(path)
+            file.persist(&target)
                 .map(|_| ())
                 .map_err(|e| (e.file, crate::paths::strip_temp_path(&e.error)))
         },
