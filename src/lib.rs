@@ -123,7 +123,11 @@ enum Command {
     #[command(hide = true, after_help = QUICK_START)]
     Serve(Config),
     /// Start the configured gateway in the background.
-    Up,
+    Up {
+        /// Address to listen on (overrides MAGPIE_RUST_LISTEN and configured address).
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+    },
     /// Stop only the managed gateway.
     Down,
     /// Show gateway, client and recent traffic information.
@@ -513,8 +517,9 @@ pub fn run_cli(bin_name: &'static str) -> ExitCode {
         }
         Command::ImportMagpie(args) => done(import::run(args, cli.home)),
         Command::Auth { command } => done(oauth::run_auth(command, cli.home)),
-        Command::Up => {
-            let code = done(background::run(Command::Up, cli.home).map_err(|e| e.to_string()));
+        Command::Up { listen } => {
+            let code =
+                done(background::run(Command::Up { listen }, cli.home).map_err(|e| e.to_string()));
             if code == ExitCode::SUCCESS {
                 update::maybe_notify_cli_stderr();
             }
@@ -636,18 +641,23 @@ async fn serve(
     let registry = Arc::new(registry::RegistryStore::open(registry_path.clone())?);
     let oauth = Arc::new(oauth::OAuthManager::new(registry_path));
     let _managed = background::running_lock()?;
+    let alt_port = if config.listen.port() < u16::MAX {
+        config.listen.port() + 1
+    } else {
+        8788
+    };
     let listener = match tokio::net::TcpListener::bind(config.listen).await {
         Ok(listener) => listener,
         Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
             return Err(format!(
-                "{} is already in use, probably by another magpie-rust. Run `magpie-rust down` to stop it, or pick a free port with `--listen 127.0.0.1:<port>` (or MAGPIE_RUST_LISTEN).",
+                "{} is already in use, probably by another magpie-rust. Run `magpie-rust down` to stop it, or start on a free port with `magpie-rust up --listen 127.0.0.1:{alt_port}` (or `MAGPIE_RUST_LISTEN=127.0.0.1:{alt_port}`).",
                 config.listen
             )
             .into());
         }
         Err(err) => {
             return Err(format!(
-                "cannot listen on {}: {err}. Try `--listen 127.0.0.1:8788` or run `magpie-rust doctor`.",
+                "cannot listen on {}: {err}. Try `magpie-rust up --listen 127.0.0.1:{alt_port}` or run `magpie-rust doctor`.",
                 config.listen
             )
             .into());

@@ -775,11 +775,20 @@ fn format_human(data: &Value, mode: Option<bool>, clients_only: bool) -> String 
         Some(false) => {
             out.push_str(&format!("Magpie-Rust Disconnect ({listen})\n"));
             if let Some(clients) = data["clients"].as_object() {
+                let restored = data["restored"].as_object();
                 for name in order {
                     if clients.contains_key(name) {
-                        out.push_str(&format!(
-                            "  ✓ {name:<9} disconnected (original config restored)\n"
-                        ));
+                        let did_restore = restored
+                            .and_then(|r| r.get(name))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true);
+                        if did_restore {
+                            out.push_str(&format!(
+                                "  ✓ {name:<9} disconnected (original config restored)\n"
+                            ));
+                        } else {
+                            out.push_str(&format!("  · {name:<9} not connected (skipped)\n"));
+                        }
                     }
                 }
             }
@@ -817,15 +826,28 @@ fn format_human(data: &Value, mode: Option<bool>, clients_only: bool) -> String 
                             .as_str()
                             .map(|p| format!("{p}  {url}"))
                             .unwrap_or_else(|| url.to_owned());
+                        let missing_env = u["missing_api_key_env"].as_str();
                         if u["reachable"] == true {
                             let ms = u["connect_ms"]
                                 .as_f64()
                                 .map(|v| format!(" ({v:.1} ms)"))
                                 .unwrap_or_default();
-                            out.push_str(&format!("  ✓ {label}{ms}\n"));
+                            if let Some(env_name) = missing_env {
+                                out.push_str(&format!(
+                                    "  ! {label}{ms} (missing env var {env_name})\n"
+                                ));
+                            } else {
+                                out.push_str(&format!("  ✓ {label}{ms}\n"));
+                            }
                         } else {
                             let err = u["error"].as_str().unwrap_or("unreachable");
-                            out.push_str(&format!("  ✗ {label} ({err})\n"));
+                            if let Some(env_name) = missing_env {
+                                out.push_str(&format!(
+                                    "  ✗ {label} ({err}; missing env var {env_name})\n"
+                                ));
+                            } else {
+                                out.push_str(&format!("  ✗ {label} ({err})\n"));
+                            }
                         }
                     }
                 }
@@ -988,6 +1010,8 @@ pub fn report(
         }
     }
     let mut plans = Vec::new();
+    let mut restored_clients = std::collections::BTreeSet::new();
+    let mut any_client_connected = false;
     for (name, path) in files {
         if let Some((client, _)) = &action
             && !matches_client(name, &client.client)
@@ -1018,6 +1042,10 @@ pub fn report(
                 .plan(*connect, addr)
                 .map_err(|e| format!("{name}: {e}"))?
             {
+                if !*connect {
+                    let logical = if name == "gemini-env" { "gemini" } else { name };
+                    restored_clients.insert(logical);
+                }
                 plans.push((file, *connect, data));
             }
             if name != "gemini-env" {
@@ -1025,18 +1053,34 @@ pub fn report(
             }
         } else if name != "gemini-env" {
             let active = file.intact() && file.meta.as_ref().unwrap()["listen"] == addr.to_string();
-            report["clients"][name] = json!(active);
-            if !active {
-                report["fixes"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!(format!("magpie-rust connect {name}")));
+            if active {
+                any_client_connected = true;
             }
+            report["clients"][name] = json!(active);
         }
     }
     for (file, connect, data) in plans {
         file.apply(connect, &data, addr)
             .map_err(|e| format!("{}: {e}", file.name))?;
+    }
+    if matches!(action, Some((_, false))) {
+        let mut restored = serde_json::Map::new();
+        if let Some(clients_map) = report["clients"].as_object() {
+            for name in clients_map.keys() {
+                restored.insert(
+                    name.clone(),
+                    json!(restored_clients.contains(name.as_str())),
+                );
+            }
+        }
+        report["restored"] = Value::Object(restored);
+    }
+    if action.is_none() && clients_only && !any_client_connected {
+        let fixes = report["fixes"].as_array_mut().unwrap();
+        fixes.push(json!("magpie-rust setup"));
+        fixes.push(json!(
+            "magpie-rust claude <provider/model>  # or codex / opencode / gemini"
+        ));
     }
     if action.is_none() && !clients_only {
         let registry_result = crate::registry::load();
@@ -1060,12 +1104,6 @@ pub fn report(
         report["port_available"] = json!(port_available);
         report["gateway_running"] = json!(managed_pid.is_some());
         report["gateway_pid"] = json!(managed_pid);
-        if !port_available && managed_pid.is_none() {
-            report["fixes"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!("magpie-rust down  # or use --listen 127.0.0.1:8788"));
-        }
         if let Some(err) = &registry_error {
             report["registry_error"] = json!(err);
             let fix = crate::registry::registry_path().map_or_else(
@@ -1074,7 +1112,24 @@ pub fn report(
             );
             report["fixes"].as_array_mut().unwrap().push(json!(fix));
         }
-        let mut targets: Vec<(Option<String>, reqwest::Url)> = Vec::new();
+        if !port_available && managed_pid.is_none() {
+            let alt_port = if addr.port() < u16::MAX {
+                addr.port() + 1
+            } else {
+                8788
+            };
+            report["fixes"].as_array_mut().unwrap().push(json!(format!(
+                "magpie-rust down  # or: magpie-rust up --listen 127.0.0.1:{alt_port}"
+            )));
+        }
+        struct DoctorTarget {
+            provider: Option<String>,
+            url: reqwest::Url,
+            api_key_env: Option<(String, bool)>,
+        }
+        let mut targets: Vec<DoctorTarget> = Vec::new();
+        let mut missing_env_vars: Vec<String> = Vec::new();
+        let mut first_target_hint: Option<String> = None;
         if !preview && let Ok(reg) = &registry_result {
             let mut enabled: Vec<&crate::registry::Provider> =
                 reg.providers.values().filter(|p| p.enabled).collect();
@@ -1084,8 +1139,35 @@ pub fn report(
                     .then_with(|| a.name.cmp(&b.name))
             });
             for p in enabled {
+                if first_target_hint.is_none() {
+                    first_target_hint = Some(match p.models.first() {
+                        Some(model) => format!("{}/{model}", p.name),
+                        None => format!("{}/<model>", p.name),
+                    });
+                }
+                let api_key_env_info = if p.auth == crate::registry::AuthMode::ApiKey {
+                    p.api_key_env
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|env_name| {
+                            let is_set = env::var(env_name)
+                                .ok()
+                                .is_some_and(|v| !v.trim().is_empty());
+                            if !is_set && !missing_env_vars.iter().any(|v| v == env_name) {
+                                missing_env_vars.push(env_name.to_owned());
+                            }
+                            (env_name.to_owned(), is_set)
+                        })
+                } else {
+                    None
+                };
                 if let Some(url) = p.parsed_url() {
-                    targets.push((Some(p.name.clone()), url));
+                    targets.push(DoctorTarget {
+                        provider: Some(p.name.clone()),
+                        url,
+                        api_key_env: api_key_env_info,
+                    });
                 }
             }
         }
@@ -1095,30 +1177,59 @@ pub fn report(
         }) = Cli::try_parse_from(["magpie-rust", "serve"])
         {
             for url in config.targets(None) {
-                if !targets.iter().any(|(_, existing)| existing == url) {
-                    targets.push((None, url.clone()));
+                if !targets.iter().any(|existing| &existing.url == url) {
+                    targets.push(DoctorTarget {
+                        provider: None,
+                        url: url.clone(),
+                        api_key_env: None,
+                    });
                 }
             }
         }
+        if !missing_env_vars.is_empty() {
+            report["missing_api_key_envs"] = json!(missing_env_vars);
+        }
         if !targets.is_empty() {
             let checks = runtime.block_on(async {
-                futures_util::future::join_all(targets.into_iter().map(
-                    |(provider, url)| async move {
-                        let mut value = status::probe(&url).await;
-                        value["url"] = json!(url.as_str());
-                        if let Some(name) = provider {
-                            value["provider"] = json!(name);
+                futures_util::future::join_all(targets.into_iter().map(|target| async move {
+                    let mut value = status::probe(&target.url).await;
+                    value["url"] = json!(target.url.as_str());
+                    if let Some(name) = target.provider {
+                        value["provider"] = json!(name);
+                    }
+                    if let Some((env_name, is_set)) = target.api_key_env {
+                        value["api_key_env"] = json!(env_name);
+                        value["api_key_env_set"] = json!(is_set);
+                        if !is_set {
+                            value["missing_api_key_env"] = json!(env_name);
                         }
-                        value
-                    },
-                ))
+                    }
+                    value
+                }))
                 .await
             });
-            if checks.iter().any(|v| v["reachable"] == false) {
+            for env_name in &missing_env_vars {
                 report["fixes"]
                     .as_array_mut()
                     .unwrap()
-                    .push(json!("magpie-rust serve --upstream http://127.0.0.1:8080"));
+                    .push(json!(format!("export {env_name}=<your-api-key>")));
+            }
+            if checks.iter().any(|v| v["reachable"] == false) {
+                report["fixes"].as_array_mut().unwrap().push(json!(
+                    "Check unreachable upstream URL or network connectivity"
+                ));
+            }
+            if !any_client_connected {
+                let target_hint = first_target_hint.as_deref().unwrap_or("<provider/model>");
+                report["fixes"].as_array_mut().unwrap().push(json!(format!(
+                    "magpie-rust claude {target_hint}  # or codex / opencode / gemini"
+                )));
+            }
+            if managed_pid.is_none() && port_available {
+                report["fixes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("magpie-rust up"));
             }
             report["upstreams"] = json!(checks);
             report["configured"] = json!(true);

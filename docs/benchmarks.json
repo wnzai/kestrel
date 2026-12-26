@@ -1,7 +1,7 @@
 {
   "version": "0.12.2",
-  "cli_binary_bytes": 5727360,
-  "cli_binary_mib": "5.5",
+  "cli_binary_bytes": 6988384,
+  "cli_binary_mib": "6.7",
   "idle_ram_kib": 4752,
   "idle_ram_mib": "4.6",
   "loaded_ram_mib": "5.6",
@@ -14,7 +14,7 @@
   "yetone_cli_mib": "111.1",
   "yetone_dmg_bytes": 46675653,
   "yetone_dmg_mib": "44.5",
-  "cli_size_ratio": "20",
+  "cli_size_ratio": "17",
   "dmg_size_ratio": "7.4",
   "allowed_non_benchmark_mib": [
     "1",

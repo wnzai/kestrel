@@ -11,20 +11,20 @@
 
 <h1>Magpie-Rust</h1>
 
-**給 API Key 用戶的 5.5 MiB 安全帶。**
+**給 API Key 用戶的 6.7 MiB 安全帶。**
 
 <a href="https://wnzai.github.io/magpie-rust/?lang=zh-TW">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
-  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — 給 API Key 用戶的 5.5 MiB 安全帶：體積小 20 倍、4.6 MiB 記憶體、+61 µs 延遲、429 自動換號與手機一鍵急停" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — 給 API Key 用戶的 6.7 MiB 安全帶：體積小 17 倍、4.6 MiB 記憶體、+61 µs 延遲、429 自動換號與手機一鍵急停" />
 </picture>
 </a>
 
 ### **凌晨 2 點 Claude Code 撞上 `429` 卡死，或者 Agent 無限迴圈一夜燒光你的 API 帳單。**
 
-**Magpie-Rust 是給 API Key 用戶的 `5.5 MiB` 純 Rust 安全帶**（**體積小 20 倍**、`4.6 MiB` 空閒記憶體、`+61 µs` p50）。執行 `magpie-rust setup` 即可接管 Claude Code / Codex / OpenCode / Gemini CLI，享有 `429`、`usage` 與 `pace` 路由、記憶體級隱私脫敏、費用統計、`5xx` 防重複計費與手機一鍵急停。
+**Magpie-Rust 是給 API Key 用戶的 `6.7 MiB` 純 Rust 安全帶**（**體積小 17 倍**、`4.6 MiB` 空閒記憶體、`+61 µs` p50）。執行 `magpie-rust setup` 即可接管 Claude Code / Codex / OpenCode / Gemini CLI，享有 `429`、`usage` 與 `pace` 路由、記憶體級隱私脫敏、費用統計、`5xx` 防重複計費與手機一鍵急停。
 
-[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-5.5%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-6.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
 **[🌐 官網](https://wnzai.github.io/magpie-rust/?lang=zh-TW)** · **[🕹️ 線上互動展示](https://wnzai.github.io/magpie-rust/?lang=zh-TW#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-android-v0.12.2-vc36-release.apk)** · **[⭐ 點個 Star](https://github.com/wnzai/magpie-rust)**
 
@@ -63,7 +63,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 | 對比維度 | 🦀 **Magpie-Rust（`v0.12.2`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7254`）** | 😵 **直連上游 / 手管 Key** |
 | :--- | :--- | :--- | :--- |
 | **訂閱登入（ChatGPT Pro / Claude Max）** | ◐ 訂閱透傳（同一 Agent 自己的訂閱照常用，疊加安全帶與 `429` 換 Key；出於服務條款不做跨 Agent 共享） | ✅ 跨 Agent 共享訂閱 | ❌ |
-| **CLI 單一執行檔（macOS arm64）** | **`5.5 MiB`** 純 Rust（**縮小 20 倍**） | `111.1 MiB` Go 執行檔 | — |
+| **CLI 單一執行檔（macOS arm64）** | **`6.7 MiB`** 純 Rust（**縮小 17 倍**） | `111.1 MiB` Go 執行檔 | — |
 | **桌面安裝檔（macOS）** | **`6.1 MiB`** Tauri 2 DMG（**縮小 7.4 倍**） | `44.5 MiB` DMG | — |
 | **空閒 / 壓測後記憶體** | **`4.6 MiB`** 空閒 · **`5.6 MiB`** 壓測後 | Go 執行環境 + GUI | — |
 | **閘道附加 p50 延遲** | **`+61 µs`** JSON · **`+91 µs`** SSE（Apple M5） | 本機 Go 代理一跳 | `0 µs` |
@@ -446,7 +446,7 @@ cargo test --offline --locked
 <details>
 <summary><strong>與 Magpie 相比，為什麼只做精簡核心？</strong></summary>
 
-Magpie-Rust 專注於打造一把 `5.5 MiB` 的純 Rust 本機護欄（閒置記憶體 `4.6 MiB`、JSON `+61 µs` p50），原樣轉送上游模型 ID 與 `/v1/models`，刻意省去容易失步的模型目錄、外掛市集、MCP Hub 與自動分類器，讓維護成本降到最低，專心做好迴圈攔截、任務預算、可逆接線、fail-closed 雙向橋接與手機一鍵熔斷。
+Magpie-Rust 專注於打造一把 `6.7 MiB` 的純 Rust 本機護欄（閒置記憶體 `4.6 MiB`、JSON `+61 µs` p50），原樣轉送上游模型 ID 與 `/v1/models`，刻意省去容易失步的模型目錄、外掛市集、MCP Hub 與自動分類器，讓維護成本降到最低，專心做好迴圈攔截、任務預算、可逆接線、fail-closed 雙向橋接與手機一鍵熔斷。
 
 </details>
 
@@ -486,7 +486,7 @@ cargo fmt --check && cargo test --locked
 
 ## 相關專案與致謝上游
 
-> **致謝上游：** 衷心感謝 [@yetone](https://github.com/yetone) 與 5.1 萬星專案 **[yetone/magpie](https://github.com/yetone/magpie)** 開創多方案統一帳號池體驗。Magpie-Rust 是獨立的純 Rust 重寫版本，體積縮小 20 倍（`5.5 MiB`），並新增 `5xx` 防重複計費、按任務防迴圈預算與手機一鍵急停。
+> **致謝上游：** 衷心感謝 [@yetone](https://github.com/yetone) 與 5.1 萬星專案 **[yetone/magpie](https://github.com/yetone/magpie)** 開創多方案統一帳號池體驗。Magpie-Rust 是獨立的純 Rust 重寫版本，體積縮小 17 倍（`6.7 MiB`），並新增 `5xx` 防重複計費、按任務防迴圈預算與手機一鍵急停。
 
 更多由 [@wnzai](https://github.com/wnzai) 開源的 Rust 與 AI Agent 工具：
 

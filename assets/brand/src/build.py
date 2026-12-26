@@ -150,7 +150,7 @@ if os.path.abspath(OUT) == os.path.join(REPO, 'assets', 'brand'):
     # Social preview 1280x640: centred mark + wordmark lockup on white, tagline below.
     def social():
         d, tw, cap = build_text.text_path('Magpie-Rust', 96, 'InterDisplay-SemiBold')
-        t1, w1, _ = build_text.text_path('The 5.5 MiB seatbelt for API-key coding agents.', 34, 'Inter-SemiBold')
+        t1, w1, _ = build_text.text_path('The 6.7 MiB seatbelt for API-key coding agents.', 34, 'Inter-SemiBold')
         t2, w2, _ = build_text.text_path('429 & pace routing · privacy redaction · LAN quotas · phone kill-switch', 22, 'Inter-Medium')
         t3, w3, _ = build_text.text_path('github.com/wnzai/magpie-rust', 20, 'Inter-Medium')
         mark_px = 176; gap = 36; total = mark_px + gap + tw; x0 = (1280 - total) / 2; my = 150
@@ -162,7 +162,7 @@ if os.path.abspath(OUT) == os.path.join(REPO, 'assets', 'brand'):
                  f'<path transform="translate({(1280 - w2) / 2:.1f} 478)" d="{t2}" fill="#5B5B66"/>'
                  f'<rect x="{(1280 - 40) / 2}" y="528" width="40" height="4" rx="2" fill="{ACC}"/>'
                  f'<path transform="translate({(1280 - w3) / 2:.1f} 580)" d="{t3}" fill="#5B5B66"/>')
-        return svg_doc(inner, '0 0 1280 640', 'Magpie-Rust — the 5.5 MiB seatbelt for API-key coding agents', 1280, 640)
+        return svg_doc(inner, '0 0 1280 640', 'Magpie-Rust — the 6.7 MiB seatbelt for API-key coding agents', 1280, 640)
     sp = social()
     open(os.path.join(REPO, 'assets', 'social-preview.svg'), 'w').write(sp)
     png(sp, 1280, 640).convert('RGB').save(os.path.join(REPO, 'assets', 'social-preview.png'), optimize=True)

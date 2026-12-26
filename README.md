@@ -11,20 +11,20 @@
 
 <h1>Magpie-Rust</h1>
 
-**The 5.5 MiB seatbelt for API-key coding agents.**
+**The 6.7 MiB seatbelt for API-key coding agents.**
 
 <a href="https://wnzai.github.io/magpie-rust/?lang=en">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
-  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — The 5.5 MiB seatbelt for API-key coding agents: 20× smaller, 4.6 MiB RAM, +61 µs p50, 429 auto-failover, and phone kill-switch" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — The 6.7 MiB seatbelt for API-key coding agents: 17× smaller, 4.6 MiB RAM, +61 µs p50, 429 auto-failover, and phone kill-switch" />
 </picture>
 </a>
 
 ### **2 AM: Claude Code hits a `429` and freezes — or a looping agent burns through your API bill overnight.**
 
-**Magpie-Rust is the `5.5 MiB` pure-Rust seatbelt for API-key coding agents** (**20× smaller**, `4.6 MiB` idle RAM, `+61 µs` p50). Run `magpie-rust setup` to wire Claude Code, Codex, OpenCode, or Gemini CLI with `429`, `usage` & `pace` routing, in-memory privacy redaction, USD cost tracking, zero `5xx` double-billing, and a phone kill-switch.
+**Magpie-Rust is the `6.7 MiB` pure-Rust seatbelt for API-key coding agents** (**17× smaller**, `4.6 MiB` idle RAM, `+61 µs` p50). Run `magpie-rust setup` to wire Claude Code, Codex, OpenCode, or Gemini CLI with `429`, `usage` & `pace` routing, in-memory privacy redaction, USD cost tracking, zero `5xx` double-billing, and a phone kill-switch.
 
-[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-5.5%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-6.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
 **[🌐 Website](https://wnzai.github.io/magpie-rust/?lang=en)** · **[🕹️ Interactive Demo](https://wnzai.github.io/magpie-rust/?lang=en#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-android-v0.12.2-vc36-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
@@ -64,7 +64,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 | Dimension | 🦀 **Magpie-Rust (`v0.12.2`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7254`)** | 😵 **Direct / Unmanaged Keys** |
 | :--- | :--- | :--- | :--- |
 | **Subscription sign-in (ChatGPT Pro / Claude Max)** | ◐ Subscription passthrough (same agent keeps its own subscription + seatbelt + optional `429` API-key fallback; no cross-agent OAuth sharing due to ToS) | ✅ Cross-agent subscription sharing | ❌ |
-| **CLI binary (macOS arm64)** | **`5.5 MiB`** pure Rust (**20× smaller**) | `111.1 MiB` Go binary | — |
+| **CLI binary (macOS arm64)** | **`6.7 MiB`** pure Rust (**17× smaller**) | `111.1 MiB` Go binary | — |
 | **Desktop installer (macOS)** | **`6.1 MiB`** Tauri 2 DMG (**7.4× smaller**) | `44.5 MiB` DMG | — |
 | **Idle / post-load RAM** | **`4.6 MiB`** idle · **`5.6 MiB`** post-load | Go runtime + GUI shell | — |
 | **Added p50 latency** | **`+61 µs`** JSON · **`+91 µs`** SSE (Apple M5) | Local Go proxy hop | `0 µs` |
@@ -516,7 +516,7 @@ No. It runs strictly on your local LAN over HTTPS (`companion.py` on `:9443`) us
 <details>
 <summary><strong>Why keep a smaller scope than Magpie?</strong></summary>
 
-Magpie-Rust focuses on being a `5.5 MiB` pure-Rust safety layer (`4.6 MiB` idle RAM, `+61 µs` JSON p50) that forwards upstream model IDs and `/v1/models` unchanged. It intentionally omits a drifting model catalog, plugin marketplace, MCP Hub, and automatic classifier so there is nothing extra to maintain or break.
+Magpie-Rust focuses on being a `6.7 MiB` pure-Rust safety layer (`4.6 MiB` idle RAM, `+61 µs` JSON p50) that forwards upstream model IDs and `/v1/models` unchanged. It intentionally omits a drifting model catalog, plugin marketplace, MCP Hub, and automatic classifier so there is nothing extra to maintain or break.
 
 </details>
 
@@ -565,7 +565,7 @@ cargo fmt --check && cargo test --locked
 
 ## Related Projects & Upstream Credits
 
-> **Upstream credit & disclaimer:** Thanks to [@yetone](https://github.com/yetone) and **[yetone/magpie](https://github.com/yetone/magpie)** for popularizing multi-provider CLI routing ergonomics. **Magpie-Rust is an independent open-source project and is not affiliated with or endorsed by `yetone/magpie`.** It focuses specifically on API-key, key-based coding-plan, and local-model users who want a `5.5 MiB` pure-Rust seatbelt with `5xx` anti-double-billing, per-task anti-loop budgets, and a phone kill-switch (it does not implement OAuth subscription sign-in).
+> **Upstream credit & disclaimer:** Thanks to [@yetone](https://github.com/yetone) and **[yetone/magpie](https://github.com/yetone/magpie)** for popularizing multi-provider CLI routing ergonomics. **Magpie-Rust is an independent open-source project and is not affiliated with or endorsed by `yetone/magpie`.** It focuses specifically on API-key, key-based coding-plan, and local-model users who want a `6.7 MiB` pure-Rust seatbelt with `5xx` anti-double-billing, per-task anti-loop budgets, and a phone kill-switch (it does not implement OAuth subscription sign-in).
 
 More open-source Rust & AI agent tools by [@wnzai](https://github.com/wnzai):
 
