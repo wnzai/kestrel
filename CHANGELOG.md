@@ -5,6 +5,19 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-26
+
+### Fixed
+
+- **Gateway startup and diagnostics (#66)** — Use `magpie-rust up --listen 127.0.0.1:18799` to override both `MAGPIE_RUST_LISTEN` and the configured address. Port conflict hints include a runnable command. Doctor recommends setup for an empty registry, flags missing API key variables and suggests starting a stopped gateway for bound clients.
+- **Client restoration and installation (#66)** — Disconnect reports skipped clients separately. The installer suggests `~/.zprofile` for zsh on macOS. Published CLI size figures reflect the arm64 build.
+- **Codex subscription imports (#67)** — New imports recommend `gpt-5.6-luna` first. All eight READMEs explain OAuth import and token storage.
+- **Codex profiles (#67)** — Custom providers use `magpie-rust.config.toml` with `codex --profile magpie-rust`. For a legacy managed profile, run `magpie-rust disconnect codex` and bind again.
+
+### Changed
+
+- Updated the CLI, Desktop, Android Companion (versionCode 37), installer and documentation to 0.12.3.
+
 ## [0.12.2] - 2026-12-26
 
 ### Fixed
