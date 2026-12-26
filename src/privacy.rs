@@ -525,6 +525,14 @@ fn find_sensitive_spans(text: &str) -> Vec<(usize, usize, SecretKind)> {
                 }
             }
         }
+        if bytes[i..].starts_with(b"rt_") && is_token_start_boundary(bytes, i) {
+            let end = scan_token_chars(bytes, i, false);
+            if end - i >= 20 && !overlaps(&spans, i, end) && !in_placeholder(i, end) {
+                spans.push((i, end, SecretKind::Token));
+                i = end;
+                continue;
+            }
+        }
         // Known API key prefixes
         if is_token_start_boundary(bytes, i)
             && let Some(end) = match_api_key(bytes, i)
@@ -1524,6 +1532,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redacts_oauth_refresh_tokens_in_text() {
+        let vault = PrivacyVault::new();
+        let input = "refresh_token=rt_CANARY_OAUTH_REFRESH_TOKEN_a1b2-c3";
+        let (redacted, count) = vault.redact_text(input);
+        assert_eq!(count, 1);
+        assert!(redacted.starts_with("refresh_token={{TOKEN_"));
+        assert_eq!(vault.restore_text(&redacted, false).0, input);
+    }
 
     #[test]
     fn redacts_and_restores_all_secret_types_with_stable_placeholders() {

@@ -69,7 +69,7 @@ impl RateLimitWindow {
         let mut out = self.clone();
         out.reset_in_seconds = out
             .reset_unix_ms
-            .map(|reset| (reset.saturating_sub(now_ms) / 1_000) as u64);
+            .map(|reset| (reset.saturating_sub(now_ms).div_ceil(1_000)) as u64);
         out
     }
 
@@ -360,8 +360,12 @@ impl RateLimitStore {
     }
 
     pub fn snapshot(&self) -> Vec<RateLimitWindow> {
-        let now = now_unix_ms();
-        let map = self.windows.lock().expect("rate limit store poisoned");
+        self.snapshot_at(now_unix_ms())
+    }
+
+    fn snapshot_at(&self, now: u128) -> Vec<RateLimitWindow> {
+        let mut map = self.windows.lock().expect("rate limit store poisoned");
+        map.retain(|_, w| !w.is_expired(now));
         map.values()
             .map(|w| w.with_dynamic_countdown(now))
             .collect()
@@ -767,7 +771,7 @@ pub fn evaluate_alerts(
         };
         let reset_in = w
             .reset_unix_ms
-            .map(|r| (r.saturating_sub(now_ms) / 1_000) as u64);
+            .map(|r| r.saturating_sub(now_ms).div_ceil(1_000) as u64);
         let reset_suffix = reset_in
             .map(|s| format!(", resets in {}", format_countdown(s)))
             .unwrap_or_default();
@@ -1162,6 +1166,20 @@ mod tests {
             parse_retry_after_ms("Sat, 26 Dec 2026 12:00:00 GMT", now, MAX_COOLDOWN_MS),
             Some(MAX_COOLDOWN_MS)
         );
+    }
+
+    #[test]
+    fn rate_limit_windows_expire_without_new_headers() {
+        let store = RateLimitStore::default();
+        let mut h = HeaderMap::new();
+        h.insert("x-ratelimit-reset-requests", "2s".parse().unwrap());
+        h.insert("x-ratelimit-remaining-requests", "0".parse().unwrap());
+        h.insert("x-ratelimit-limit-requests", "10".parse().unwrap());
+        store.observe_headers("mock", &h);
+        let reset = store.snapshot()[0].reset_unix_ms.unwrap();
+        assert_eq!(store.snapshot_at(reset - 1)[0].reset_in_seconds, Some(1));
+        assert!(store.snapshot_at(reset).is_empty());
+        assert!(store.windows.lock().unwrap().is_empty());
     }
 
     #[test]

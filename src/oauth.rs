@@ -843,19 +843,6 @@ pub fn adapt_codex_responses_body(body: &[u8]) -> Option<(Vec<u8>, bool)> {
     serde_json::to_vec(&doc).ok().map(|b| (b, client_streaming))
 }
 
-/// Collects a Responses API SSE stream (required by ChatGPT Codex backend) into a
-/// single non-streaming JSON response object when the downstream caller sent `stream: false`.
-pub async fn collect_responses_sse_to_json(mut resp: reqwest::Response) -> Option<Vec<u8>> {
-    let mut raw = Vec::new();
-    while let Some(chunk) = resp.chunk().await.ok()? {
-        if raw.len().saturating_add(chunk.len()) > 16 * 1024 * 1024 {
-            return None;
-        }
-        raw.extend_from_slice(&chunk);
-    }
-    extract_completed_response_from_sse(&raw)
-}
-
 /// Extracts the final Responses JSON object from a raw Responses SSE byte buffer.
 ///
 /// Requires an explicit terminal Responses SSE event (`response.completed`,

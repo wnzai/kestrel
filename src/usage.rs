@@ -184,7 +184,7 @@ pub struct Report {
     expected_bytes: Option<u64>,
     output_bytes: u64,
     tokens: Tokens,
-    json_sample: Option<Vec<u8>>,
+    json_sample: Option<crate::decompress::Buffer>,
     eof: bool,
     failed: bool,
 }
@@ -209,7 +209,11 @@ impl Report {
             expected_bytes,
             output_bytes: 0,
             tokens: Tokens::default(),
-            json_sample: inspect_json.then(Vec::new),
+            json_sample: if inspect_json {
+                crate::decompress::Buffer::new().ok()
+            } else {
+                None
+            },
             eof: false,
             failed: false,
         }
@@ -247,12 +251,12 @@ impl Report {
         if let Some(resp) = &chunk.completed_response {
             self.completed_response = Some(resp.clone());
         }
-        if let Some(sample) = &mut self.json_sample {
-            if sample.len() + chunk.bytes.len() <= MAX_JSON_SAMPLE_BYTES {
-                sample.extend_from_slice(&chunk.bytes);
-            } else {
-                self.json_sample = None;
-            }
+        // Streaming error responses share the JSON budget. Skip optional
+        // inspection if the sample would exceed either limit.
+        if let Some(sample) = &mut self.json_sample
+            && sample.extend(&chunk.bytes, MAX_JSON_SAMPLE_BYTES).is_err()
+        {
+            self.json_sample = None;
         }
     }
 
@@ -271,8 +275,9 @@ impl Drop for Report {
         let duration_ms = self.started.elapsed().as_secs_f64() * 1000.0;
         let mut parsed_json: Option<Value> = None;
         if complete
-            && let Some(sample) = &self.json_sample
-            && let Ok(body) = serde_json::from_slice::<Value>(sample)
+            && let Some(sample) = self.json_sample.take()
+            && let Ok(bytes) = sample.finish()
+            && let Ok(body) = serde_json::from_slice::<Value>(&bytes)
         {
             self.tokens.update(Tokens::from_json(&body));
             parsed_json = Some(body);
@@ -328,6 +333,7 @@ impl Drop for Report {
                         .as_ref()
                         .map(|r| r.cache_write_tokens)
                         .unwrap_or_else(|| self.tokens.cache_write().unwrap_or(0)),
+                    priced: recorded.as_ref().is_none_or(|r| r.priced),
                     cost_usd: recorded.as_ref().map(|r| r.cost_usd).unwrap_or(0.0),
                     cache_saved_usd: recorded.as_ref().map(|r| r.cache_saved_usd).unwrap_or(0.0),
                     incomplete_stream: !complete,

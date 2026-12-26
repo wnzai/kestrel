@@ -101,6 +101,7 @@ impl RunningGateway {
                         break;
                     }
                 }
+                Err(_) => continue,
                 _ => break,
             }
         }
@@ -166,6 +167,10 @@ async fn spawn_raw_http_mock(
                         }
                         Ok(Err(_)) => break,
                     }
+                }
+                // The health checker opens a TCP connection without sending HTTP.
+                if header_end.is_none() {
+                    return;
                 }
                 let req_text = String::from_utf8_lossy(&buf);
                 let n = hits_c.fetch_add(1, Ordering::SeqCst);
@@ -541,6 +546,9 @@ async fn defect2_failover_429_retry_after_cooldown_recovery_and_visibility() {
                 if cur == "429" {
                     let mut h = HeaderMap::new();
                     h.insert("retry-after", HeaderValue::from_static("2"));
+                    h.insert("x-ratelimit-limit-requests", HeaderValue::from_static("1"));
+                    h.insert("x-ratelimit-remaining-requests", HeaderValue::from_static("0"));
+                    h.insert("x-ratelimit-reset-requests", HeaderValue::from_static("2s"));
                     (
                         StatusCode::TOO_MANY_REQUESTS,
                         h,
@@ -714,6 +722,25 @@ async fn defect2_failover_429_retry_after_cooldown_recovery_and_visibility() {
     assert_eq!(r1.headers()["x-magpie-provider"], "acct-b");
     assert_eq!(a_hits.load(Ordering::SeqCst), 1);
     assert_eq!(b_hits.load(Ordering::SeqCst), 1);
+    r1.bytes().await.unwrap();
+    let status: Value = client
+        .get(gw.url("/api/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let today = &status["usage_windows"]["today"];
+    assert_eq!(today["client_requests"], 1);
+    assert_eq!(today["upstream_attempts"], 2);
+    assert_eq!(status["burn_rate"]["samples"], 1);
+    assert_eq!(status["burn_rate"]["tokens_per_minute"], 0.0);
+
+    let window = &status["rate_limits"][0];
+    assert_eq!(window["provider"], "acct-a");
+    assert_eq!(window["used_percent"], 100.0);
+    assert!(window["reset_in_seconds"].as_u64().unwrap() > 0);
 
     // 2) Requests 2 & 3 on ab-pool: acct-a MUST be skipped (still 1 hit!), straight to acct-b!
     for i in 2..=3 {
@@ -870,6 +897,27 @@ async fn defect2_failover_429_retry_after_cooldown_recovery_and_visibility() {
     // 5) Wait for acct-a's 2s cooldown to expire -> automatic recovery back to primary!
     *a_mode.lock().unwrap() = "200".to_owned();
     tokio::time::sleep(Duration::from_millis(2200)).await;
+    // Expiry must be visible even without another upstream response.
+    for endpoint in ["/api/status", "/api/quota"] {
+        let snapshot: Value = client
+            .get(gw.url(endpoint))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        for field in ["cooldowns", "rate_limits", "alerts"] {
+            assert!(
+                !snapshot[field]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| { item["key"] == "acct-a" || item["provider"] == "acct-a" }),
+                "{endpoint} retained expired {field}"
+            );
+        }
+    }
     let r_rec = client
         .post(gw.url("/v1/messages"))
         .header("anthropic-version", "2023-06-01")
@@ -1523,6 +1571,12 @@ async fn defect4_compressed_sse_gzip_deflate_br_truncated_and_unsupported_all_pr
             raw_http_response("text/event-stream", "gzip", &gz[..gz.len() / 2])
         } else if req.contains("case-unsupported-sse") {
             raw_http_response("text/event-stream", "zstd", b"fake-zstd-sse")
+        } else if req.contains("case-mixed-sse") {
+            raw_http_response(
+                "text/event-stream",
+                "x-gzip, Br",
+                &brotli_compress(&gzip_compress(payload)),
+            )
         } else if req.contains("case-deflate") {
             raw_http_response("text/event-stream", "deflate", &deflate_compress(payload))
         } else if req.contains("case-br") {
@@ -1611,13 +1665,13 @@ async fn defect4_compressed_sse_gzip_deflate_br_truncated_and_unsupported_all_pr
         "{txt_a}"
     );
 
-    // 2) Cross-protocol OpenAI Chat SSE -> Anthropic gzip SSE
+    // 2) Cross-protocol OpenAI Chat SSE -> Anthropic stacked gzip/Brotli SSE
     let r_xa = client
         .post(gw.url("/v1/chat/completions"))
         .json(&json!({
             "model": "sse-ant/claude-opus-5-5",
             "stream": true,
-            "messages": [{"role": "user", "content": "cross-chat-sse-gzip"}]
+            "messages": [{"role": "user", "content": "case-mixed-sse"}]
         }))
         .send()
         .await
@@ -1754,4 +1808,318 @@ async fn defect4_compressed_sse_gzip_deflate_br_truncated_and_unsupported_all_pr
     assert_eq!(q_bad["totals"]["input_tokens"], 0, "q_bad={q_bad}");
     assert_eq!(q_bad["totals"]["output_tokens"], 0, "q_bad={q_bad}");
     assert_eq!(q_bad["totals"]["estimated"], false, "q_bad={q_bad}");
+}
+
+#[test]
+fn cli_preserves_a_thousand_events_after_invalid_utf8_and_lost_snapshot() {
+    let home = tempfile::tempdir().unwrap();
+    let listen = free_loopback_addr().to_string();
+    let env = [("MAGPIE_RUST_LISTEN", listen.as_str())];
+    let quota = |args: &[&str]| -> Value {
+        serde_json::from_str(&run_ok(home.path(), args, &env)).unwrap()
+    };
+    let initial = quota(&["quota", "--offline", "--json"]);
+    let path = Path::new(initial["jsonl_path"].as_str().unwrap());
+    let state = Path::new(initial["state_path"].as_str().unwrap());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let event = json!({
+        "time_unix_ms": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis(),
+        "agent": "test", "provider": "sub", "model": "unknown", "request_model": "sub/unknown",
+        "route": "/v1/messages", "status": 200, "failed": false, "failover": false,
+        "input_bytes": 12, "output_bytes": 8, "input_tokens": 7671, "output_tokens": 0,
+        "estimated_input_tokens": 0, "estimated_output_tokens": 0, "priced": false
+    });
+    let mut history = format!("{event}\n").repeat(1000).into_bytes();
+    history.extend_from_slice(b"\xff\xfe\x80\xc3\x28\n");
+    std::fs::write(path, history).unwrap();
+    std::fs::write(state, "{}").unwrap();
+    std::fs::remove_file(state).unwrap();
+    for args in [
+        &["quota", "--offline", "--json"][..],
+        &["quota", "--offline", "--json", "--today"],
+    ] {
+        let report = quota(args);
+        assert_eq!(report["totals"]["requests"], 1000);
+        assert_eq!(report["totals"]["unpriced_requests"], 1000);
+        assert_eq!(report["totals"]["input_tokens"], 7_671_000);
+        assert_eq!(report["burn_rate"]["samples"], 1000);
+    }
+    let history = run_ok(home.path(), &["tail", "--json", "-n", "1000"], &env);
+    assert_eq!(history.lines().count(), 1000);
+    let tail = run_ok(home.path(), &["tail", "-n", "5"], &env);
+    assert_eq!(tail.lines().count(), 5);
+    assert!(
+        tail.lines().all(|line| line.contains(" UTC ")
+            && line.contains("Unpriced")
+            && !line.contains("->"))
+    );
+    assert!(run_ok(home.path(), &["quota", "--today", "--offline"], &env).contains("Unpriced"));
+}
+
+#[tokio::test]
+async fn local_favicon_and_status_do_not_leak_or_record_browser_traffic() {
+    let home = tempfile::tempdir().unwrap();
+    let (addr, hits) =
+        spawn_raw_http_mock(|_, _| raw_http_response("application/json", "identity", b"{}")).await;
+    for name in ["first", "second"] {
+        run_ok(
+            home.path(),
+            &[
+                "provider",
+                "add",
+                name,
+                "--protocol",
+                "anthropic",
+                "--base-url",
+                &format!("http://{addr}/private-path-{name}"),
+                "--api-key",
+                "sk-local-secret",
+                "--models",
+                "sub",
+            ],
+            &[],
+        );
+    }
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--upstream", &format!("http://{addr}/private-path-default")],
+        &[],
+    )
+    .await;
+    let client = raw_no_decompress_client();
+    for _ in 0..2 {
+        for (path, expected) in [("/dashboard", 200), ("/favicon.ico", 204)] {
+            let res = client.get(gw.url(path)).send().await.unwrap();
+            assert_eq!(res.status(), expected);
+            res.bytes().await.unwrap();
+        }
+    }
+    let listen = gw.addr.to_string();
+    let env = [("MAGPIE_RUST_LISTEN", listen.as_str())];
+    let status = run_ok(home.path(), &["status", "--offline", "--json"], &env);
+    let data: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(data["providers"].as_array().unwrap().len(), 2);
+    let human = run_ok(home.path(), &["status", "--offline"], &env);
+    for output in [&human, &status] {
+        assert!(output.contains("first") && output.contains("second"));
+        assert!(!output.contains("private-path") && !output.contains("sk-local-secret"));
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert_eq!(data["usage_ledger"]["totals"]["requests"], 0);
+    assert_eq!(data["recent_requests"], json!([]));
+    let quota: Value = serde_json::from_str(&run_ok(
+        home.path(),
+        &["quota", "--json", "--offline"],
+        &env,
+    ))
+    .unwrap();
+    assert_eq!(quota["totals"]["requests"], 0);
+    assert!(run_ok(home.path(), &["tail", "--json"], &env).is_empty());
+}
+
+#[tokio::test]
+async fn content_codings_cookie_isolation_and_unpriced_single_request() {
+    use std::io::Write;
+    let home = tempfile::tempdir().unwrap();
+    let body =
+        br#"{"type":"message","content":[],"usage":{"input_tokens":7671,"output_tokens":0}}"#;
+    let (addr, hits) = spawn_raw_http_mock(move |_, req| {
+        assert!(!req.to_ascii_lowercase().contains("cookie:"), "local cookie reached provider");
+        let (coding, payload) = if req.contains("raw-deflate") {
+            let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(body).unwrap();
+            ("DEFLATE", encoder.finish().unwrap())
+        } else if req.contains("zlib") {
+            ("DEFLATE", deflate_compress(body))
+        } else if req.contains("multi") {
+            ("identity, GZIP, Br", brotli_compress(&gzip_compress(body)))
+        } else if req.contains("duplicate") {
+            ("gzip\r\nContent-Encoding: br", brotli_compress(&gzip_compress(body)))
+        } else if req.contains("alias") {
+            ("x-gzip", gzip_compress(body))
+        } else if req.contains("brotli") {
+            ("Br", brotli_compress(body))
+        } else if req.contains("unsupported") {
+            ("gzip, lz4", gzip_compress(body))
+        } else if req.contains("no-content") {
+            return b"HTTP/1.1 204 No Content\r\nContent-Encoding: GZIP\r\nConnection: close\r\n\r\n".to_vec();
+        } else if req.contains("empty-body") {
+            return raw_http_response("application/json", "GZIP", b"");
+        } else if req.contains("empty-encoded") {
+            return raw_http_response("application/json", "GZIP", &gzip_compress(b""));
+        } else if req.contains("error-body") {
+            return raw_http_response("application/json", "GZIP", &gzip_compress(body))
+                .strip_prefix(b"HTTP/1.1 200 OK").map(|rest| [b"HTTP/1.1 400 Bad Request".as_slice(), rest].concat()).unwrap();
+        } else {
+            ("GZIP", gzip_compress(body))
+        };
+        raw_http_response("application/json", coding, &payload)
+    }).await;
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "sub",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &format!("http://{addr}"),
+            "--api-key",
+            "sk-test",
+            "--models",
+            "unknown",
+        ],
+        &[],
+    );
+    let gw = RunningGateway::start(home.path(), &[], &[]).await;
+    let client = raw_no_decompress_client();
+    for case in [
+        "gzip",
+        "alias",
+        "brotli",
+        "zlib",
+        "raw-deflate",
+        "multi",
+        "duplicate",
+        "error-body",
+        "unsupported",
+        "no-content",
+        "empty-body",
+        "empty-encoded",
+    ] {
+        let response = client.post(gw.url("/v1/messages"))
+            .header("cookie", "session=local-only").header("anthropic-version", "2023-06-01")
+            .json(&json!({"model":"sub/unknown","messages":[{"role":"user","content":case}],"max_tokens":5}))
+            .send().await.unwrap();
+        assert!(
+            response.headers().get("content-encoding").is_none(),
+            "{case}"
+        );
+        if case == "no-content" {
+            assert_eq!(response.status(), 204);
+            assert!(response.bytes().await.unwrap().is_empty());
+            continue;
+        }
+        if case.starts_with("empty-") {
+            assert_eq!(response.status(), 502);
+            assert!(
+                response
+                    .text()
+                    .await
+                    .unwrap()
+                    .contains("invalid_upstream_json")
+            );
+            continue;
+        }
+        if case == "unsupported" {
+            assert_eq!(response.status(), 502);
+            assert!(
+                response
+                    .text()
+                    .await
+                    .unwrap()
+                    .contains("unsupported_content_encoding")
+            );
+            continue;
+        }
+        assert_eq!(
+            response.status(),
+            if case == "error-body" { 400 } else { 200 },
+            "{case}"
+        );
+        if let Some(len) = response.content_length() {
+            assert_eq!(len, body.len() as u64, "{case}");
+        }
+        assert_eq!(&response.bytes().await.unwrap()[..], body, "{case}");
+        if case == "gzip" {
+            let data: Value = client
+                .get(gw.url("/api/status"))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(data["usage_windows"]["today"]["input_tokens"], 7671);
+            assert_eq!(data["burn_rate"]["samples"], 1);
+            assert_eq!(data["burn_rate"]["tokens_per_minute"], 0.0);
+            assert_eq!(data["recent_requests"][0]["priced"], false);
+        }
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 12);
+}
+
+#[tokio::test]
+async fn twenty_concurrent_brotli_bombs_are_bounded_and_release_permits() {
+    // Brotli quality 11, 32 MiB of repeated 'A' in a JSON text field.
+    let hex = "cbffff3f008cd31d354bb67bb10791b7d42fff37ca37250b6698d9200064720b185f6b81b4200a4cd20434bde1433e299265c7c5c6a818ebf674b87c237041d5bb105d58824bccb0d02933ffecd07bf66e4f9d7a8447762ace53e444fc8deeff8c10f8ffff07bf04401c1601e8defff1ffff0f7e0980382c00d0bdffe3ffff1ffc1200715800a07bff17a300f81d07762cf80b36d364a3b006b5b9d42f346332194450616f5af675b1844e4bb24a5481490042c8ec461c1726507fb2f7e49a8a7e58cc2900";
+    let bomb: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    assert_eq!(bomb.len(), 197);
+    let (addr, hits) = spawn_raw_http_mock(move |_, req| {
+        if req.contains("recovered") {
+            raw_http_response(
+                "application/json",
+                "br",
+                &brotli_compress(br#"{"type":"message","content":[]}"#),
+            )
+        } else {
+            raw_http_response("application/json", "br", &bomb)
+        }
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let gw = RunningGateway::start(
+        home.path(),
+        &[
+            "--upstream",
+            &format!("http://{addr}"),
+            "--duplicate-window-ms",
+            "0",
+        ],
+        &[],
+    )
+    .await;
+    let client = raw_no_decompress_client();
+    let send = |content: &str| {
+        client.post(gw.url("/v1/messages"))
+        .json(&json!({"model":"sub","messages":[{"role":"user","content":content}],"max_tokens":5})).send()
+    };
+    #[allow(unused_mut)]
+    let mut requests = std::pin::pin!(futures_util::future::join_all(
+        (0..20).map(|_| send("bomb"))
+    ));
+    #[cfg(unix)]
+    let mut peak = 0;
+    #[cfg(unix)]
+    let responses = loop {
+        tokio::select! {
+            responses = &mut requests => break responses,
+            _ = tokio::time::sleep(Duration::from_millis(10)) => {
+                let output = Command::new("ps").args(["-o", "rss=", "-p", &gw.child.id().unwrap().to_string()]).output().unwrap();
+                peak = peak.max(String::from_utf8(output.stdout).unwrap().trim().parse::<u64>().unwrap());
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let responses = requests.await;
+    assert_eq!(hits.load(Ordering::SeqCst), 20);
+    for response in responses {
+        let response = response.unwrap();
+        assert_eq!(response.status(), 502);
+        let text = response.text().await.unwrap();
+        assert!(
+            text.contains("upstream_json_too_large")
+                || text.contains("upstream_decompression_budget_exceeded"),
+            "{text}"
+        );
+    }
+    #[cfg(unix)]
+    assert!(peak > 0 && peak < 128 * 1024, "peak RSS {peak} KiB");
+    let recovered = send("recovered").await.unwrap();
+    assert_eq!(recovered.status(), 200);
+    assert!(recovered.json::<Value>().await.is_ok());
 }

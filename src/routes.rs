@@ -147,17 +147,29 @@ pub async fn classify_for_failover(
     {
         return (response, reason);
     }
+    // Inspect decoded quota errors, then replay the same bytes if the caller
+    // needs to forward the response. A failed decoder must reach the normal
+    // upstream error path instead of becoming a successful, truncated body.
+    let Ok(decoding) = crate::decompress::prepare(response.headers_mut(), false, false) else {
+        return (response, None);
+    };
+    let mut rebuilt = axum::http::Response::builder()
+        .status(response.status())
+        .version(response.version());
+    *rebuilt.headers_mut().unwrap() = response.headers().clone();
+    use futures_util::StreamExt;
+    let mut stream = Box::pin(decoding.stream(response));
     let mut buf = Vec::new();
     let mut complete = false;
     let mut error = None;
     while buf.len() <= 65536 {
-        match tokio::time::timeout(std::time::Duration::from_secs(5), response.chunk()).await {
-            Ok(Ok(Some(chunk))) => buf.extend_from_slice(&chunk),
-            Ok(Ok(None)) => {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), stream.next()).await {
+            Ok(Some(Ok(chunk))) => buf.extend_from_slice(&chunk),
+            Ok(None) => {
                 complete = true;
                 break;
             }
-            Ok(Err(e)) => {
+            Ok(Some(Err(e))) => {
                 error = Some(e);
                 break;
             }
@@ -202,14 +214,9 @@ pub async fn classify_for_failover(
             result = Some("quota_exhausted");
         }
     }
-    let mut rebuilt = axum::http::Response::builder()
-        .status(response.status())
-        .version(response.version());
-    *rebuilt.headers_mut().unwrap() = response.headers().clone();
-    use futures_util::StreamExt;
     let chunks = futures_util::stream::iter([Ok(axum::body::Bytes::from(buf))])
         .chain(futures_util::stream::iter(error.map(Err)))
-        .chain(response.bytes_stream());
+        .chain(stream);
     (
         rebuilt
             .body(reqwest::Body::wrap_stream(chunks))

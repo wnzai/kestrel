@@ -2,6 +2,7 @@ mod background;
 mod bridge;
 mod clients;
 mod dashboard_html;
+mod decompress;
 mod gate;
 mod gemini;
 mod import;
@@ -726,6 +727,7 @@ async fn serve(
         .route("/api/recent", get(status::recent_handler))
         .route("/api/events", get(status::events_handler))
         .route("/dashboard", get(status::dashboard_handler))
+        .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .fallback(logged_proxy)
         .with_state(state);
     axum::serve(
@@ -815,6 +817,7 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
         ),
         "invalid_upstream_json" => "the upstream returned a truncated or invalid JSON response body (502 Bad Gateway).".to_owned(),
         "upstream_body_error" => "the upstream connection closed before the full response body arrived (502 Bad Gateway).".to_owned(),
+        "upstream_decompression_budget_exceeded" => "the gateway response decoding budget is exhausted (502 Bad Gateway).".to_owned(),
         "upstream_json_too_large" => "the upstream JSON response exceeded the maximum inspectable size (502 Bad Gateway).".to_owned(),
         "invalid_bridge_json" => "the upstream returned a JSON response that could not be translated for this protocol (502 Bad Gateway).".to_owned(),
         "all_accounts_in_cooldown" => "all accounts in the routing group are cooling down after HTTP 429; retry after Retry-After.".to_owned(),
@@ -877,6 +880,7 @@ fn static_reason(reason: &str) -> &'static str {
         "header_timeout",
         "invalid_upstream_json",
         "upstream_body_error",
+        "upstream_decompression_budget_exceeded",
         "upstream_json_too_large",
         "invalid_bridge_json",
         "all_accounts_in_cooldown",
@@ -1402,6 +1406,9 @@ fn prepare_candidate_with_key(
     match (route, cand.provider.protocol) {
         ("/v1/messages", registry::Protocol::Anthropic) => {
             let mut h = client_headers.clone();
+            if cand.provider.auth != registry::AuthMode::Passthrough {
+                h.remove(header::COOKIE);
+            }
             if oauth_cfg.is_some() {
                 // OAuth headers are applied lazily right before dispatch.
             } else if let Some(key) = provider_key {
@@ -1439,6 +1446,9 @@ fn prepare_candidate_with_key(
                 ));
             }
             let mut h = client_headers.clone();
+            if cand.provider.auth != registry::AuthMode::Passthrough {
+                h.remove(header::COOKIE);
+            }
             if oauth_cfg.is_some() {
                 // OAuth headers are applied lazily right before dispatch.
             } else if let Some(key) = provider_key {
@@ -1486,6 +1496,9 @@ fn prepare_candidate_with_key(
                 });
             }
             let mut h = client_headers.clone();
+            if cand.provider.auth != registry::AuthMode::Passthrough {
+                h.remove(header::COOKIE);
+            }
             if oauth_cfg.is_some() {
                 // OAuth headers are applied lazily right before dispatch.
             } else if let Some(key) = provider_key {
@@ -1952,23 +1965,6 @@ fn caller_quota_exceeded(
 const MAX_JSON_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BRIDGE_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy)]
-enum JsonBodyError {
-    Transport,
-    TooLarge,
-    InvalidJson,
-}
-
-impl JsonBodyError {
-    fn reason(self) -> &'static str {
-        match self {
-            Self::Transport => "upstream_body_error",
-            Self::TooLarge => "upstream_json_too_large",
-            Self::InvalidJson => "invalid_upstream_json",
-        }
-    }
-}
-
 fn response_media_type(headers: &HeaderMap) -> String {
     headers
         .get(header::CONTENT_TYPE)
@@ -1979,52 +1975,22 @@ fn response_media_type(headers: &HeaderMap) -> String {
         .to_ascii_lowercase()
 }
 
-fn response_is_identity(headers: &HeaderMap) -> bool {
-    headers
-        .get_all(header::CONTENT_ENCODING)
-        .iter()
-        .all(|value| {
-            value.to_str().ok().is_some_and(|s| {
-                s.split(',')
-                    .map(str::trim)
-                    .filter(|part| !part.is_empty())
-                    .all(|part| part.eq_ignore_ascii_case("identity"))
-            })
-        })
-}
-
 fn is_json_media_type(media_type: &str) -> bool {
     media_type == "application/json" || media_type.ends_with("+json")
 }
 
 async fn read_validated_json_body(
-    mut response: reqwest::Response,
+    response: reqwest::Response,
+    decoding: decompress::Decoding,
     max_bytes: usize,
-) -> Result<(Bytes, Value), JsonBodyError> {
-    let declared_len = response.content_length();
-    if declared_len.is_some_and(|n| n > max_bytes as u64) {
-        return Err(JsonBodyError::TooLarge);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| JsonBodyError::Transport)?
-    {
-        if bytes.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(JsonBodyError::TooLarge);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if declared_len.is_some_and(|n| bytes.len() as u64 != n) {
-        return Err(JsonBodyError::Transport);
-    }
-    let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| JsonBodyError::InvalidJson)?;
-    Ok((Bytes::from(bytes), parsed))
+) -> Result<(Bytes, Value), &'static str> {
+    let bytes = decoding.read(response, max_bytes).await?;
+    let parsed = serde_json::from_slice(&bytes).map_err(|_| "invalid_upstream_json")?;
+    Ok((bytes, parsed))
 }
 
 enum UpstreamOutcome {
-    Streaming(reqwest::Response),
+    Streaming(reqwest::Response, decompress::Decoding),
     BufferedJson {
         status: StatusCode,
         headers: HeaderMap,
@@ -2724,10 +2690,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 account: cand_account,
                 route: public_path(route).to_owned(),
                 input_bytes: estimate,
-                price: pricing::resolve_price(
+                price: pricing::resolve_price_for_auth(
                     &reg_snap.pricing_overrides,
                     &cand_provider_name,
                     Some(cand_model.as_str()),
+                    prepared[idx].oauth_cfg.is_some(),
                 ),
                 ttfb_ms: None,
             };
@@ -3131,7 +3098,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     }
                     let resp_status = response.status();
                     let resp_media = response_media_type(response.headers());
-                    let resp_identity = response_is_identity(response.headers());
+
                     let cand_is_codex_oauth = prepared[idx]
                         .oauth_cfg
                         .as_ref()
@@ -3147,19 +3114,11 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         );
                     let resp_codex_collect = prepared[idx].codex_collect_sse
                         && resp_status == StatusCode::OK
-                        && resp_is_sse
-                        && resp_identity;
-                    let unsupported_encoding = !resp_no_body
-                        && !resp_identity
-                        && (resp_is_sse
-                            || (resp_status.is_success()
-                                && (is_json_media_type(&resp_media) || cand_mode.is_some())));
-                    if unsupported_encoding {
-                        let reason = if resp_is_sse {
-                            "unsupported_sse_encoding"
-                        } else {
-                            "unsupported_content_encoding"
-                        };
+                        && resp_is_sse;
+                    let mut response = response;
+                    let decoding =
+                        decompress::prepare(response.headers_mut(), resp_no_body, resp_is_sse);
+                    if let Err(reason) = decoding {
                         if let Some((ref next_provider, next_key_slot, ref next_target)) = next_meta
                             && allow_5xx_replay
                         {
@@ -3223,10 +3182,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             &failover_diag_headers,
                         );
                     }
+                    let decoding = decoding.expect("failed decoding handled above");
                     let should_validate_json = !resp_no_body
                         && !resp_is_sse
                         && !resp_codex_collect
-                        && resp_identity
                         && resp_status.is_success()
                         && (is_json_media_type(&resp_media)
                             || (cand_mode.is_some()
@@ -3239,7 +3198,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         } else {
                             MAX_JSON_BODY_BYTES
                         };
-                        match read_validated_json_body(response, max_bytes).await {
+                        match read_validated_json_body(response, decoding, max_bytes).await {
                             Ok((raw_bytes, parsed_val)) => {
                                 let upstream_tokens = usage::Tokens::from_json(&parsed_val);
                                 if let Some(mode) = cand_mode {
@@ -3258,7 +3217,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                             None
                                         };
                                         state.history.lock().unwrap().current =
-                                            Some(cand_target.to_string());
+                                            Some(cand_target.origin().ascii_serialization());
                                         break (
                                             UpstreamOutcome::BufferedJson {
                                                 status: resp_status,
@@ -3347,7 +3306,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                     None
                                 };
                                 state.history.lock().unwrap().current =
-                                    Some(cand_target.to_string());
+                                    Some(cand_target.origin().ascii_serialization());
                                 break (
                                     UpstreamOutcome::BufferedJson {
                                         status: resp_status,
@@ -3360,8 +3319,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                     cand_ctx,
                                 );
                             }
-                            Err(json_err) => {
-                                let reason = json_err.reason();
+                            Err(reason) => {
                                 if let Some((ref next_provider, next_key_slot, ref next_target)) =
                                     next_meta
                                     && allow_5xx_replay
@@ -3428,8 +3386,13 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             }
                         }
                     }
-                    state.history.lock().unwrap().current = Some(cand_target.to_string());
-                    break (UpstreamOutcome::Streaming(response), idx, cand_ctx);
+                    state.history.lock().unwrap().current =
+                        Some(cand_target.origin().ascii_serialization());
+                    break (
+                        UpstreamOutcome::Streaming(response, decoding),
+                        idx,
+                        cand_ctx,
+                    );
                 }
                 Err(err) if err.is_connect() && local_attempts < attempt_limit => continue,
                 Err(err) => {
@@ -3893,24 +3856,17 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     }
                     let resp_status = response.status();
                     let resp_media = response_media_type(response.headers());
-                    let resp_identity = response_is_identity(response.headers());
+
                     let resp_is_sse = resp_media == "text/event-stream";
                     let resp_no_body = parts.method == Method::HEAD
                         || matches!(
                             resp_status,
                             StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
                         );
-                    let unsupported_encoding = !resp_no_body
-                        && !resp_identity
-                        && (resp_is_sse
-                            || (resp_status.is_success()
-                                && (is_json_media_type(&resp_media) || active_mode.is_some())));
-                    if unsupported_encoding {
-                        let reason = if resp_is_sse {
-                            "unsupported_sse_encoding"
-                        } else {
-                            "unsupported_content_encoding"
-                        };
+                    let mut response = response;
+                    let decoding =
+                        decompress::prepare(response.headers_mut(), resp_no_body, resp_is_sse);
+                    if let Err(reason) = decoding {
                         let origin = target.origin().ascii_serialization();
                         let legacy_ctx = ledger::RecordContext {
                             provider: origin.clone(),
@@ -3966,9 +3922,9 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             &failover_diag_headers,
                         );
                     }
+                    let decoding = decoding.expect("failed decoding handled above");
                     let should_validate_json = !resp_no_body
                         && !resp_is_sse
-                        && resp_identity
                         && resp_status.is_success()
                         && (is_json_media_type(&resp_media)
                             || (active_mode.is_some()
@@ -4000,7 +3956,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             ),
                             ttfb_ms: None,
                         };
-                        match read_validated_json_body(response, max_bytes).await {
+                        match read_validated_json_body(response, decoding, max_bytes).await {
                             Ok((raw_bytes, parsed_val)) => {
                                 let upstream_tokens = usage::Tokens::from_json(&parsed_val);
                                 if let Some(mode) = active_mode {
@@ -4019,7 +3975,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                             None
                                         };
                                         state.history.lock().unwrap().current =
-                                            Some(target.to_string());
+                                            Some(target.origin().ascii_serialization());
                                         break (
                                             UpstreamOutcome::BufferedJson {
                                                 status: resp_status,
@@ -4076,7 +4032,8 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                 } else {
                                     None
                                 };
-                                state.history.lock().unwrap().current = Some(target.to_string());
+                                state.history.lock().unwrap().current =
+                                    Some(target.origin().ascii_serialization());
                                 break (
                                     UpstreamOutcome::BufferedJson {
                                         status: resp_status,
@@ -4088,8 +4045,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                                     origin,
                                 );
                             }
-                            Err(json_err) => {
-                                let reason = json_err.reason();
+                            Err(reason) => {
                                 if let Some(next) = next.filter(|_| replay) {
                                     did_failover = true;
                                     state.usage_ledger.record_failover(&legacy_ctx(), 502);
@@ -4128,9 +4084,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             }
                         }
                     }
-                    state.history.lock().unwrap().current = Some(target.to_string());
+                    state.history.lock().unwrap().current =
+                        Some(target.origin().ascii_serialization());
                     break (
-                        UpstreamOutcome::Streaming(response),
+                        UpstreamOutcome::Streaming(response, decoding),
                         target.origin().ascii_serialization(),
                     );
                 }
@@ -4326,7 +4283,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             );
             (status, headers, body)
         }
-        UpstreamOutcome::Streaming(upstream) => {
+        UpstreamOutcome::Streaming(upstream, decoding) => {
             let status = upstream.status();
             let header_tokens = usage::Tokens::from_headers(upstream.headers());
             let media_type = response_media_type(upstream.headers());
@@ -4334,40 +4291,9 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             // sometimes omits the `Content-Type` response header.
             let is_sse = media_type == "text/event-stream"
                 || (active_is_codex_oauth && status == StatusCode::OK && media_type.is_empty());
-            let identity = response_is_identity(upstream.headers());
-            if is_sse && !identity {
-                state.usage_ledger.record_completion(
-                    &ledger_ctx,
-                    StatusCode::BAD_GATEWAY.as_u16(),
-                    true,
-                    0,
-                    None,
-                    None,
-                );
-                log(
-                    route,
-                    StatusCode::BAD_GATEWAY,
-                    estimate,
-                    attempts,
-                    Some("unsupported_sse_encoding"),
-                );
-                if let Some(mode) = active_mode {
-                    return bridge::mode_error(mode, StatusCode::BAD_GATEWAY);
-                }
-                return failure(
-                    StatusCode::BAD_GATEWAY,
-                    "unsupported_sse_encoding",
-                    0,
-                    0,
-                    "bytes",
-                );
-            }
-            let codex_sse_to_json =
-                active_codex_collect_sse && status == StatusCode::OK && is_sse && identity;
+            let codex_sse_to_json = active_codex_collect_sse && status == StatusCode::OK && is_sse;
             if let Some(mode) = active_mode
-                && (status != StatusCode::OK
-                    || !identity
-                    || (!codex_sse_to_json && active_streaming != is_sse))
+                && (status != StatusCode::OK || (!codex_sse_to_json && active_streaming != is_sse))
             {
                 let code = if status.is_client_error() || status.is_server_error() {
                     status
@@ -4406,7 +4332,15 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
             let no_body = parts.method == Method::HEAD
                 || matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
             if codex_sse_to_json && !no_body {
-                let Some(collected) = oauth::collect_responses_sse_to_json(upstream).await else {
+                let collected =
+                    decoding
+                        .read(upstream, MAX_JSON_BODY_BYTES)
+                        .await
+                        .and_then(|raw| {
+                            oauth::extract_completed_response_from_sse(&raw)
+                                .ok_or("invalid_responses_sse")
+                        });
+                let Ok(collected) = collected else {
                     return record_upstream_body_failure(
                         &state,
                         &parts.method,
@@ -4418,7 +4352,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         ticket,
                         ledger_ctx,
                         active_mode,
-                        "invalid_responses_sse",
+                        collected.unwrap_err(),
                         did_failover,
                         redacted_count,
                         did_oauth_refresh,
@@ -4547,10 +4481,10 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                 {
                     headers.insert(header::RETRY_AFTER, val);
                 }
-                let inspect_json = !no_body && identity && is_json_media_type(&media_type);
+                let inspect_json = !no_body && is_json_media_type(&media_type);
                 let expected_bytes = if no_body {
                     Some(0)
-                } else if is_sse || translating {
+                } else if is_sse || translating || decoding.is_encoded() {
                     None
                 } else {
                     upstream.content_length()
@@ -4640,7 +4574,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     } else {
                         sse::Mode::Default
                     };
-                    let events = sse::validated(upstream.bytes_stream(), sse_mode, report_error);
+                    let events = sse::validated(decoding.stream(upstream), sse_mode, report_error);
                     let vault = restore_privacy.then(|| Arc::clone(&state.privacy));
                     macro_rules! finish_sse {
                         ($stream:expr) => {
@@ -4672,7 +4606,7 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                     }
                 } else {
                     response_stream(
-                        upstream.bytes_stream().map(move |result| {
+                        decoding.stream(upstream).map(move |result| {
                             if result.is_err() {
                                 report_error("upstream_body_error");
                             }

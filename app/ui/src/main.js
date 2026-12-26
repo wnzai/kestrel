@@ -245,6 +245,25 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     return key ? t(key) : method ? String(method) : null;
   }
 
+  function cooldownBadges(st) {
+    const now = Date.now();
+    return (st.cooldowns ?? []).map((cd) => {
+      const until = Number(cd.until_unix_ms);
+      if (!Number.isFinite(until) || until <= now) return "";
+      const seconds = Math.ceil((until - now) / 1000);
+      return `<span class="tag warn cooldown" data-testid="cooldown">${t("cooldown")} · ${escape(cd.key || cd.provider)} · <time data-until="${until}">${countdown(seconds)}</time></span>`;
+    }).join("");
+  }
+
+  function updateCooldowns() {
+    const now = Date.now();
+    for (const timer of root.querySelectorAll(".cooldown time")) {
+      const seconds = Math.ceil((Number(timer.dataset.until) - now) / 1000);
+      if (seconds <= 0) timer.parentElement.remove();
+      else timer.textContent = countdown(seconds);
+    }
+  }
+
   function poolCard(st) {
     const providers = st.providers ?? [];
     const providerMap = new Map(providers.map((p) => [p.name, p]));
@@ -273,7 +292,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       return `<div class="provider ${p.enabled ? "" : "disabled"}" data-testid="provider">
         <div class="provider-top"><span class="dot ${dotClass}"></span>
           <strong class="mono">${escape(p.name)}</strong><span class="muted mono small">${escape(p.protocol)}</span>${oauthBadge}${state}
-          <span class="muted mono small push">${escape(num(u.requests ?? 0))} req${u.status_429 || u.status_503 ? ` · <b class="bad">${escape(u.status_429 ?? 0)}×429 ${escape(u.status_503 ?? 0)}×503</b>` : ""}</span></div>
+          <span class="muted mono small push">${escape(num(u.requests ?? 0))} ${t("attempts")}${u.status_429 || u.status_503 ? ` · <b class="bad">${escape(u.status_429 ?? 0)}×429 ${escape(u.status_503 ?? 0)}×503</b>` : ""}</span></div>
         ${metaLine}</div>`;
     }).join("");
     const groups = (st.groups ?? []).map((g) => {
@@ -296,6 +315,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     }).join("");
     const events = (st.failovers ?? []).slice(-3).reverse().map((e) => `<li><span class="mono muted">${escape(clock(e.time_unix_ms))}</span> <code>${escape(e.reason)}</code> <span class="mono">${escape(String(e.from ?? "").replace(/^https?:\/\//, ""))} → ${escape(String(e.to ?? "").replace(/^https?:\/\//, ""))}</span></li>`).join("");
     return `<section class="card" data-testid="routes"><div class="card-head"><h2>${t("providers")}</h2>${hasAnyOAuth ? `<span class="tag ok">${escape(t("oauthZeroPii"))}</span>` : ""}<span class="tag ${st.failover_count ? "live" : ""}">${t("failovers")} · ${escape(st.failover_count ?? 0)}</span></div>
+      <div class="cooldowns">${cooldownBadges(st)}</div>
       <div class="providers">${rows || servers(st.upstreams)}</div>
       ${groups ? `<h3 class="sub">${t("groupsTitle")} <span class="muted">· ${t("groupsHint")}</span></h3><div class="groups">${groups}</div>` : ""}
       ${events ? `<ul class="events">${events}</ul>` : ""}</section>`;
@@ -319,6 +339,13 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       </div>`).join("")}</div>`;
   }
 
+  function cost(b) {
+    if (b.priced === false || b.unpriced_requests) {
+      return (b.cost_usd ? usd(b.cost_usd) + " + " : "") + t("unpriced");
+    }
+    return usd(b.cost_usd ?? 0);
+  }
+
   function quotaCard(st) {
     const l = st.usage_ledger;
     if (!l) return "";
@@ -329,6 +356,14 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     const hitPct = tot.cache_hit_rate_pct ?? (tot.input_tokens ? Math.min(100, Math.round((cacheRead / tot.input_tokens) * 1000) / 10) : 0);
     const savedUsd = tot.cache_saved_usd ?? l.cache?.saved_usd ?? 0;
     const burn = st.burn_rate ?? {};
+    const attempts = tot.upstream_attempts ?? tot.requests ?? 0;
+    const requests = tot.client_requests ?? Math.max(0, attempts - (tot.failovers ?? 0));
+    const count = (n, key) => `${num(n)} ${n === 1 && app.locale === "en" ? t(key).slice(0, -1) : t(key)}`;
+    const observed = burn.observed_seconds ?? (burn.window_minutes ?? 0) * 60;
+    const showRate = burn.samples == null || burn.samples >= 2 || observed >= 60;
+    const rate = burn.unpriced_requests && !burn.usd_per_hour
+      ? t("unpriced")
+      : usd(burn.usd_per_hour ?? 0) + "/h" + (burn.unpriced_requests ? " + " + t("unpriced") : "");
     const dimMap = app.quotaDim === "model"
       ? (l.by_model ?? {})
       : app.quotaDim === "client"
@@ -346,17 +381,18 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         <div class="seg" role="group">${winTabs}</div>
         <button class="small-btn" data-action="export-csv">${t("exportCsv")}</button>
       </div>
+      <p class="small muted">${t("costNote")}</p>
       <div class="kpis kpis-6">
-        <div><span class="label">${t("spendUsd")}</span><strong>${escape(usd(tot.cost_usd ?? 0))}</strong><span class="muted mono small">${escape(num(tot.requests ?? 0))} ${t("requests")}</span></div>
+        <div><span class="label">${t("spendUsd")}</span><strong>${escape(cost(tot))}</strong><span class="muted small">${count(requests, "clientRequests")} · ${count(attempts, "attempts")}</span></div>
         <div><span class="label">${t("tokensIn")}</span><strong>${escape(num(tot.input_tokens ?? 0))}</strong><span class="muted mono small">rd ${escape(num(cacheRead))} · wr ${escape(num(cacheWrite))}</span></div>
         <div><span class="label">${t("tokensOut")}</span><strong>${escape(num(tot.output_tokens ?? 0))}</strong><span class="muted mono small">${t("rateLimits")}: <b class="${tot.status_429 || tot.status_503 ? "bad" : ""}">${escape(tot.status_429 ?? 0)}/${escape(tot.status_503 ?? 0)}</b></span></div>
         <div><span class="label">${t("cacheSaved")}</span><strong class="good">${escape(usd(savedUsd))}</strong><span class="muted mono small">${escape(t("cacheHit", { pct: Number(hitPct).toFixed(1) }))}</span></div>
-        <div><span class="label">${t("burnRate")}</span><strong>${escape(usd(burn.usd_per_hour ?? 0))}/h</strong><span class="muted mono small">${escape(Number(burn.tokens_per_minute ?? 0).toFixed(0))} tok/m</span></div>
+        <div><span class="label">${t("burnRate")} · ${t("observed")} ${countdown(observed)}</span><strong>${showRate ? escape(rate) : "—"}</strong><span class="muted mono small">${showRate ? Number(burn.tokens_per_minute ?? 0).toFixed(0) + " tok/min" : "—"}</span></div>
       </div>
       <div class="dim-bar"><div class="seg" role="group">${dimTabs}</div><code class="hint">magpie-rust quota --today --by-model --by-client</code></div>
       <div class="usage" data-testid="usage-breakdown">${by.length ? by.map(([name, b]) => {
         const sum = (b.input_tokens ?? 0) + (b.output_tokens ?? 0);
-        return `<div class="usage-row"><span class="mono" title="${escape(name)}">${escape(name)}</span><div class="meter thin"><span class="blue" style="width:${percent(sum, max)}%"></span></div><span class="mono muted small">${num(sum)}${b.cost_usd ? ` · ${usd(b.cost_usd)}` : ""}</span></div>`;
+        return `<div class="usage-row"><span class="mono" title="${escape(name)}">${escape(name)}</span><div class="meter thin"><span class="blue" style="width:${percent(sum, max)}%"></span></div><span class="mono muted small">${num(sum)} · ${escape(cost(b))}</span></div>`;
       }).join("") : `<p class="muted small">${t("noRequests")}</p>`}</div></section>`;
   }
 
@@ -424,7 +460,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
     });
     const rows = recentList.map((r) => {
       const target = r.provider ? (r.routed_model ? `${r.provider}/${r.routed_model}` : r.provider) : r.path;
-      const routeText = r.request_model && r.request_model !== r.routed_model ? `${r.request_model} → ${target}` : target;
+      const routeText = r.request_model && r.request_model !== r.routed_model && r.request_model !== target ? `${r.request_model} → ${target}` : target;
       const timing = r.ttfb_ms != null && Math.abs((r.duration_ms ?? 0) - r.ttfb_ms) >= 1
         ? `${ms(r.ttfb_ms)} / ${ms(r.duration_ms)}`
         : ms(r.duration_ms);
@@ -434,7 +470,9 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       const flags = (r.flags ?? []).map((f) => `<span class="tag ${f.includes("blocked") || f === "incomplete_stream" ? "warn" : "live"}">${escape(f)}</span>`).join(" ");
       const resultHtml = r.blocked
         ? `<span class="reason">${escape(t("blocked", { reason: r.reason }))}</span>${flags ? ` ${flags}` : ""}`
-        : (flags || `<span class="muted">${t("forwarded")}</span>`);
+        : r.status >= 400
+          ? `<span class="reason bad">${escape(r.reason || r.status)}</span> ${flags}`
+          : (flags || `<span class="muted">${t("forwarded")}</span>`);
       return `
       <tr class="${r.blocked ? "blocked" : ""}" data-testid="request-row">
         <td class="mono">${escape(clock(r.time_unix_ms))}</td>
@@ -443,7 +481,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         <td class="mono">${escape(r.status)}</td>
         <td class="mono">${escape(timing)}</td>
         <td class="mono">${escape(tokText)}</td>
-        <td class="mono">${escape(r.cost_usd ? usd(r.cost_usd) : "–")}</td>
+        <td class="mono">${escape(r.priced === false || r.cost_usd ? cost(r) : "–")}</td>
         <td>${resultHtml}</td></tr>`;
     }).join("");
     return `${alertsBanner(st)}${tiles}${agentsCard(st)}
@@ -452,7 +490,7 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
         <section class="card"><h2>${t("tasks")}</h2><div class="tasks">${tasks}</div></section>
         <section class="card" data-testid="recent-requests"><div class="card-head"><h2>${t("recent")}</h2>
           <label class="toggle-inline small muted"><input type="checkbox" data-action="errors-only" ${app.errorsOnly ? "checked" : ""}> ${t("errorsOnly")}</label></div>
-        ${rows ? `<div class="scroll"><table><thead><tr><th>${t("colTime")}</th><th>${t("colClient")}</th><th>${t("colRoute")}</th><th>${t("colStatus")}</th><th>${t("colDuration")}</th><th>${t("colTokens")}</th><th>${t("colCost")}</th><th>${t("colResult")}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${t("noRequests")}</p>`}
+        ${rows ? `<div class="scroll"><table><thead><tr><th>${t("colTime")} · ${t("localTime")}</th><th>${t("colClient")}</th><th>${t("colRoute")}</th><th>${t("colStatus")}</th><th>${t("colDuration")}</th><th>${t("colTokens")}</th><th>${t("colCost")}</th><th>${t("colResult")}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${t("noRequests")}</p>`}
         </section></div>
       ${controls()}`;
   }
@@ -757,11 +795,15 @@ export function createApp(root, { bridge = createBridge(), storage = globalThis.
       // Non-blocking background check using 24 h cache; never delays startup or gateway.
       void runUpdateCheck(false);
     }
+    app.cooldownTimer = setInterval(updateCooldowns, 1000);
     if (pollMs) app.timer = setInterval(() => {
       if (app.setup?.configured && app.tab !== "settings" && !app.busy && !app.manual) refresh();
     }, pollMs);
   };
-  app.stop = () => clearInterval(app.timer);
+  app.stop = () => {
+    clearInterval(app.cooldownTimer);
+    clearInterval(app.timer);
+  };
   app.render = render;
   app.refresh = refresh;
   app.checkUpdate = runUpdateCheck;

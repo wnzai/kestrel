@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createBridge } from "../ui/src/bridge.js";
-import { bytes, ms, percent, relativeExpiry } from "../ui/src/format.js";
+import { bytes, ms, percent, relativeExpiry, uptime } from "../ui/src/format.js";
 import { initialLocale, messages, systemLocale, translate } from "../ui/src/i18n.js";
 import { snippets } from "../ui/src/snippets.js";
 import { firstRunMock, runningMock } from "./mock-status.js";
@@ -611,4 +611,44 @@ describe("observability dashboard", () => {
     errToggle.dispatchEvent(new Event("change", { bubbles: true }));
     expect(root.querySelectorAll('[data-testid="request-row"]')).toHaveLength(2);
   });
+});
+
+describe("dashboard attribution and cooldowns", () => {
+  it.each([undefined, null, NaN, Infinity, -Infinity])("handles missing or non-finite uptime %s", (value) => {
+    expect(uptime(value)).toBe("—");
+  });
+
+  it.each([["en", "429 cooldown", "Unpriced"], ["zh-CN", "429 冷却", "未定价"]])(
+    "shows escaped, active cooldowns and distinguishes attempts in %s",
+    async (locale, label, price) => {
+      const mock = structuredClone(runningMock);
+      const st = mock.status;
+      st.uptime_s = undefined;
+      st.cooldowns = [
+        { key: '<img src=x onerror="alert(1)">', until_unix_ms: Date.now() + 60000 },
+        { key: "expired", until_unix_ms: Date.now() - 1000 },
+      ];
+      st.usage_windows.today = { requests: 2, failovers: 1, unpriced_requests: 1 };
+      st.burn_rate = { samples: 1, observed_seconds: 2, tokens_per_minute: 7671 };
+      st.recent_requests = [{ ...st.recent_requests[1], request_model: "openai/gpt-5.5", status: 429, priced: false, cost_usd: 0, flags: [] }];
+      const { app, root } = await mount(mock, [locale]);
+      app.stop();
+      root.querySelector('[data-quota-window="today"]').click();
+      const badge = root.querySelector('[data-testid="cooldown"]');
+      expect(badge.textContent).toContain(label);
+      expect(badge.textContent).toContain("<img");
+      expect(badge.querySelector("img")).toBeNull();
+      expect(root.querySelectorAll('[data-testid="cooldown"]')).toHaveLength(1);
+      const row = root.querySelector('[data-testid="request-row"]');
+      expect(row.textContent).not.toContain("→");
+      expect(row.lastElementChild.textContent).toContain("429");
+      expect(row.textContent).toContain(price);
+      const quota = root.querySelector('[data-testid="quota"]').textContent;
+      expect(quota).toContain(price);
+      expect(quota).toContain("2s");
+      expect(quota).not.toContain("7671 tok/min");
+      expect(quota).toContain(locale === "en" ? "1 client request · 2 upstream attempts" : "1 次客户端请求 · 2 次上游尝试");
+      expect(root.textContent).not.toContain("NaNs");
+    },
+  );
 });
