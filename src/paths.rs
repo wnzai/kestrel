@@ -36,6 +36,8 @@ pub(crate) fn strip_temp_path(err: &io::Error) -> io::Error {
 
 pub(crate) struct ResolvedFile {
     pub(crate) write_path: PathBuf,
+    // The desktop crate only needs this flag when preserving Unix mode bits.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) is_symlink: bool,
     pub(crate) exists: bool,
 }
