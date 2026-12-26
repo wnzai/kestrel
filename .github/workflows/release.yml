@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag whose Android APK should be verified (e.g. v0.12.4). Leave empty for a dry build.
+        description: Release tag whose Android APK should be verified (e.g. v0.12.5). Leave empty for a dry build.
         required: false
   push:
     tags:
@@ -37,6 +37,11 @@ jobs:
           - runner: macos-15
             target: aarch64-apple-darwin
             platform: macos-arm64
+            extension: tar.gz
+            binary: magpie-rust
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x86_64
             extension: tar.gz
             binary: magpie-rust
           - runner: windows-2022
@@ -162,7 +167,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob globstar
-          assets=(magpie-rust-linux-x86_64.tar.gz magpie-rust-macos-arm64.tar.gz magpie-rust-windows-x86_64.zip)
+          assets=(magpie-rust-linux-x86_64.tar.gz magpie-rust-macos-arm64.tar.gz magpie-rust-macos-x86_64.tar.gz magpie-rust-windows-x86_64.zip)
           for archive in "${assets[@]}"; do
             sha256sum --strict --check "$archive.sha256"
             assets+=("$archive.sha256")
@@ -201,35 +206,46 @@ jobs:
           set -euo pipefail
           ver="${VERSION#v}"
           mac_sha=$(awk '{print $1}' magpie-rust-macos-arm64.tar.gz.sha256)
+          intel_sha=$(awk '{print $1}' magpie-rust-macos-x86_64.tar.gz.sha256)
           lin_sha=$(awk '{print $1}' magpie-rust-linux-x86_64.tar.gz.sha256)
           if [ -z "${TAP_TOKEN:-}" ]; then
             echo "::notice::HOMEBREW_TAP_TOKEN secret is not set; skipping automatic wnzai/homebrew-tap update."
             echo "Manual update values for Formula/magpie-rust.rb:"
             echo "  version: $ver"
             echo "  macos-arm64 sha256: $mac_sha"
+            echo "  macos-x86_64 sha256: $intel_sha"
             echo "  linux-x86_64 sha256: $lin_sha"
             exit 0
           fi
           tmp=$(mktemp -d)
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/wnzai/homebrew-tap.git" "$tmp/tap"
           # Keep edits made in the tap. A concurrent push will reject our non-fast-forward push.
-          python3 - "$tmp/tap/Formula/magpie-rust.rb" "$ver" "$mac_sha" "$lin_sha" <<'PYTHON'
+          python3 - "$tmp/tap/Formula/magpie-rust.rb" "$ver" "$mac_sha" "$intel_sha" "$lin_sha" <<'PYTHON'
           import pathlib, re, sys
 
           path = pathlib.Path(sys.argv[1])
-          version, mac, linux = sys.argv[2:]
+          version, mac, intel, linux = sys.argv[2:]
           formula = path.read_text()
           current = re.findall(r'^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', formula, re.M)
           if len(current) != 1 or tuple(map(int, current[0].split("."))) > tuple(map(int, version.split("."))):
               raise SystemExit("Unexpected or newer Homebrew formula version")
           formula = formula.replace(f'  version "{current[0]}"', f'  version "{version}"')
           base = "https://github.com/wnzai/magpie-rust/releases/download/"
-          for archive, digest in (("macos-arm64", mac), ("linux-x86_64", linux)):
+          for archive, digest in (("macos-arm64", mac), ("macos-x86_64", intel), ("linux-x86_64", linux)):
               url = f"{base}v{current[0]}/magpie-rust-{archive}.tar.gz"
               pattern = rf'^( +url "){re.escape(url)}"\n( +sha256 ")[0-9a-f]{{64}}"$'
               def update(match):
                   return f'{match[1]}{base}v{version}/magpie-rust-{archive}.tar.gz"\n{match[2]}{digest}"'
               formula, count = re.subn(pattern, update, formula, flags=re.M)
+              if archive == "macos-x86_64" and count == 0 and "magpie-rust-macos-x86_64" not in formula:
+                  # The first Intel release also needs a new platform block in the tap.
+                  marker = "  on_macos do\n"
+                  if formula.count(marker) != 1 or formula.count("    on_intel do") != 1:
+                      raise SystemExit("Unexpected Homebrew platform layout")
+                  block = (f'    on_intel do\n      url "{base}v{version}/magpie-rust-{archive}.tar.gz"\n'
+                           f'      sha256 "{digest}"\n    end\n')
+                  formula = formula.replace(marker, marker + block)
+                  continue
               if count != 1:
                   raise SystemExit(f"Unexpected Homebrew URL or checksum for {archive}")
           path.write_text(formula)

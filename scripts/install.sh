@@ -32,7 +32,8 @@ done
 case "$(uname -s):$(uname -m)" in
     Linux:x86_64) platform=linux-x86_64; target=x86_64-unknown-linux-gnu ;;
     Darwin:arm64) platform=macos-arm64; target=aarch64-apple-darwin ;;
-    *) fail "prebuilt installer supports Linux x86_64 and macOS arm64. See docs/support-matrix.md." ;;
+    Darwin:x86_64) platform=macos-x86_64; target=x86_64-apple-darwin ;;
+    *) fail "prebuilt installer supports Linux x86_64 and macOS arm64 or x86_64. See docs/support-matrix.md." ;;
 esac
 
 download() {
@@ -61,10 +62,10 @@ if [ -z "$tag" ]; then
     esac
 fi
 case "$tag" in
-    *[!v0-9.]*) fail "expected a stable release tag such as v0.12.4" ;;
+    *[!v0-9.]*) fail "expected a stable release tag such as v0.12.5" ;;
 esac
 printf '%s\n' "$tag" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+' ||
-    fail "expected a stable release tag such as v0.12.4"
+    fail "expected a stable release tag such as v0.12.5"
 
 work_dir=$(mktemp -d)
 pending=

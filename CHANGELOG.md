@@ -5,6 +5,20 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.5] - 2026-12-26
+
+### Fixed
+
+- **Usage recovery (#69)** — Rebuilding usage state skips individual malformed JSONL lines, including invalid UTF-8. Quota and tail retain valid entries.
+- **Gateway (#69)** — Decode stacked gzip, Brotli and deflate responses in reverse order, including mixed-case headers, x-gzip and raw deflate. Shared memory limits and chunked buffering protect against oversized responses.
+- **Privacy (#69)** — Strip client cookies before forwarding to named providers, redact refresh tokens and show only provider origins in status. Serve favicon requests locally.
+- **Usage displays (#69)** — Show cooldown countdowns, clear expired limits, distinguish client requests from upstream attempts and label unpriced models. Cost estimates are for reference.
+- **Dashboard (#69)** — Switch between English and Chinese and between light and dark themes. Narrow screens show stacked bars and the desktop request table spans the full width.
+
+### Changed
+
+- Added a macOS x86_64 CLI archive and updated the CLI, Desktop, Android Companion (versionCode 39), installer and documentation to 0.12.5.
+
 ## [0.12.4] - 2026-12-26
 
 ### Fixed

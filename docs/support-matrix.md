@@ -7,6 +7,7 @@ the assets attached to a published GitHub Release.
 | --- | --- | --- | --- |
 | Linux x86_64 | `x86_64-unknown-linux-gnu` on Ubuntu 22.04 | `.tar.gz` | `scripts/install.sh` |
 | macOS arm64 | `aarch64-apple-darwin` on macOS 15 | `.tar.gz` | `scripts/install.sh` |
+| macOS x86_64 | `x86_64-apple-darwin` on macOS 15 | `.tar.gz` | `scripts/install.sh` |
 | Windows x86_64 | `x86_64-pc-windows-msvc` on Windows Server 2022 | `.zip` | Verify and extract manually |
 
 The release jobs run the localhost mock tests and check the CLI on their
