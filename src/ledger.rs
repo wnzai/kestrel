@@ -17,7 +17,6 @@ use std::{
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tempfile::NamedTempFile;
 
 use crate::{
     observability::{self, AlertSeverity, CooldownStatus, QuotaAlert, RateLimitWindow},
@@ -435,14 +434,15 @@ impl Drop for LazyFileLockGuard<'_> {
 }
 
 fn open_lock_file(path: &Path) -> io::Result<fs::File> {
+    let resolved = crate::paths::resolve_for_write(path)?;
     let file = OpenOptions::new()
-        .create(true)
+        .create(!resolved.exists)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(path)?;
+        .open(resolved.write_path)?;
     #[cfg(unix)]
-    {
+    if !resolved.is_symlink {
         use std::os::unix::fs::PermissionsExt;
         let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
     }
@@ -456,13 +456,18 @@ fn read_reset_epoch(path: Option<&Path>) -> u64 {
 }
 
 fn write_reset_epoch(path: &Path, epoch: u64) -> io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| crate::paths::strip_temp_path(&e))?;
-    writeln!(tmp, "{epoch}")?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path)
-        .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
-    Ok(())
+    crate::paths::write_atomic(path, format!("{epoch}\n").as_bytes(), false, Some(0o600))
+}
+
+fn open_jsonl_for_append(path: &Path) -> io::Result<fs::File> {
+    let resolved = crate::paths::resolve_file(path)?;
+    if resolved.is_symlink {
+        crate::paths::ensure_writable(&resolved.write_path)?;
+    }
+    OpenOptions::new()
+        .create(!resolved.exists)
+        .append(true)
+        .open(resolved.write_path)
 }
 
 /// Atomically clears persisted usage ledger files and bumps the reset epoch under
@@ -486,16 +491,31 @@ pub fn reset_ledger_dir(dir: &Path) -> Result<(), String> {
         )
     })?;
 
+    // Check both data files before committing the epoch. A failed reset must
+    // not tell a live gateway to discard its counters for an invalid target.
+    let check = |path: &Path| {
+        crate::paths::resolve_for_write(path)
+            .map_err(|e| format!("cannot reset {}: {e}", path.display()))
+    };
+    let jsonl = check(&jsonl_path)?;
+    let state = check(&state_path)?;
     let next_epoch = read_reset_epoch(Some(&epoch_path)).saturating_add(1);
     write_reset_epoch(&epoch_path, next_epoch)
         .map_err(|e| format!("cannot write {}: {e}", epoch_path.display()))?;
 
-    for p in [&jsonl_path, &state_path] {
-        match fs::remove_file(p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("cannot remove {}: {e}", p.display())),
-        }
+    if jsonl.is_symlink {
+        crate::paths::write_atomic(&jsonl_path, b"", false, Some(0o600))
+            .map_err(|e| format!("cannot clear {}: {e}", jsonl_path.display()))?;
+    } else if jsonl.exists {
+        fs::remove_file(&jsonl_path)
+            .map_err(|e| format!("cannot remove {}: {e}", jsonl_path.display()))?;
+    }
+    if state.is_symlink {
+        write_snapshot(&state_path, &LedgerSnapshot::default())
+            .map_err(|e| format!("cannot clear {}: {e}", state_path.display()))?;
+    } else if state.exists {
+        fs::remove_file(&state_path)
+            .map_err(|e| format!("cannot remove {}: {e}", state_path.display()))?;
     }
     Ok(())
 }
@@ -593,7 +613,7 @@ impl UsageLedger {
                 state.pending_jsonl.push_back(line);
             }
             if !state.pending_jsonl.is_empty() {
-                match OpenOptions::new().create(true).append(true).open(jsonl) {
+                match open_jsonl_for_append(jsonl) {
                     Ok(mut file) => {
                         while let Some(line) = state.pending_jsonl.front() {
                             let orig_len = file.metadata().map(|m| m.len()).ok();
@@ -1395,14 +1415,9 @@ fn load_snapshot(state_path: Option<&Path>, jsonl_path: Option<&Path>) -> Ledger
 }
 
 fn write_snapshot(path: &Path, snap: &LedgerSnapshot) -> io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let data = serde_json::to_vec_pretty(snap).map_err(io::Error::other)?;
-    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| crate::paths::strip_temp_path(&e))?;
-    tmp.write_all(&data)?;
-    tmp.write_all(b"\n")?;
-    tmp.persist(path)
-        .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
-    Ok(())
+    let mut data = serde_json::to_vec_pretty(snap).map_err(io::Error::other)?;
+    data.push(b'\n');
+    crate::paths::write_atomic(path, &data, false, Some(0o600))
 }
 
 fn load_window_events(jsonl_path: Option<&Path>) -> VecDeque<UsageEvent> {
@@ -2258,6 +2273,137 @@ mod tests {
         assert!(
             csv.contains("today,model,claude-sonnet-4-6,1,1,0,0,0,0,100000,5000,80000,10000,80.0,")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_ledger_preserves_targets_and_modes_through_record_and_reset() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let targets = root.join("中文 路径");
+        fs::create_dir(&targets).unwrap();
+        let names = [
+            "usage.lock",
+            "usage.jsonl",
+            "usage-state.json",
+            "usage-reset.epoch",
+        ];
+        for name in names {
+            let target = targets.join(name);
+            fs::write(&target, b"").unwrap();
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+            symlink(name, targets.join(format!("{name}.link"))).unwrap();
+            symlink(format!("中文 路径/{name}.link"), root.join(name)).unwrap();
+        }
+        let ledger = UsageLedger::open(Some(root.to_path_buf()));
+        let ctx = test_ctx("mock", None, "claude", None, Some("m"), None);
+        ledger.record_completion(&ctx, 200, false, 32, Some(10), Some(5));
+        assert_eq!(
+            fs::read_to_string(targets.join("usage.jsonl"))
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+        assert_eq!(
+            load_snapshot(Some(&targets.join("usage-state.json")), None)
+                .totals
+                .requests,
+            1
+        );
+
+        reset_ledger_dir(root).unwrap();
+        assert_eq!(
+            fs::read_to_string(targets.join("usage-reset.epoch")).unwrap(),
+            "1\n"
+        );
+        assert!(fs::read(targets.join("usage.jsonl")).unwrap().is_empty());
+        assert_eq!(ledger.snapshot().totals.requests, 0);
+        assert_eq!(
+            UsageLedger::open(Some(root.to_path_buf()))
+                .snapshot()
+                .totals
+                .requests,
+            0
+        );
+        ledger.record_completion(&ctx, 200, false, 32, Some(10), Some(5));
+        drop(ledger);
+        assert_eq!(
+            UsageLedger::open(Some(root.to_path_buf()))
+                .snapshot()
+                .totals
+                .requests,
+            1
+        );
+        for name in names {
+            assert!(root.join(name).is_symlink());
+            assert!(targets.join(format!("{name}.link")).is_symlink());
+            assert_eq!(
+                fs::metadata(targets.join(name))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o640
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reset_rejects_invalid_links_before_changing_any_ledger_data() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        for name in [
+            "usage.lock",
+            "usage.jsonl",
+            "usage-state.json",
+            "usage-reset.epoch",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let path = root.join(name);
+            let target = root.join("target");
+            symlink("target", &path).unwrap();
+            for other in ["usage.jsonl", "usage-state.json", "usage-reset.epoch"] {
+                if other != name {
+                    fs::write(root.join(other), b"9\n").unwrap();
+                }
+            }
+            for message in ["dangling symlink", "read-only"] {
+                if message == "read-only" {
+                    fs::write(&target, b"9\n").unwrap();
+                    fs::set_permissions(&target, fs::Permissions::from_mode(0o444)).unwrap();
+                }
+                let err = reset_ledger_dir(root).unwrap_err();
+                assert!(err.contains(message), "{err}");
+                assert!(path.is_symlink());
+                if name == "usage.jsonl" {
+                    assert!(
+                        open_jsonl_for_append(&path)
+                            .unwrap_err()
+                            .to_string()
+                            .contains(message)
+                    );
+                }
+                if name == "usage-state.json" {
+                    assert!(
+                        write_snapshot(&path, &LedgerSnapshot::default())
+                            .unwrap_err()
+                            .to_string()
+                            .contains(message)
+                    );
+                }
+                assert_eq!(target.exists(), message == "read-only");
+                for other in ["usage.jsonl", "usage-state.json", "usage-reset.epoch"] {
+                    if other != name || target.exists() {
+                        assert_eq!(fs::read(root.join(other)).unwrap(), b"9\n");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
