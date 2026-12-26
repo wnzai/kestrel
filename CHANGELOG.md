@@ -5,6 +5,18 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.6] - 2026-12-26
+
+### Fixed
+
+- **Custom `--listen` lifecycle & client port mismatch diagnostics** — `magpie-rust up --listen <addr>` now persists the active managed gateway address so `status`, `doctor`, `quota`, and `tail` report the running address and PID instead of falling back to `127.0.0.1:8787` and showing `Stopped`. When bound clients still point to a different port, `status` and `doctor` warn about the mismatch and show the re-bind command.
+- **Startup error surfacing & boolean environment variables** — `magpie-rust up` now surfaces the actual child `serve` error (such as invalid CLI/environment values) instead of only the trailing `For more information, try '--help'.` line. All boolean `MAGPIE_RUST_*` environment variables (`MAGPIE_RUST_SHARED_IDEMPOTENCY`, `MAGPIE_RUST_FAILOVER_ON_5XX`, `MAGPIE_RUST_PERSIST_SESSIONS`, `MAGPIE_RUST_PRIVACY`, `MAGPIE_RUST_SHARE`, `MAGPIE_RUST_REQUIRE_KEY_LOCAL`) now accept `true`/`false`, `1`/`0`, and `yes`/`no` (case-insensitive), documented in the READMEs.
+- **Local JSON validation on same-protocol passthrough** — `POST /v1/messages`, `POST /v1/chat/completions`, and `POST /v1/responses` now reject empty bodies, invalid JSON, and non-object JSON locally with HTTP `400` (`invalid_request_json`, `x-should-retry: false`) before contacting any upstream or recording upstream quota, without affecting valid large or streaming requests.
+
+### Changed
+
+- Updated the CLI, Desktop, Android Companion (versionCode 40), installer, website, and documentation to 0.12.6.
+
 ## [0.12.5] - 2026-12-26
 
 ### Fixed

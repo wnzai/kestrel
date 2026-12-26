@@ -10,21 +10,43 @@ use std::{
     time::Duration,
 };
 
+fn extract_startup_error(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('{'))
+        .filter(|line| !line.eq_ignore_ascii_case("For more information, try '--help'."))
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    if let Some(pos) = lines.iter().rposition(|line| line.starts_with("error:")) {
+        let mut parts = vec![lines[pos]];
+        for next in &lines[pos + 1..] {
+            if next.starts_with("Usage:") {
+                break;
+            }
+            parts.push(next);
+            if parts.len() >= 3 {
+                break;
+            }
+        }
+        return Some(parts.join(" "));
+    }
+    lines.last().map(|line| {
+        line.strip_prefix("magpie-rust: ")
+            .unwrap_or(line)
+            .to_owned()
+    })
+}
+
 fn read_startup_error(log_path: &std::path::Path, start_offset: u64) -> Option<String> {
     let mut file = fs::File::open(log_path).ok()?;
     file.seek(SeekFrom::Start(start_offset)).ok()?;
     let mut buf = Vec::new();
     file.take(16 * 1024).read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf);
-    text.lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with('{'))
-        .map(|line| {
-            line.strip_prefix("magpie-rust: ")
-                .unwrap_or(line)
-                .to_owned()
-        })
+    extract_startup_error(&text)
 }
 
 const LEASE: &str = "MAGPIE_RUST_BACKGROUND_LEASE";
@@ -45,12 +67,30 @@ pub fn running_lock() -> io::Result<Option<fs::File>> {
     Ok(Some(file))
 }
 
+fn listen_path(pid_path: &std::path::Path) -> PathBuf {
+    pid_path.with_extension("listen")
+}
+
 fn is_running_lock_held(pid_path: &std::path::Path) -> bool {
     let running_path = pid_path.with_extension("running");
     let Ok(file) = fs::File::options().write(true).open(&running_path) else {
         return false;
     };
     fs2::FileExt::try_lock_exclusive(&file).is_err()
+}
+
+/// Returns the listen address of the currently running managed gateway for this
+/// config home, if its `.pid` lease exists and its `.running` lock is held.
+pub fn active_managed_listen() -> Option<SocketAddr> {
+    let pid_path = setup::config_path()?.with_extension("pid");
+    if !pid_path.exists() || !is_running_lock_held(&pid_path) {
+        return None;
+    }
+    fs::read_to_string(listen_path(&pid_path))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// Returns the PID of the gateway managed by this home if it is currently
@@ -165,6 +205,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
         };
         let file = open_lock(&path.with_extension("running"))?;
         fs::remove_file(&path)?;
+        let _ = fs::remove_file(listen_path(&path));
         for _ in 0..50 {
             if fs2::FileExt::try_lock_exclusive(&file).is_ok() {
                 println!("Released gateway PID {id}");
@@ -181,8 +222,11 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
         Command::Up { listen } => *listen,
         _ => None,
     };
+    let managed_listen = active_managed_listen();
     let addr: SocketAddr = if let Some(listen) = listen_override {
         listen
+    } else if let Some(active) = managed_listen {
+        active
     } else {
         env::var("MAGPIE_RUST_LISTEN")
             .ok()
@@ -239,7 +283,14 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
             }
             data["running"] = json!(running);
             data["listen"] = json!(addr);
-            data["clients"] = clients::report(home, None, true, false)?["clients"].take();
+            let mut client_report = clients::report(home, None, true, false)?;
+            data["clients"] = client_report["clients"].take();
+            if let Some(mismatches) = client_report
+                .get("client_port_mismatches")
+                .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()))
+            {
+                data["client_port_mismatches"] = mismatches.clone();
+            }
             if json {
                 println!("{data}")
             } else {
@@ -360,17 +411,30 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                     println!("\nLAN Sharing:\n  ✓ Enabled  (listen: {addr}, {keys} caller key(s))");
                 }
                 println!("\nClients:");
+                let mismatches = data
+                    .get("client_port_mismatches")
+                    .and_then(Value::as_object);
                 if let Some(clients) = data["clients"].as_object() {
                     for name in ["claude", "codex", "opencode", "gemini"] {
                         if let Some(active) = clients.get(name).and_then(Value::as_bool) {
-                            let (mark, state) = if active {
-                                ("✓", "connected")
+                            if active {
+                                println!("  ✓ {name:<9} connected");
+                            } else if let Some(wired) =
+                                mismatches.and_then(|m| m.get(name)).and_then(Value::as_str)
+                            {
+                                println!(
+                                    "  ! {name:<9} points to http://{wired} (gateway is on http://{addr})"
+                                );
                             } else {
-                                ("✗", "not connected")
-                            };
-                            println!("  {mark} {name:<9} {state}");
+                                println!("  ✗ {name:<9} not connected");
+                            }
                         }
                     }
+                }
+                if mismatches.is_some_and(|m| !m.is_empty()) {
+                    println!(
+                        "  Hint: re-bind mismatched client(s) to http://{addr} (e.g. `MAGPIE_RUST_LISTEN={addr} magpie-rust claude <provider/model>`) or restart the gateway on their port."
+                    );
                 }
             }
         }
@@ -387,14 +451,22 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
             }
             if path.exists() {
                 if is_running_lock_held(&path) {
-                    return Err(
-                        "existing gateway lease found. Run `magpie-rust down` before restarting with `magpie-rust up`."
-                            .into(),
+                    let detail = managed_listen.map_or_else(
+                        || {
+                            "existing gateway lease found. Run `magpie-rust down` before restarting with `magpie-rust up`.".to_owned()
+                        },
+                        |active| {
+                            format!(
+                                "existing gateway lease found (running on http://{active}). Run `magpie-rust down` before restarting with `magpie-rust up`."
+                            )
+                        },
                     );
+                    return Err(detail.into());
                 }
                 // Previous gateway died abruptly (e.g. SIGKILL / crash) and released its OS
                 // `.running` lock, leaving a stale `.pid` lease behind. Clean it up so `up` recovers.
                 let _ = fs::remove_file(&path);
+                let _ = fs::remove_file(listen_path(&path));
                 let _ = fs::remove_file(path.with_extension("running"));
             }
             let log_path = path.with_extension("log");
@@ -431,6 +503,12 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 let _ = child.wait();
                 return Err(e.into());
             }
+            if let Err(e) = clients::write(&listen_path(&path), addr.to_string().as_bytes(), true) {
+                let _ = fs::remove_file(&path);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.into());
+            }
             let require_local = reg_for_share
                 .as_ref()
                 .is_some_and(|r| r.share.require_key_local);
@@ -450,6 +528,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 std::thread::sleep(Duration::from_millis(30));
             }
             let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(listen_path(&path));
             let _ = child.kill();
             let _ = child.wait();
             let detail = read_startup_error(&log_path, log_start)
@@ -465,4 +544,27 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
         _ => unreachable!(),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_startup_error;
+
+    #[test]
+    fn extract_startup_error_surfaces_clap_error_instead_of_help_hint() {
+        let log = "\nerror: invalid value 'bogus' for '--shared-idempotency'\n  [possible values: true, false, 1, 0, yes, no]\n\nFor more information, try '--help'.\n";
+        let extracted = extract_startup_error(log).unwrap();
+        assert!(extracted.contains("invalid value 'bogus'"), "{extracted}");
+        assert!(extracted.contains("--shared-idempotency"), "{extracted}");
+        assert!(!extracted.contains("For more information"), "{extracted}");
+    }
+
+    #[test]
+    fn extract_startup_error_preserves_runtime_error_and_skips_json() {
+        let log = "{\"event\":\"starting\"}\nmagpie-rust: 127.0.0.1:8787 is already in use\n";
+        assert_eq!(
+            extract_startup_error(log).as_deref(),
+            Some("127.0.0.1:8787 is already in use")
+        );
+    }
 }

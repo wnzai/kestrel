@@ -2174,3 +2174,297 @@ fn install_script_selects_shell_rc_for_zsh_bash_fish_and_fallback() {
         );
     }
 }
+
+#[test]
+fn up_listen_persists_runtime_address_for_status_doctor_and_warns_mismatched_clients() {
+    struct DownGuard(std::path::PathBuf, std::path::PathBuf);
+    impl Drop for DownGuard {
+        fn drop(&mut self) {
+            let _ = Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+                .env("HOME", &self.0)
+                .env("USERPROFILE", &self.0)
+                .env("XDG_CONFIG_HOME", &self.1)
+                .arg("down")
+                .output();
+        }
+    }
+
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let cfg_dir = home.path().join("xdg-config");
+    let data_dir = home.path().join("xdg-data");
+
+    let free_guard = TcpListener::bind("127.0.0.1:0").unwrap();
+    let custom_addr = free_guard.local_addr().unwrap().to_string();
+    drop(free_guard);
+
+    let run_cmd = |extra_env: &[(&str, &str)], args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_")
+                || k == "XDG_CONFIG_HOME"
+                || k == "XDG_DATA_HOME"
+                || k == "APPDATA"
+            {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("XDG_CONFIG_HOME", &cfg_dir)
+            .env("XDG_DATA_HOME", &data_dir)
+            .env("MOCK_KEY", "sk-test-custom-listen");
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        cmd.args(args).output().unwrap()
+    };
+
+    // Add provider and bind Claude to the default 127.0.0.1:8787 address first.
+    let add_out = run_cmd(
+        &[],
+        &[
+            "provider",
+            "add",
+            "pa",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            "http://127.0.0.1:9",
+            "--api-key-env",
+            "MOCK_KEY",
+        ],
+    );
+    assert!(
+        add_out.status.success(),
+        "provider add failed: {}",
+        String::from_utf8_lossy(&add_out.stderr)
+    );
+    let claude_out = run_cmd(&[], &["claude", "pa/m1"]);
+    assert!(
+        claude_out.status.success(),
+        "claude wire failed: {}",
+        String::from_utf8_lossy(&claude_out.stderr)
+    );
+
+    // Start the managed gateway on a custom port via `up --listen` (no MAGPIE_RUST_LISTEN env).
+    let up_out = run_cmd(&[], &["up", "--listen", &custom_addr]);
+    let _guard = DownGuard(home.path().to_path_buf(), cfg_dir.clone());
+    assert!(
+        up_out.status.success(),
+        "up --listen failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&up_out.stdout),
+        String::from_utf8_lossy(&up_out.stderr)
+    );
+    let up_stdout = String::from_utf8_lossy(&up_out.stdout);
+    assert!(
+        up_stdout.contains(&format!("Running http://{custom_addr} PID ")),
+        "{up_stdout}"
+    );
+    let pid: u64 = up_stdout
+        .split("PID ")
+        .nth(1)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    // 1. `status --json` and human `status` must detect the custom address, PID, and client port mismatch.
+    let status_json_out = run_cmd(&[], &["status", "--json", "--offline"]);
+    assert!(status_json_out.status.success());
+    let status_json: serde_json::Value = serde_json::from_slice(&status_json_out.stdout).unwrap();
+    assert_eq!(status_json["running"], true, "{status_json}");
+    assert_eq!(status_json["listen"], custom_addr, "{status_json}");
+    assert_eq!(status_json["pid"], pid, "{status_json}");
+    assert_eq!(status_json["clients"]["claude"], false, "{status_json}");
+    assert_eq!(
+        status_json["client_port_mismatches"]["claude"], "127.0.0.1:8787",
+        "{status_json}"
+    );
+
+    let status_human_out = run_cmd(&[], &["status", "--offline"]);
+    assert!(status_human_out.status.success());
+    let status_human = String::from_utf8_lossy(&status_human_out.stdout);
+    assert!(status_human.contains("✓ Running"), "{status_human}");
+    assert!(
+        status_human.contains(&format!("http://{custom_addr}")),
+        "{status_human}"
+    );
+    assert!(
+        status_human.contains(&format!("PID {pid}")),
+        "{status_human}"
+    );
+    assert!(
+        status_human.contains("points to http://127.0.0.1:8787"),
+        "{status_human}"
+    );
+
+    // 2. `doctor --offline --json` and human `doctor` must report running=true, actual address/PID,
+    //    must NOT suggest `magpie-rust up`, and must warn about the mismatched client port.
+    let doctor_json_out = run_cmd(&[], &["doctor", "--offline", "--json"]);
+    assert!(doctor_json_out.status.success());
+    let doctor_json: serde_json::Value = serde_json::from_slice(&doctor_json_out.stdout).unwrap();
+    assert_eq!(doctor_json["gateway_running"], true, "{doctor_json}");
+    assert_eq!(doctor_json["gateway_pid"], pid, "{doctor_json}");
+    assert_eq!(doctor_json["listen"], custom_addr, "{doctor_json}");
+    assert_eq!(doctor_json["port_available"], false, "{doctor_json}");
+    assert_eq!(
+        doctor_json["client_port_mismatches"]["claude"], "127.0.0.1:8787",
+        "{doctor_json}"
+    );
+    let fixes: Vec<&str> = doctor_json["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        !fixes.contains(&"magpie-rust up"),
+        "doctor should not suggest `magpie-rust up` when running on --listen: {fixes:?}"
+    );
+    assert!(
+        fixes.iter().any(|f| {
+            f.contains("claude") && f.contains("127.0.0.1:8787") && f.contains(&custom_addr)
+        }),
+        "expected client port mismatch hint in doctor fixes: {fixes:?}"
+    );
+
+    let doctor_human_out = run_cmd(&[], &["doctor", "--offline"]);
+    assert!(doctor_human_out.status.success());
+    let doctor_human = String::from_utf8_lossy(&doctor_human_out.stdout);
+    assert!(
+        doctor_human.contains(&format!("Gateway running on {custom_addr} (PID {pid})")),
+        "{doctor_human}"
+    );
+    assert!(
+        doctor_human.contains("points to http://127.0.0.1:8787"),
+        "{doctor_human}"
+    );
+
+    // 3. Re-binding Claude to the active custom port clears the mismatch warning.
+    let rebind_out = run_cmd(
+        &[("MAGPIE_RUST_LISTEN", &custom_addr)],
+        &["claude", "pa/m1"],
+    );
+    assert!(
+        rebind_out.status.success(),
+        "rebind failed: {}",
+        String::from_utf8_lossy(&rebind_out.stderr)
+    );
+    let doctor_after_out = run_cmd(&[], &["doctor", "--offline", "--json"]);
+    assert!(doctor_after_out.status.success());
+    let doctor_after: serde_json::Value = serde_json::from_slice(&doctor_after_out.stdout).unwrap();
+    assert_eq!(doctor_after["clients"]["claude"], true, "{doctor_after}");
+    assert!(
+        doctor_after.get("client_port_mismatches").is_none(),
+        "{doctor_after}"
+    );
+
+    // 4. `down` stops the gateway and clears the runtime listen state.
+    let down_out = run_cmd(&[], &["down"]);
+    assert!(down_out.status.success());
+    let status_stopped_out = run_cmd(&[], &["status", "--json", "--offline"]);
+    assert!(status_stopped_out.status.success());
+    let status_stopped: serde_json::Value =
+        serde_json::from_slice(&status_stopped_out.stdout).unwrap();
+    assert_eq!(status_stopped["running"], false, "{status_stopped}");
+    assert_eq!(
+        status_stopped["listen"], "127.0.0.1:8787",
+        "{status_stopped}"
+    );
+}
+
+#[test]
+fn up_accepts_boolish_env_vars_and_surfaces_real_clap_startup_error() {
+    struct DownGuard(std::path::PathBuf);
+    impl Drop for DownGuard {
+        fn drop(&mut self) {
+            let _ = Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+                .arg("--home")
+                .arg(&self.0)
+                .arg("down")
+                .output();
+        }
+    }
+
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let free_guard = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listen_addr = free_guard.local_addr().unwrap().to_string();
+    drop(free_guard);
+
+    let run_cmd = |extra_env: &[(&str, &str)], args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("MAGPIE_RUST_HOME", home.path())
+            .env("MOCK_KEY", "sk-test-bool");
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        cmd.args(args).output().unwrap()
+    };
+
+    let add_out = run_cmd(
+        &[],
+        &[
+            "provider",
+            "add",
+            "pa",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            "http://127.0.0.1:9",
+            "--api-key-env",
+            "MOCK_KEY",
+        ],
+    );
+    assert!(add_out.status.success());
+
+    // 1. Boolean env vars accept 1/0, yes/no, true/false.
+    let _guard = DownGuard(home.path().to_path_buf());
+    for (shared, failover, persist, privacy, share, req_local) in [
+        ("1", "yes", "TRUE", "0", "no", "false"),
+        ("0", "no", "false", "1", "0", "0"),
+    ] {
+        let up_out = run_cmd(
+            &[
+                ("MAGPIE_RUST_SHARED_IDEMPOTENCY", shared),
+                ("MAGPIE_RUST_FAILOVER_ON_5XX", failover),
+                ("MAGPIE_RUST_PERSIST_SESSIONS", persist),
+                ("MAGPIE_RUST_PRIVACY", privacy),
+                ("MAGPIE_RUST_SHARE", share),
+                ("MAGPIE_RUST_REQUIRE_KEY_LOCAL", req_local),
+            ],
+            &["up", "--listen", &listen_addr],
+        );
+        assert!(
+            up_out.status.success(),
+            "expected boolish env vars ({shared},{failover},{persist},{privacy},{share},{req_local}) to succeed; stdout={} stderr={}",
+            String::from_utf8_lossy(&up_out.stdout),
+            String::from_utf8_lossy(&up_out.stderr)
+        );
+        assert!(run_cmd(&[], &["down"]).status.success());
+    }
+
+    // 2. Invalid env var value must surface the real clap error instead of `For more information, try '--help'.`.
+    let bad_out = run_cmd(
+        &[("MAGPIE_RUST_SHARED_IDEMPOTENCY", "maybe")],
+        &["up", "--listen", &listen_addr],
+    );
+    assert!(!bad_out.status.success());
+    let stderr = String::from_utf8_lossy(&bad_out.stderr);
+    assert!(
+        stderr.contains("invalid value 'maybe'") && stderr.contains("--shared-idempotency"),
+        "expected real clap error in stderr, got:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("For more information, try '--help'"),
+        "should not surface only the trailing clap help hint:\n{stderr}"
+    );
+}

@@ -2123,3 +2123,167 @@ async fn twenty_concurrent_brotli_bombs_are_bounded_and_release_permits() {
     assert_eq!(recovered.status(), 200);
     assert!(recovered.json::<Value>().await.is_ok());
 }
+
+#[tokio::test]
+async fn same_protocol_invalid_json_and_empty_body_rejected_locally_without_upstream_or_quota() {
+    let (addr, hits) = spawn_raw_http_mock(move |_, req| {
+        if req.contains("\"stream\":true") || req.contains("\"stream\": true") {
+            let sse = concat!(
+                "event: message_start\n",
+                "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m1\",\"content\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n",
+                "event: content_block_start\n",
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "event: content_block_delta\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n",
+                "event: content_block_stop\n",
+                "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                "event: message_delta\n",
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n",
+                "event: message_stop\n",
+                "data: {\"type\":\"message_stop\"}\n\n",
+            );
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                sse.len(),
+                sse
+            )
+            .into_bytes()
+        } else {
+            let body = br#"{"id":"msg_ok","type":"message","role":"assistant","model":"m1","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":3}}"#;
+            raw_http_response("application/json", "", body)
+        }
+    })
+    .await;
+
+    let home = tempfile::tempdir().unwrap();
+    let add_out = Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("MAGPIE_RUST_HOME", home.path())
+        .env("MOCK_KEY", "sk-ant-mock")
+        .args([
+            "provider",
+            "add",
+            "pa",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &format!("http://{addr}"),
+            "--api-key-env",
+            "MOCK_KEY",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        add_out.status.success(),
+        "provider add failed: {}",
+        String::from_utf8_lossy(&add_out.stderr)
+    );
+
+    let gw = RunningGateway::start(
+        home.path(),
+        &["--duplicate-window-ms", "0"],
+        &[("MOCK_KEY", "sk-ant-mock")],
+    )
+    .await;
+    let client = raw_no_decompress_client();
+
+    let endpoints = [
+        "/v1/messages",
+        "/v1/messages?beta=true",
+        "/v1/chat/completions",
+        "/v1/responses",
+    ];
+    let bad_bodies = [
+        "",
+        "   \n\t ",
+        r#"{"model":"pa/m1", broken"#,
+        "not json at all",
+        "[1, 2, 3]",
+        "\"plain string\"",
+    ];
+
+    for endpoint in endpoints {
+        for bad_body in bad_bodies {
+            let resp = client
+                .post(gw.url(endpoint))
+                .header("content-type", "application/json")
+                .body(bad_body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                400,
+                "expected 400 for {endpoint} body={bad_body:?}"
+            );
+            assert_eq!(
+                resp.headers()
+                    .get("x-should-retry")
+                    .and_then(|v| v.to_str().ok()),
+                Some("false")
+            );
+            let err_json: Value = resp.json().await.unwrap();
+            assert_eq!(
+                err_json["error"]["code"], "invalid_request_json",
+                "{err_json}"
+            );
+            assert!(
+                err_json["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("Magpie-Rust:")),
+                "{err_json}"
+            );
+        }
+    }
+
+    // Zero requests reached mock upstream, and zero upstream quota was recorded.
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    let quota_before: Value = client
+        .get(gw.url("/api/quota?offline=true"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(quota_before["totals"]["requests"], 0, "{quota_before}");
+    assert_eq!(
+        quota_before["totals"]["client_requests"], 0,
+        "{quota_before}"
+    );
+
+    // Valid large JSON request (~200 KiB, within default 1 MiB limit) must pass through untouched.
+    let large_prompt = "a".repeat(200 * 1024);
+    let large_resp = client
+        .post(gw.url("/v1/messages"))
+        .json(&json!({
+            "model": "pa/m1",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": large_prompt}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(large_resp.status(), 200);
+    let large_json: Value = large_resp.json().await.unwrap();
+    assert_eq!(large_json["id"], "msg_ok");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Valid streaming JSON request must pass through untouched.
+    let stream_resp = client
+        .post(gw.url("/v1/messages"))
+        .json(&json!({
+            "model": "pa/m1",
+            "max_tokens": 16,
+            "stream": true,
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream_resp.status(), 200);
+    let stream_text = stream_resp.text().await.unwrap();
+    assert!(stream_text.contains("message_stop"), "{stream_text}");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}

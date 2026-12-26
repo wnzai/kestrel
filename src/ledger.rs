@@ -1326,19 +1326,22 @@ pub fn export_csv(
     out
 }
 
-/// Resolves the local gateway probe address from `MAGPIE_RUST_LISTEN` or `magpie.json`.
+/// Resolves the local gateway probe address from the active managed gateway lease,
+/// `MAGPIE_RUST_LISTEN`, or `magpie.json`.
 pub fn local_gateway_probe_addr() -> Option<SocketAddr> {
-    let addr: SocketAddr = std::env::var("MAGPIE_RUST_LISTEN")
-        .ok()
-        .or_else(|| {
-            crate::registry::load()
-                .ok()
-                .filter(|r| r.share.enabled)
-                .and_then(|r| r.share.listen)
-        })
-        .unwrap_or_else(|| "127.0.0.1:8787".into())
-        .parse()
-        .ok()?;
+    let addr: SocketAddr = crate::background::active_managed_listen().or_else(|| {
+        std::env::var("MAGPIE_RUST_LISTEN")
+            .ok()
+            .or_else(|| {
+                crate::registry::load()
+                    .ok()
+                    .filter(|r| r.share.enabled)
+                    .and_then(|r| r.share.listen)
+            })
+            .unwrap_or_else(|| "127.0.0.1:8787".into())
+            .parse()
+            .ok()
+    })?;
     if addr.ip().is_unspecified() {
         Some(SocketAddr::from(([127, 0, 0, 1], addr.port())))
     } else if addr.ip().is_loopback() {

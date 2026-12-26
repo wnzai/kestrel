@@ -805,15 +805,23 @@ fn format_human(data: &Value, mode: Option<bool>, clients_only: bool) -> String 
                 }
             }
             if let Some(clients) = data["clients"].as_object() {
+                let mismatches = data
+                    .get("client_port_mismatches")
+                    .and_then(Value::as_object);
                 out.push_str("\nClients:\n");
                 for name in order {
                     if let Some(active) = clients.get(name).and_then(Value::as_bool) {
-                        let (mark, state) = if active {
-                            ("✓", "connected")
+                        if active {
+                            out.push_str(&format!("  ✓ {name:<9} connected\n"));
+                        } else if let Some(wired) =
+                            mismatches.and_then(|m| m.get(name)).and_then(Value::as_str)
+                        {
+                            out.push_str(&format!(
+                                "  ! {name:<9} points to http://{wired} (gateway is on http://{listen})\n"
+                            ));
                         } else {
-                            ("✗", "not connected")
-                        };
-                        out.push_str(&format!("  {mark} {name:<9} {state}\n"));
+                            out.push_str(&format!("  ✗ {name:<9} not connected\n"));
+                        }
                     }
                 }
             }
@@ -932,7 +940,12 @@ pub fn report(
     preview: bool,
 ) -> Result<Value, String> {
     let lock_home = home.clone();
-    let (addr, files) = client_files(home)?;
+    let (configured_addr, files) = client_files(home)?;
+    let addr = if action.is_none() {
+        crate::background::active_managed_listen().unwrap_or(configured_addr)
+    } else {
+        configured_addr
+    };
     let mut report = json!({"clients":{},"listen":addr,"fixes":[]});
     let mut _locks = Vec::new();
     if let Some((client, _)) = &action {
@@ -948,6 +961,8 @@ pub fn report(
     let mut plans = Vec::new();
     let mut restored_clients = std::collections::BTreeSet::new();
     let mut any_client_connected = false;
+    let mut mismatched_clients = std::collections::BTreeMap::<String, String>::new();
+    let mut mismatched_targets = std::collections::BTreeMap::<String, Option<String>>::new();
     for (name, path) in files {
         if let Some((client, _)) = &action
             && !matches_client(name, &client.client)
@@ -976,12 +991,32 @@ pub fn report(
                 report["clients"][name] = json!(connect);
             }
         } else if name != "gemini-env" {
-            let active = file.intact() && file.meta.as_ref().unwrap()["listen"] == addr.to_string();
+            let bound_listen = file
+                .intact()
+                .then(|| {
+                    file.meta
+                        .as_ref()
+                        .and_then(|m| m["listen"].as_str())
+                        .map(str::to_owned)
+                })
+                .flatten();
+            let active = bound_listen.as_deref() == Some(&addr.to_string());
             if active {
                 any_client_connected = true;
+            } else if let Some(wired_addr) = bound_listen {
+                let target = file
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m["target"].as_str())
+                    .map(str::to_owned);
+                mismatched_clients.insert(name.to_owned(), wired_addr);
+                mismatched_targets.insert(name.to_owned(), target);
             }
             report["clients"][name] = json!(active);
         }
+    }
+    if !mismatched_clients.is_empty() {
+        report["client_port_mismatches"] = json!(mismatched_clients);
     }
     for (file, connect, data) in plans {
         file.apply(connect, &data, addr)
@@ -999,12 +1034,24 @@ pub fn report(
         }
         report["restored"] = Value::Object(restored);
     }
-    if action.is_none() && clients_only && !any_client_connected {
+    if action.is_none() && clients_only {
         let fixes = report["fixes"].as_array_mut().unwrap();
-        fixes.push(json!("magpie-rust setup"));
-        fixes.push(json!(
-            "magpie-rust claude <provider/model>  # or codex / opencode / gemini"
-        ));
+        for (client_name, wired_addr) in &mismatched_clients {
+            let target_hint = mismatched_targets
+                .get(client_name)
+                .and_then(Option::as_deref)
+                .filter(|t| !t.is_empty() && *t != "passthrough")
+                .unwrap_or("<provider/model>");
+            fixes.push(json!(format!(
+                "Client {client_name} points to http://{wired_addr} instead of http://{addr}; re-bind with `MAGPIE_RUST_LISTEN={addr} magpie-rust {client_name} {target_hint}`"
+            )));
+        }
+        if !any_client_connected && mismatched_clients.is_empty() {
+            fixes.push(json!("magpie-rust setup"));
+            fixes.push(json!(
+                "magpie-rust claude <provider/model>  # or codex / opencode / gemini"
+            ));
+        }
     }
     if action.is_none() && !clients_only {
         let registry_result = crate::registry::load();
@@ -1113,6 +1160,27 @@ pub fn report(
         if !missing_env_vars.is_empty() {
             report["missing_api_key_envs"] = json!(missing_env_vars);
         }
+        let push_mismatch_fixes = |report: &mut Value| {
+            for (client_name, wired_addr) in &mismatched_clients {
+                let target_hint = mismatched_targets
+                    .get(client_name)
+                    .and_then(Option::as_deref)
+                    .filter(|t| !t.is_empty() && *t != "passthrough")
+                    .or_else(|| {
+                        registry_result
+                            .as_ref()
+                            .ok()
+                            .and_then(|r| r.agent_routes.get(client_name))
+                            .map(String::as_str)
+                            .filter(|t| !t.is_empty() && *t != "passthrough")
+                    })
+                    .or(first_target_hint.as_deref())
+                    .unwrap_or("<provider/model>");
+                report["fixes"].as_array_mut().unwrap().push(json!(format!(
+                    "Client {client_name} points to http://{wired_addr} instead of http://{addr}; re-bind with `MAGPIE_RUST_LISTEN={addr} magpie-rust {client_name} {target_hint}`"
+                )));
+            }
+        };
         if !targets.is_empty() {
             let checks = runtime.block_on(async {
                 futures_util::future::join_all(targets.into_iter().map(|target| async move {
@@ -1143,7 +1211,8 @@ pub fn report(
                     "Check unreachable upstream URL or network connectivity"
                 ));
             }
-            if !any_client_connected {
+            push_mismatch_fixes(&mut report);
+            if !any_client_connected && mismatched_clients.is_empty() {
                 let target_hint = first_target_hint.as_deref().unwrap_or("<provider/model>");
                 report["fixes"].as_array_mut().unwrap().push(json!(format!(
                     "magpie-rust claude {target_hint}  # or codex / opencode / gemini"
@@ -1159,6 +1228,7 @@ pub fn report(
             report["configured"] = json!(true);
         } else {
             report["configured"] = json!(false);
+            push_mismatch_fixes(&mut report);
             if registry_error.is_none() {
                 report["fixes"]
                     .as_array_mut()
