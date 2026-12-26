@@ -811,7 +811,8 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
         "upstream_request_failed" => "the upstream request failed before a response arrived. Run `magpie-rust doctor` to check upstream status and URLs.".to_owned(),
         "request_body_error" => "the request body could not be read. Retry the request or check `magpie-rust status`.".to_owned(),
         "invalid_task_id" => "X-Magpie-Task-Id must be sent once, as 1-64 characters of A-Z, a-z, 0-9, '.', '_' or '-'.".to_owned(),
-        "unsupported_sse_encoding" => "the upstream compressed an SSE stream, which Magpie-Rust cannot inspect. Disable compression on the upstream.".to_owned(),
+        "unsupported_sse_encoding" => "the upstream compressed an SSE stream with an unsupported Content-Encoding that Magpie-Rust cannot decode (502 Bad Gateway).".to_owned(),
+        "unsupported_content_encoding" => "the upstream returned an unsupported Content-Encoding that Magpie-Rust cannot decode (502 Bad Gateway).".to_owned(),
         "unknown_route_group" => "unknown routing group. Create it with `magpie-rust group add <name> --models ...` or inspect `magpie-rust group list`.".to_owned(),
         "unknown_provider" => "unknown provider prefix in model. Check configured providers with `magpie-rust provider list`, or add one with `magpie-rust provider add <name> ...`.".to_owned(),
         "empty_route_group" => "routing group has no enabled provider targets. Check `magpie-rust group list` and `magpie-rust provider list`.".to_owned(),
@@ -873,6 +874,7 @@ fn static_reason(reason: &str) -> &'static str {
         "request_body_error",
         "invalid_task_id",
         "unsupported_sse_encoding",
+        "unsupported_content_encoding",
         "unknown_route_group",
         "unknown_provider",
         "empty_route_group",
@@ -1971,7 +1973,14 @@ fn response_is_identity(headers: &HeaderMap) -> bool {
     headers
         .get_all(header::CONTENT_ENCODING)
         .iter()
-        .all(|value| value.as_bytes().eq_ignore_ascii_case(b"identity"))
+        .all(|value| {
+            value.to_str().ok().is_some_and(|s| {
+                s.split(',')
+                    .map(str::trim)
+                    .filter(|part| !part.is_empty())
+                    .all(|part| part.eq_ignore_ascii_case("identity"))
+            })
+        })
 }
 
 fn is_json_media_type(media_type: &str) -> bool {
@@ -3130,6 +3139,80 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                         && resp_status == StatusCode::OK
                         && resp_is_sse
                         && resp_identity;
+                    let unsupported_encoding = !resp_no_body
+                        && !resp_identity
+                        && (resp_is_sse
+                            || (resp_status.is_success()
+                                && (is_json_media_type(&resp_media) || cand_mode.is_some())));
+                    if unsupported_encoding {
+                        let reason = if resp_is_sse {
+                            "unsupported_sse_encoding"
+                        } else {
+                            "unsupported_content_encoding"
+                        };
+                        if let Some((ref next_provider, next_key_slot, ref next_target)) = next_meta
+                            && allow_5xx_replay
+                        {
+                            did_failover = true;
+                            state.usage_ledger.record_failover(&cand_ctx, 502);
+                            let from_label = match cand_key_slot {
+                                Some((slot, total)) if next_is_same_provider_key => {
+                                    format!("{}#key{slot}/{total}", cand_provider_name)
+                                }
+                                _ => cand_provider_name.clone(),
+                            };
+                            let to_label = match next_key_slot {
+                                Some((slot, total)) if next_is_same_provider_key => {
+                                    format!("{}#key{slot}/{total}", next_provider)
+                                }
+                                _ => next_provider.clone(),
+                            };
+                            state.history.lock().unwrap().change_named(
+                                &cand_target,
+                                next_target,
+                                reason,
+                                cand_group_name.as_deref(),
+                                &from_label,
+                                &to_label,
+                            );
+                            idx += 1;
+                            local_attempts = 0;
+                            oauth_ready_for_idx = false;
+                            oauth_refreshed_for_idx = false;
+                            continue;
+                        }
+                        if let Some((ref next_provider, _, _)) = next_meta {
+                            paths::write_stderr_line(json!({
+                                "event": "failover_blocked",
+                                "group": cand_group_name,
+                                "provider": cand_provider_name,
+                                "next_provider": next_provider,
+                                "reason": reason,
+                                "detail": "5xx_requires_idempotency_or_failover_on_5xx",
+                            }));
+                            failover_diag_headers.push((
+                                "x-magpie-failover-skipped",
+                                format!("{reason}:requires_idempotency_or_failover_on_5xx"),
+                            ));
+                        }
+                        return record_upstream_body_failure(
+                            &state,
+                            &parts.method,
+                            route,
+                            estimate,
+                            attempts,
+                            req_started,
+                            task_id_str,
+                            ticket,
+                            cand_ctx,
+                            cand_mode,
+                            reason,
+                            did_failover,
+                            redacted_count,
+                            did_oauth_refresh,
+                            &failover_diag_headers,
+                        );
+                    }
                     let should_validate_json = !resp_no_body
                         && !resp_is_sse
                         && !resp_codex_collect
@@ -3807,6 +3890,72 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
                             resp_status,
                             StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
                         );
+                    let unsupported_encoding = !resp_no_body
+                        && !resp_identity
+                        && (resp_is_sse
+                            || (resp_status.is_success()
+                                && (is_json_media_type(&resp_media) || active_mode.is_some())));
+                    if unsupported_encoding {
+                        let reason = if resp_is_sse {
+                            "unsupported_sse_encoding"
+                        } else {
+                            "unsupported_content_encoding"
+                        };
+                        let origin = target.origin().ascii_serialization();
+                        let legacy_ctx = ledger::RecordContext {
+                            provider: origin.clone(),
+                            group: None,
+                            agent: resolved_agent.clone(),
+                            client: client_name.clone(),
+                            caller: authenticated_caller.as_ref().map(|c| c.name.clone()),
+                            model: request_model.clone(),
+                            request_model: request_model.clone(),
+                            account: None,
+                            route: public_path(route).to_owned(),
+                            input_bytes: estimate,
+                            price: pricing::resolve_price(
+                                &reg_snap.pricing_overrides,
+                                &origin,
+                                request_model.as_deref(),
+                            ),
+                            ttfb_ms: None,
+                        };
+                        if let Some(next) = next.filter(|_| replay) {
+                            did_failover = true;
+                            state.usage_ledger.record_failover(&legacy_ctx, 502);
+                            state.history.lock().unwrap().change(target, next, reason);
+                            if index + 1 < targets.len() {
+                                index += 1;
+                            } else if let Some(plan) = cross_plan.as_ref() {
+                                used_cross = true;
+                                active_mode = Some(plan.mode);
+                                active_streaming = plan.streaming;
+                                active_include_usage = plan.include_usage;
+                                req_path = plan.path;
+                                req_body = plan.body.clone();
+                                req_headers = plan.headers.clone();
+                            }
+                            local_attempts = 0;
+                            continue;
+                        }
+                        return record_upstream_body_failure(
+                            &state,
+                            &parts.method,
+                            route,
+                            estimate,
+                            attempts,
+                            req_started,
+                            task_id_str,
+                            ticket,
+                            legacy_ctx,
+                            active_mode,
+                            reason,
+                            did_failover,
+                            redacted_count,
+                            did_oauth_refresh,
+                            &failover_diag_headers,
+                        );
+                    }
                     let should_validate_json = !resp_no_body
                         && !resp_is_sse
                         && resp_identity
