@@ -5,6 +5,17 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-26
+
+### Fixed
+
+- **Compressed upstream response decompression (`Content-Encoding: gzip`, `deflate`, `br`) (`Cargo.toml`, `src/lib.rs`, `tests/audit_regressions.rs`, #64)**: Enabled pure-Rust `gzip`, `deflate`, and `brotli` decompression in `reqwest` so when an upstream ignores `Accept-Encoding: identity` and returns compressed JSON or SSE responses, Magpie-Rust decompresses the payload first, validates JSON/SSE integrity, translates cross-protocol responses cleanly, records exact token usage and USD cost (`estimated: false`), strips `Content-Encoding`, and sets accurate `Content-Length` consistently across same-protocol and cross-protocol routes.
+- **Truncated/corrupt compressed payloads & unsupported `Content-Encoding` guard (`src/lib.rs`, #64)**: Truncated or corrupted `gzip`/`deflate`/`br` streams and valid compressed payloads wrapping truncated JSON now return `502 Bad Gateway` with `0` successes and `0` tokens under existing failover rules; unsupported encodings (such as `zstd`) on non-streaming JSON or SSE responses explicitly return `502 Bad Gateway` (`unsupported_content_encoding` / `unsupported_sse_encoding`) instead of silently falling back to byte-estimated tokens.
+
+### Changed
+
+- Bumped Cargo, Desktop (`app`), Android Companion (`versionCode` 35 → 36, `versionName=0.12.2`), `scripts/install.sh`, website, and 8-language READMEs to `0.12.2`.
+
 ## [0.12.1] - 2026-12-25
 
 ### Fixed
