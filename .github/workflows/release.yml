@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag whose Android APK should be verified (e.g. v0.12.3). Leave empty for a dry build.
+        description: Release tag whose Android APK should be verified (e.g. v0.12.4). Leave empty for a dry build.
         required: false
   push:
     tags:
@@ -212,37 +212,28 @@ jobs:
           fi
           tmp=$(mktemp -d)
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/wnzai/homebrew-tap.git" "$tmp/tap"
-          mkdir -p "$tmp/tap/Formula"
-          cat > "$tmp/tap/Formula/magpie-rust.rb" <<EOF
-          class MagpieRust < Formula
-            desc "Pure-Rust 6.7 MiB safety gateway for API-key AI coding agents"
-            homepage "https://github.com/wnzai/magpie-rust"
-            version "${ver}"
-            license "MIT"
+          # Keep edits made in the tap. A concurrent push will reject our non-fast-forward push.
+          python3 - "$tmp/tap/Formula/magpie-rust.rb" "$ver" "$mac_sha" "$lin_sha" <<'PYTHON'
+          import pathlib, re, sys
 
-            on_macos do
-              on_arm do
-                url "https://github.com/wnzai/magpie-rust/releases/download/v${ver}/magpie-rust-macos-arm64.tar.gz"
-                sha256 "${mac_sha}"
-              end
-            end
-
-            on_linux do
-              on_intel do
-                url "https://github.com/wnzai/magpie-rust/releases/download/v${ver}/magpie-rust-linux-x86_64.tar.gz"
-                sha256 "${lin_sha}"
-              end
-            end
-
-            def install
-              bin.install "magpie-rust"
-            end
-
-            test do
-              assert_match "magpie-rust #{version}", shell_output("#{bin}/magpie-rust --version")
-            end
-          end
-          EOF
+          path = pathlib.Path(sys.argv[1])
+          version, mac, linux = sys.argv[2:]
+          formula = path.read_text()
+          current = re.findall(r'^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', formula, re.M)
+          if len(current) != 1 or tuple(map(int, current[0].split("."))) > tuple(map(int, version.split("."))):
+              raise SystemExit("Unexpected or newer Homebrew formula version")
+          formula = formula.replace(f'  version "{current[0]}"', f'  version "{version}"')
+          base = "https://github.com/wnzai/magpie-rust/releases/download/"
+          for archive, digest in (("macos-arm64", mac), ("linux-x86_64", linux)):
+              url = f"{base}v{current[0]}/magpie-rust-{archive}.tar.gz"
+              pattern = rf'^( +url "){re.escape(url)}"\n( +sha256 ")[0-9a-f]{{64}}"$'
+              def update(match):
+                  return f'{match[1]}{base}v{version}/magpie-rust-{archive}.tar.gz"\n{match[2]}{digest}"'
+              formula, count = re.subn(pattern, update, formula, flags=re.M)
+              if count != 1:
+                  raise SystemExit(f"Unexpected Homebrew URL or checksum for {archive}")
+          path.write_text(formula)
+          PYTHON
           cd "$tmp/tap"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
