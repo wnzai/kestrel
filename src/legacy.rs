@@ -247,7 +247,7 @@ pub fn migrate_client_backup(path: &Path) -> io::Result<bool> {
     }
     if has_bak {
         let bytes = fs::read(&legacy_backup)?;
-        crate::clients::write(&new_backup, &bytes, false)?;
+        crate::clients::write(&new_backup, &bytes, true)?;
     }
     if has_meta {
         let bytes = fs::read(&legacy_marker)?;
@@ -260,7 +260,7 @@ pub fn migrate_client_backup(path: &Path) -> io::Result<bool> {
             }
             Err(_) => bytes,
         };
-        crate::clients::write(&new_marker, &out_bytes, false)?;
+        crate::clients::write(&new_marker, &out_bytes, true)?;
     }
     if has_bak {
         let _ = fs::remove_file(&legacy_backup);

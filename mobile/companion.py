@@ -4,6 +4,7 @@ import http.client
 import ipaddress
 import json
 import os
+import stat
 import tempfile
 import secrets
 import ssl
@@ -54,14 +55,35 @@ class Pairing:
 
 
 def change_gate(directory, action):
-    path = directory / "magpie-rust.gate"
+    gate = directory / "magpie-rust.gate"
+    try:
+        path = gate.resolve(strict=True)
+    except FileNotFoundError as err:
+        if gate.is_symlink():
+            raise FileNotFoundError(f"dangling symlink {gate} -> {gate.readlink()}") from err
+        raise
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError(f"{path} is not a regular file")
+    if not info.st_mode & 0o222:
+        raise PermissionError(f"{path} is read-only")
     mode = {"/pause": "paused", "/resume": "active", "/trip": "open"}[action]
-    epoch = int(path.read_text().split()[1])
+    with path.open("r+") as current:
+        epoch = int(current.read().split()[1])
     if action == "/trip":
         epoch += 1
-    with tempfile.NamedTemporaryFile(dir=directory, delete=False, mode="w") as f:
-        f.write(f"{mode} {epoch}\n")
-    os.replace(f.name, path)
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as f:
+            pending = Path(f.name)
+            f.write(f"{mode} {epoch}\n")
+            f.flush()
+            os.chmod(pending, stat.S_IMODE(info.st_mode))
+            os.fsync(f.fileno())
+        os.replace(pending, path)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
     return mode
 
 

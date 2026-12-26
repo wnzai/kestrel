@@ -7,8 +7,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -17,7 +16,6 @@ use std::{
 use axum::body::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tempfile::NamedTempFile;
 
 const MAX_CHAIN_DEPTH: usize = 64;
 const MAX_ENTRY_BYTES: usize = 4 * 1024 * 1024;
@@ -228,8 +226,10 @@ impl SessionStore {
 
         evict_to_cap(&mut guard, self.max_entries);
 
-        if let Some(path) = &self.persist_path {
-            let _ = write_persisted(path, &guard);
+        if let Some(path) = &self.persist_path
+            && let Err(err) = write_persisted(path, &guard)
+        {
+            crate::paths::write_stderr_line(format_args!("cannot write {}: {err}", path.display()));
         }
     }
 
@@ -377,18 +377,7 @@ fn write_persisted(path: &Path, state: &PersistedSessions) -> io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let data = serde_json::to_vec(state).map_err(io::Error::other)?;
-    let mut tmp = NamedTempFile::new_in(dir).map_err(|e| crate::paths::strip_temp_path(&e))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = tmp
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600));
-    }
-    tmp.write_all(&data)?;
-    tmp.persist(path)
-        .map_err(|e| crate::paths::strip_temp_path(&e.error))?;
-    Ok(())
+    crate::paths::write_atomic(path, &data, false, Some(0o600))
 }
 
 fn now_ms() -> u128 {
@@ -416,6 +405,11 @@ mod tests {
     fn chains_previous_response_id_and_conversations_and_persists() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("responses-sessions.json");
+        #[cfg(unix)]
+        {
+            fs::write(dir.path().join("session data"), b"{}").unwrap();
+            std::os::unix::fs::symlink("session data", &path).unwrap();
+        }
         let store = SessionStore::open(SessionConfig {
             ttl: Duration::from_secs(600),
             max_entries: 16,
@@ -444,6 +438,8 @@ mod tests {
         )
         .unwrap();
         let hist = store.expand_history(Some("resp_1"), None).unwrap();
+        #[cfg(unix)]
+        assert!(path.is_symlink());
         assert_eq!(hist.len(), 2);
         assert_eq!(hist[0]["role"], "user");
         assert_eq!(hist[1]["role"], "assistant");

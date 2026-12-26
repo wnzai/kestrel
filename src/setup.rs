@@ -211,9 +211,13 @@ wire_api = \"responses\"
             existing.display()
         ));
     }
-    fs::create_dir_all(&dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
+    for (file, _) in &files {
+        crate::paths::resolve_for_write(file)
+            .map_err(|err| format!("cannot write {}: {err}", file.display()))?;
+    }
     for (file, text) in &files {
-        fs::write(file, text).map_err(|err| format!("cannot write {}: {err}", file.display()))?;
+        crate::clients::write(file, text.as_bytes(), !args.force)
+            .map_err(|err| format!("cannot write {}: {err}", file.display()))?;
     }
     let dir = dir.display();
     let mut out = io::stdout().lock();

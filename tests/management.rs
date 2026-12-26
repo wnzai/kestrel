@@ -1420,6 +1420,73 @@ fn connect_profile_use_and_disconnect_preserve_permissions_for_all_clients() {
 
 #[cfg(unix)]
 #[test]
+fn registry_writes_follow_relative_links_and_reject_invalid_targets() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config");
+    let registry = config.join("magpie-rust/magpie.json");
+    let alias = home.path().join("alias");
+    let target = home.path().join("中文 路径/magpie.json");
+    let add = |name: &str| {
+        Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", &config)
+            .args([
+                "provider",
+                "add",
+                name,
+                "--base-url",
+                "http://127.0.0.1:9",
+                "--api-key-env",
+                "TEST",
+            ])
+            .output()
+            .unwrap()
+    };
+    assert!(add("alpha").status.success());
+    fs::create_dir(target.parent().unwrap()).unwrap();
+    fs::rename(&registry, &target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+    symlink("中文 路径/magpie.json", &alias).unwrap();
+    symlink("../../alias", &registry).unwrap();
+    let inode = fs::metadata(&target).unwrap().ino();
+    let result = add("beta");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let meta = fs::metadata(&target).unwrap();
+    assert_ne!(inode, meta.ino());
+    assert_eq!(meta.mode() & 0o777, 0o640);
+    let bytes = fs::read(&target).unwrap();
+    let reg: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reg["providers"]["alpha"]["name"], "alpha");
+    assert_eq!(reg["providers"]["beta"]["name"], "beta");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o444)).unwrap();
+    let result = add("gamma");
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("read-only"));
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+    fs::remove_file(&target).unwrap();
+    let result = add("delta");
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("dangling symlink"));
+    assert!(!target.exists());
+    assert_eq!(
+        fs::read_link(&registry).unwrap(),
+        std::path::Path::new("../../alias")
+    );
+    assert_eq!(
+        fs::read_link(&alias).unwrap(),
+        std::path::Path::new("中文 路径/magpie.json")
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn connect_and_disconnect_preserve_dotfiles_symlinks_and_reject_dangling_symlinks() {
     use std::os::unix::fs::{PermissionsExt, symlink};
 

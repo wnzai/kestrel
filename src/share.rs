@@ -523,7 +523,10 @@ fn sync_env_listen(listen: &str) -> Result<(), String> {
     let Some(cfg_path) = setup::config_path() else {
         return Ok(());
     };
-    if !cfg_path.exists() {
+    if !crate::paths::resolve_file(&cfg_path)
+        .map_err(|e| format!("cannot read {}: {e}", cfg_path.display()))?
+        .exists
+    {
         return Ok(());
     }
     let existing = std::fs::read_to_string(&cfg_path).map_err(|e| e.to_string())?;

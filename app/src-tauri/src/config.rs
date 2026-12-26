@@ -190,7 +190,8 @@ pub fn save_settings(path: &Path, settings: &BTreeMap<String, u64>) -> Result<()
     }
     let mut out = lines.join("\n");
     out.push('\n');
-    fs::write(path, out).map_err(|err| format!("cannot write {}: {err}", path.display()))
+    paths::write_atomic(path, out.as_bytes(), false, None)
+        .map_err(|err| format!("cannot write {}: {err}", path.display()))
 }
 
 pub fn validate_listen(listen: &str) -> Result<(), String> {
@@ -235,13 +236,20 @@ mod tests {
     fn save_settings_replaces_commented_and_existing_lines() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("magpie-rust.env");
-        fs::write(&path, "# keep me\nMAGPIE_RUST_UPSTREAM=http://x\n# MAGPIE_RUST_MAX_TASK_REQUESTS=32\nMAGPIE_RUST_RETRIES=0\n").unwrap();
+        let target = dir.path().join("settings");
+        fs::write(&target, "# keep me\nMAGPIE_RUST_UPSTREAM=http://x\n# MAGPIE_RUST_MAX_TASK_REQUESTS=32\nMAGPIE_RUST_RETRIES=0\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("settings", &path).unwrap();
+        #[cfg(not(unix))]
+        fs::rename(&target, &path).unwrap();
         let settings = BTreeMap::from([
             ("max_task_requests".to_owned(), 8),
             ("retries".to_owned(), 2),
             ("duplicate_window_ms".to_owned(), 0),
         ]);
         save_settings(&path, &settings).unwrap();
+        #[cfg(unix)]
+        assert!(path.is_symlink());
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains(
             "# keep me\nMAGPIE_RUST_UPSTREAM=http://x\nMAGPIE_RUST_MAX_TASK_REQUESTS=8\nMAGPIE_RUST_RETRIES=2\n"
