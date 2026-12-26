@@ -5,6 +5,19 @@ All notable changes to Magpie-Rust are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.4] - 2026-12-26
+
+### Fixed
+
+- **Linked configuration (#70)** — Provider and profile changes, setup, Desktop settings, sessions and Companion gate updates preserve symbolic links. Atomic writes replace the final target in its own directory and preserve its permissions. Dangling links and read-only targets produce errors.
+- **Client configuration (#70)** — Connecting and disconnecting Claude Code, Codex, OpenCode and Gemini preserves linked files. Disconnect restores the original bytes from backups.
+- **Usage ledger (#72)** — Snapshot and reset writes preserve links. Reset clears linked usage data in place and checks targets before advancing the epoch.
+- **Windows Desktop (#71)** — Fixed the Windows build of the shared configuration writer.
+
+### Changed
+
+- Updated the CLI, Desktop, Android Companion (versionCode 38), installer and documentation to 0.12.4.
+
 ## [0.12.3] - 2026-12-26
 
 ### Fixed
