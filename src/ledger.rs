@@ -158,6 +158,20 @@ pub struct Bucket {
 }
 
 impl Bucket {
+    pub fn client_requests(&self) -> u64 {
+        self.requests.saturating_sub(self.failovers)
+    }
+
+    pub fn display_cost(&self) -> String {
+        if self.unpriced_requests == 0 {
+            pricing::format_usd(self.cost_usd)
+        } else if self.cost_usd == 0.0 {
+            "Unpriced".to_owned()
+        } else {
+            format!("{} + Unpriced", pricing::format_usd(self.cost_usd))
+        }
+    }
+
     pub fn cache_hit_rate_pct(&self) -> f64 {
         if self.input_tokens == 0 {
             return 0.0;
@@ -206,11 +220,7 @@ impl Bucket {
         self.output_bytes = self.output_bytes.saturating_add(ev.output_bytes);
         self.cost_usd += ev.cost_usd;
         self.cache_saved_usd += ev.cache_saved_usd;
-        if !ev.priced
-            && (200..300).contains(&ev.status)
-            && !ev.failed
-            && (ev.input_tokens > 0 || ev.output_tokens > 0)
-        {
+        if ev.is_unpriced_usage() {
             self.unpriced_requests = self.unpriced_requests.saturating_add(1);
         }
         self.last_seen_unix_ms = Some(ev.time_unix_ms);
@@ -344,6 +354,15 @@ pub struct UsageEvent {
     pub duration_ms: Option<f64>,
 }
 
+impl UsageEvent {
+    fn is_unpriced_usage(&self) -> bool {
+        !self.priced
+            && (200..300).contains(&self.status)
+            && !self.failed
+            && (self.input_tokens > 0 || self.output_tokens > 0)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RecordContext {
     pub provider: String,
@@ -362,6 +381,7 @@ pub struct RecordContext {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RecordedUsage {
+    pub priced: bool,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
@@ -373,12 +393,37 @@ pub struct RecordedUsage {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BurnRate {
     pub window_minutes: u64,
+    #[serde(default)]
+    pub observed_seconds: u64,
+    #[serde(default)]
+    pub samples: u64,
+    #[serde(default)]
+    pub unpriced_requests: u64,
     pub usd_per_hour: f64,
     pub tokens_per_minute: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_daily_limit_eta_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_daily_limit_target: Option<String>,
+}
+
+impl BurnRate {
+    fn display_rate(&self) -> String {
+        if self.samples < 2 && self.observed_seconds < 60 {
+            return "—".to_owned();
+        }
+        let cost = if self.unpriced_requests > 0 && self.usd_per_hour == 0.0 {
+            "Unpriced".to_owned()
+        } else {
+            let suffix = if self.unpriced_requests > 0 {
+                " + Unpriced"
+            } else {
+                ""
+            };
+            format!("{}/hr{suffix}", pricing::format_usd(self.usd_per_hour))
+        };
+        format!("{cost} · {:.1} tok/min", self.tokens_per_minute)
+    }
 }
 
 /// Estimates tokens from byte length (~4 bytes per token) when upstream omits usage.
@@ -883,6 +928,7 @@ impl UsageLedger {
         };
         self.record_event(ev);
         RecordedUsage {
+            priced,
             input_tokens,
             output_tokens,
             cache_read_tokens,
@@ -1017,7 +1063,7 @@ impl UsageLedger {
     pub fn status_json(&self) -> Value {
         let snap = self.snapshot();
         json!({
-            "totals": snap.totals,
+            "totals": bucket_with_cache_metrics(&snap.totals),
             "by_provider": snap.by_provider,
             "by_group": snap.by_group,
             "by_agent": snap.by_agent,
@@ -1056,22 +1102,12 @@ pub fn cache_summary_json(b: &Bucket) -> Value {
     })
 }
 
-fn bucket_with_cache_metrics(b: &Bucket) -> Value {
-    json!({
-        "requests": b.requests,
-        "success": b.success,
-        "errors": b.errors,
-        "status_429": b.status_429,
-        "status_503": b.status_503,
-        "failovers": b.failovers,
-        "input_tokens": b.input_tokens,
-        "output_tokens": b.output_tokens,
-        "cache_read_tokens": b.cache_read_tokens,
-        "cache_write_tokens": b.cache_write_tokens,
-        "cache_hit_rate_pct": b.cache_hit_rate_pct(),
-        "cost_usd": b.cost_usd,
-        "cache_saved_usd": b.cache_saved_usd,
-    })
+pub(crate) fn bucket_with_cache_metrics(b: &Bucket) -> Value {
+    let mut value = json!(b);
+    value["client_requests"] = json!(b.client_requests());
+    value["upstream_attempts"] = json!(b.requests);
+    value["cache_hit_rate_pct"] = json!(b.cache_hit_rate_pct());
+    value
 }
 
 pub fn compute_burn_rate<'a>(
@@ -1085,6 +1121,8 @@ pub fn compute_burn_rate<'a>(
     let day_start = crate::share::utc_day_window(now_ms).0;
 
     let mut recent_usd = 0.0f64;
+    let mut samples = 0;
+    let mut unpriced_requests = 0;
     let mut recent_tokens = 0u64;
     let mut earliest_recent_ms: Option<u128> = None;
     let mut provider_today_tokens: BTreeMap<String, u64> = BTreeMap::new();
@@ -1093,6 +1131,10 @@ pub fn compute_burn_rate<'a>(
     for ev in events {
         let toks = ev.input_tokens.saturating_add(ev.output_tokens);
         if ev.time_unix_ms >= since_60m {
+            samples += u64::from(!ev.failover);
+            if ev.is_unpriced_usage() {
+                unpriced_requests += 1;
+            }
             recent_usd += ev.cost_usd;
             recent_tokens = recent_tokens.saturating_add(toks);
             earliest_recent_ms = Some(match earliest_recent_ms {
@@ -1112,8 +1154,8 @@ pub fn compute_burn_rate<'a>(
         }
     }
 
-    // Use elapsed span from earliest recent event (floored at 1 minute, capped at 60 minutes)
-    // so short active bursts produce meaningful burn estimates without dividing by zero.
+    // A single short request is not a sustained rate. Keep the actual span
+    // for display and use a one-minute floor for burst estimates.
     let elapsed_mins = match earliest_recent_ms {
         Some(first) => {
             let span_ms = now_ms.saturating_sub(first);
@@ -1121,12 +1163,16 @@ pub fn compute_burn_rate<'a>(
         }
         None => WINDOW_MINS as f64,
     };
-    let tokens_per_minute = if recent_tokens > 0 {
+    let observed_seconds = earliest_recent_ms.map_or(0, |first| {
+        now_ms.saturating_sub(first).div_ceil(1000) as u64
+    });
+    let enough_data = samples >= 2 || observed_seconds >= 60;
+    let tokens_per_minute = if enough_data && recent_tokens > 0 {
         ((recent_tokens as f64 / elapsed_mins) * 10.0).round() / 10.0
     } else {
         0.0
     };
-    let usd_per_hour = if recent_usd > 0.0 {
+    let usd_per_hour = if enough_data && recent_usd > 0.0 {
         (((recent_usd / elapsed_mins) * 60.0) * 10_000.0).round() / 10_000.0
     } else {
         0.0
@@ -1188,6 +1234,9 @@ pub fn compute_burn_rate<'a>(
 
     BurnRate {
         window_minutes: WINDOW_MINS,
+        samples,
+        observed_seconds,
+        unpriced_requests,
         usd_per_hour,
         tokens_per_minute,
         estimated_daily_limit_eta_seconds: best_eta.as_ref().map(|(s, _)| *s),
@@ -1351,34 +1400,45 @@ fn replay_jsonl(jsonl_path: &Path) -> Option<LedgerSnapshot> {
     replay_jsonl_since(jsonl_path, None)
 }
 
+fn for_each_jsonl_event(jsonl_path: &Path, mut visit: impl FnMut(UsageEvent)) -> bool {
+    let Ok(bytes) = fs::read(jsonl_path) else {
+        return false;
+    };
+    for raw_line in bytes.split(|&b| b == b'\n') {
+        let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        if let Ok(ev) = serde_json::from_slice::<UsageEvent>(line) {
+            visit(ev);
+        }
+    }
+    true
+}
+
 pub fn replay_jsonl_since(jsonl_path: &Path, since_ms: Option<u128>) -> Option<LedgerSnapshot> {
-    let text = fs::read_to_string(jsonl_path).ok()?;
     let mut snap = LedgerSnapshot::default();
-    for line in text.lines() {
-        if let Ok(ev) = serde_json::from_str::<UsageEvent>(line)
-            && since_ms.is_none_or(|cutoff| ev.time_unix_ms >= cutoff)
-        {
+    if !for_each_jsonl_event(jsonl_path, |ev| {
+        if since_ms.is_none_or(|cutoff| ev.time_unix_ms >= cutoff) {
             snap.apply(&ev);
         }
+    }) {
+        return None;
     }
     Some(snap)
 }
 
 pub fn load_recent_usage_events(jsonl_path: &Path, limit: usize) -> Vec<UsageEvent> {
-    let Ok(text) = fs::read_to_string(jsonl_path) else {
+    if limit == 0 {
         return Vec::new();
-    };
-    let mut buf = VecDeque::with_capacity(limit.min(512));
-    for line in text.lines() {
-        if let Ok(ev) = serde_json::from_str::<UsageEvent>(line) {
-            if buf.len() == limit && limit > 0 {
-                buf.pop_front();
-            }
-            if limit > 0 {
-                buf.push_back(ev);
-            }
-        }
     }
+    let mut buf = VecDeque::with_capacity(limit.min(512));
+    for_each_jsonl_event(jsonl_path, |ev| {
+        if buf.len() == limit {
+            buf.pop_front();
+        }
+        buf.push_back(ev);
+    });
     buf.into_iter().collect()
 }
 
@@ -1423,19 +1483,15 @@ fn write_snapshot(path: &Path, snap: &LedgerSnapshot) -> io::Result<()> {
 fn load_window_events(jsonl_path: Option<&Path>) -> VecDeque<UsageEvent> {
     let mut out = VecDeque::new();
     let cutoff = now_ms().saturating_sub(35 * 86_400 * 1_000);
-    if let Some(path) = jsonl_path
-        && let Ok(text) = fs::read_to_string(path)
-    {
-        for line in text.lines() {
-            if let Ok(ev) = serde_json::from_str::<UsageEvent>(line)
-                && ev.time_unix_ms >= cutoff
-            {
+    if let Some(path) = jsonl_path {
+        for_each_jsonl_event(path, |ev| {
+            if ev.time_unix_ms >= cutoff {
                 if out.len() >= MAX_WINDOW_EVENTS {
                     out.pop_front();
                 }
                 out.push_back(ev);
             }
-        }
+        });
     }
     out
 }
@@ -1659,7 +1715,7 @@ pub fn run_quota(args: QuotaArgs) -> Result<(), String> {
     if args.json || matches!(args.export, Some(ExportFormat::Json)) {
         let out = json!({
             "window": report.window.as_str(),
-            "totals": report.snap.totals,
+            "totals": bucket_with_cache_metrics(&report.snap.totals),
             "by_provider": report.snap.by_provider,
             "by_group": report.snap.by_group,
             "by_agent": report.snap.by_agent,
@@ -1714,7 +1770,7 @@ fn print_quota_human(report: &QuotaReport, args: &QuotaArgs) {
         println!(
             "  {:<22} {:>5} {:>5} {:>5} {:>4} {:>4} {:>8} {:>10} {:>10} {:>9} {:>9} {:>10} {:>9} {:>4}",
             "NAME",
-            "REQ",
+            "ATTEMPTS",
             "OK",
             "ERR",
             "429",
@@ -1743,13 +1799,7 @@ fn print_quota_human(report: &QuotaReport, args: &QuotaArgs) {
             } else {
                 b.output_tokens.to_string()
             };
-            let cost_str = if b.unpriced_requests > 0 && b.cost_usd == 0.0 {
-                "-".to_owned()
-            } else if b.unpriced_requests > 0 {
-                format!("{}*", pricing::format_usd(b.cost_usd))
-            } else {
-                pricing::format_usd(b.cost_usd)
-            };
+            let cost_str = b.display_cost();
             let saved_str = if b.cache_saved_usd > 0.0 {
                 pricing::format_usd(b.cache_saved_usd)
             } else {
@@ -1788,6 +1838,12 @@ fn print_quota_human(report: &QuotaReport, args: &QuotaArgs) {
     };
     print_section(totals_title, vec![("all", &snap.totals)]);
     println!(
+        "  {} client requests · {} upstream attempts",
+        snap.totals.client_requests(),
+        snap.totals.requests
+    );
+    println!("  Costs are estimates for reference only and may differ from actual billing.");
+    println!(
         "  Prompt Cache: hit {:.1}%  ·  read {} / write {}  ·  est. saved {}",
         snap.totals.cache_hit_rate_pct(),
         observability::format_tokens_short(snap.totals.cache_read_tokens),
@@ -1805,10 +1861,9 @@ fn print_quota_human(report: &QuotaReport, args: &QuotaArgs) {
         _ => String::new(),
     };
     println!(
-        "  Burn Rate ({}m): {}/hr  ·  {:.1} tok/min{eta_part}",
-        report.burn_rate.window_minutes,
-        pricing::format_usd(report.burn_rate.usd_per_hour),
-        report.burn_rate.tokens_per_minute,
+        "  Burn Rate (observed {}s): {}{eta_part}",
+        report.burn_rate.observed_seconds,
+        report.burn_rate.display_rate(),
     );
 
     let explicit_dim = args.by_model || args.by_client || args.by_account;
@@ -1970,7 +2025,7 @@ fn print_quota_human(report: &QuotaReport, args: &QuotaArgs) {
     }
     if snap.totals.unpriced_requests > 0 {
         println!(
-            "Note: * or - includes unpriced models. Override rates with `magpie-rust price set <provider/model> --input $/M --output $/M`."
+            "Note: Unpriced models are excluded from the estimate. Override rates with `magpie-rust price set <provider/model> --input $/M --output $/M`."
         );
     }
 }
@@ -2015,11 +2070,16 @@ fn render_watch_frame(report: &QuotaReport, interval_secs: f64) -> String {
         let _ = writeln!(out, "{}", "-".repeat(96));
     }
 
+    let _ = writeln!(
+        out,
+        "Costs are estimates for reference only and may differ from actual billing."
+    );
     let t = &report.today_totals;
     let a = &report.snap.totals;
     let _ = writeln!(
         out,
-        "Today:  req {} ({} ok / {} err / {} 429)  |  in {}  out {}  cache {} ({:.1}%)  |  cost {}  saved {}",
+        "Today:  {} client requests / {} attempts ({} ok / {} err / {} 429)  |  in {}  out {}  cache {} ({:.1}%)  |  cost {}  saved {}",
+        t.client_requests(),
         t.requests,
         t.success,
         t.errors,
@@ -2028,19 +2088,20 @@ fn render_watch_frame(report: &QuotaReport, interval_secs: f64) -> String {
         observability::format_tokens_short(t.output_tokens),
         observability::format_tokens_short(t.cache_read_tokens),
         t.cache_hit_rate_pct(),
-        pricing::format_usd(t.cost_usd),
+        t.display_cost(),
         pricing::format_usd(t.cache_saved_usd),
     );
     let _ = writeln!(
         out,
-        "Total:  req {}  |  in {}  out {}  cache rd {} / wr {} ({:.1}%)  |  cost {}  saved {}",
+        "Total:  {} client requests / {} attempts  |  in {}  out {}  cache rd {} / wr {} ({:.1}%)  |  cost {}  saved {}",
+        a.client_requests(),
         a.requests,
         observability::format_tokens_short(a.input_tokens),
         observability::format_tokens_short(a.output_tokens),
         observability::format_tokens_short(a.cache_read_tokens),
         observability::format_tokens_short(a.cache_write_tokens),
         a.cache_hit_rate_pct(),
-        pricing::format_usd(a.cost_usd),
+        a.display_cost(),
         pricing::format_usd(a.cache_saved_usd),
     );
     let eta = match (
@@ -2055,9 +2116,9 @@ fn render_watch_frame(report: &QuotaReport, interval_secs: f64) -> String {
     };
     let _ = writeln!(
         out,
-        "Burn:   {}/hr  |  {:.1} tok/min{eta}",
-        pricing::format_usd(report.burn_rate.usd_per_hour),
-        report.burn_rate.tokens_per_minute,
+        "Burn (observed {}s): {}{eta}",
+        report.burn_rate.observed_seconds,
+        report.burn_rate.display_rate(),
     );
 
     if !report.cooldowns.is_empty() {
@@ -2599,5 +2660,57 @@ mod tests {
             flushed.jsonl_bytes,
             Some(fs::metadata(&jsonl_path).unwrap().len())
         );
+    }
+
+    #[test]
+    fn invalid_utf8_tail_bytes_preserve_all_valid_history_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = test_ctx(
+            "anthropic",
+            None,
+            "claude",
+            None,
+            Some("claude-sonnet-4-6"),
+            None,
+        );
+        let state_path = dir.path().join("usage-state.json");
+        let jsonl_path = dir.path().join("usage.jsonl");
+
+        {
+            let ledger = UsageLedger::open(Some(dir.path().to_path_buf()));
+            for _ in 0..1000 {
+                ledger.record_completion(&ctx, 200, false, 64, Some(10), Some(5));
+            }
+        }
+
+        // Append invalid UTF-8 tail bytes and remove the snapshot cache.
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(&jsonl_path)
+            .unwrap();
+        f.write_all(b"\xff\xfe\x80\xc3\x28\x0a").unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+        fs::remove_file(&state_path).unwrap();
+
+        let replayed = replay_jsonl_since(&jsonl_path, None).unwrap();
+        assert_eq!(replayed.totals.requests, 1000);
+        assert_eq!(replayed.totals.input_tokens, 10_000);
+        assert_eq!(replayed.totals.output_tokens, 5_000);
+
+        let today_start = TimeWindow::Today.since_ms(now_ms()).unwrap();
+        let today = replay_jsonl_since(&jsonl_path, Some(today_start)).unwrap();
+        assert_eq!(today.totals.requests, 1000);
+
+        let recent = load_recent_usage_events(&jsonl_path, 5);
+        assert_eq!(recent.len(), 5);
+
+        let window = load_window_events(Some(&jsonl_path));
+        assert_eq!(window.len(), 1000);
+
+        let reopened = UsageLedger::open(Some(dir.path().to_path_buf()));
+        let snap = reopened.snapshot();
+        assert_eq!(snap.totals.requests, 1000);
+        assert_eq!(snap.totals.input_tokens, 10_000);
     }
 }

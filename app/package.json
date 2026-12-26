@@ -8,12 +8,14 @@
     "build": "vite build --config ui/vite.config.js",
     "test": "vitest run",
     "audit": "node tests/ui-audit.mjs",
+    "audit:dashboard": "node tests/dashboard-audit.mjs",
     "screenshots": "node tests/screenshots.mjs",
     "tauri": "tauri"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
     "jsdom": "26.1.0",
+    "playwright": "^1.66.1",
     "puppeteer-core": "26.3.0",
     "vite": "6.4.6",
     "vitest": "5.1.2"

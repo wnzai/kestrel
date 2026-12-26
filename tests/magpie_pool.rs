@@ -974,9 +974,19 @@ async fn group_failover_on_connect_error_and_402_quota_but_never_on_400() {
             let hits = Arc::clone(&flaky_hits_c);
             async move {
                 if hits.fetch_add(1, Ordering::SeqCst) == 0 {
+                    use std::io::Write;
+                    let mut encoder =
+                        flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                    encoder
+                        .write_all(br#"{"error":{"message":"monthly quota exhausted"}}"#)
+                        .unwrap();
                     (
                         StatusCode::PAYMENT_REQUIRED,
-                        Json(json!({"error":{"message":"monthly quota exhausted"}})),
+                        [
+                            ("content-type", "application/json"),
+                            ("content-encoding", "X-GZIP"),
+                        ],
+                        encoder.finish().unwrap(),
                     )
                         .into_response()
                 } else {
@@ -2489,6 +2499,7 @@ async fn subscription_passthrough_forwards_auth_verbatim_never_logs_and_fails_ov
             let auth_log = Arc::clone(&seen_sub_auth_c);
             let model_log = Arc::clone(&seen_sub_models_c);
             async move {
+                assert_eq!(headers.get("cookie").unwrap(), "session=local");
                 auth_log.lock().unwrap().push(
                     headers
                         .get(axum::http::header::AUTHORIZATION)
@@ -2672,6 +2683,7 @@ async fn subscription_passthrough_forwards_auth_verbatim_never_logs_and_fails_ov
     // 2. Normal request: client Authorization reaches passthrough upstream verbatim, original model preserved.
     let r1 = client
         .post(gw.url("/v1/messages"))
+        .header("cookie", "session=local")
         .header("authorization", secret_sub_token)
         .header("x-magpie-task-id", "sub-task-1")
         .json(&req_body)
@@ -2686,6 +2698,7 @@ async fn subscription_passthrough_forwards_auth_verbatim_never_logs_and_fails_ov
     // 3. 429 on subscription upstream: automatically fails over to API-key backup without leaking client auth!
     let r2 = client
         .post(gw.url("/v1/messages"))
+        .header("cookie", "session=local")
         .header("authorization", secret_sub_token)
         .header("x-force-429", "1")
         .header("x-magpie-task-id", "sub-task-1")

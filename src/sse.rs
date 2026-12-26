@@ -306,7 +306,7 @@ impl ResponsesState {
 }
 
 pub fn validated(
-    upstream: impl Stream<Item = reqwest::Result<Bytes>> + Send,
+    upstream: impl Stream<Item = Result<Bytes, io::Error>> + Send,
     mode: Mode,
     report_error: impl Fn(&'static str) + Send,
 ) -> impl Stream<Item = Result<Chunk, io::Error>> + Send {
@@ -327,7 +327,7 @@ pub fn validated(
                 Some(Ok(chunk)) => chunk,
                 Some(Err(err)) => {
                     report_error("upstream_body_error");
-                    Err(io::Error::other(err))?
+                    Err(err)?
                 }
                 None => Bytes::new(),
             };
@@ -543,9 +543,7 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    async fn run_responses(
-        chunks: Vec<reqwest::Result<Bytes>>,
-    ) -> (Vec<Bytes>, Option<&'static str>) {
+    async fn run_responses(chunks: Vec<io::Result<Bytes>>) -> (Vec<Bytes>, Option<&'static str>) {
         let reported = Arc::new(Mutex::new(None));
         let reported_c = Arc::clone(&reported);
         let stream = validated(
@@ -644,9 +642,7 @@ mod tests {
         assert_eq!(err, Some("responses_lifecycle_error"));
     }
 
-    async fn run_messages(
-        chunks: Vec<reqwest::Result<Bytes>>,
-    ) -> (Vec<Bytes>, Option<&'static str>) {
+    async fn run_messages(chunks: Vec<io::Result<Bytes>>) -> (Vec<Bytes>, Option<&'static str>) {
         let reported = Arc::new(Mutex::new(None));
         let reported_c = Arc::clone(&reported);
         let stream = validated(
@@ -706,7 +702,7 @@ mod tests {
         assert_eq!(err, Some("incomplete_messages_stream"));
     }
 
-    async fn run_chat(chunks: Vec<reqwest::Result<Bytes>>) -> (Vec<Bytes>, Option<&'static str>) {
+    async fn run_chat(chunks: Vec<io::Result<Bytes>>) -> (Vec<Bytes>, Option<&'static str>) {
         let reported = Arc::new(Mutex::new(None));
         let reported_c = Arc::clone(&reported);
         let stream = validated(

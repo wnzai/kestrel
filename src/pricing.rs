@@ -365,6 +365,15 @@ pub fn resolve_price(
     provider: &str,
     model: Option<&str>,
 ) -> Option<ModelPrice> {
+    resolve_price_for_auth(overrides, provider, model, false)
+}
+
+pub fn resolve_price_for_auth(
+    overrides: &BTreeMap<String, ModelPrice>,
+    provider: &str,
+    model: Option<&str>,
+    subscription: bool,
+) -> Option<ModelPrice> {
     let raw_model = model?.trim();
     if raw_model.is_empty() || raw_model == "*" || raw_model == "passthrough" {
         return None;
@@ -386,6 +395,10 @@ pub fn resolve_price(
         .to_ascii_lowercase();
     if let Some(&price) = overrides.get(&bare) {
         return Some(price);
+    }
+    // Subscription traffic has no per-token bill unless explicitly priced.
+    if subscription {
+        return None;
     }
     for entry in BUILTIN_PRICES {
         if bare == entry.model {
@@ -601,6 +614,16 @@ mod tests {
         let local = resolve_price(&BTreeMap::new(), "ollama", Some("qwen3-coder")).unwrap();
         assert_eq!(local.cost_usd(10_000, 5_000), 0.0);
 
+        assert!(
+            resolve_price_for_auth(&BTreeMap::new(), "anthropic", Some("claude-opus-5-5"), true)
+                .is_none()
+        );
+        assert_eq!(
+            resolve_price_for_auth(&overrides, "lumina", Some("claude-opus-5-5"), true)
+                .unwrap()
+                .input_per_m,
+            p.input_per_m
+        );
         // Unknown remote model returns None
         assert!(resolve_price(&BTreeMap::new(), "custom", Some("mystery-model-x")).is_none());
     }

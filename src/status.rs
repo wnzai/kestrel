@@ -82,6 +82,8 @@ pub struct TraceEntry {
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
     pub cost_usd: f64,
+    #[serde(default = "default_priced")]
+    pub priced: bool,
     pub cache_saved_usd: f64,
     pub blocked: bool,
     #[serde(default)]
@@ -90,6 +92,10 @@ pub struct TraceEntry {
     pub task: Option<String>,
     #[serde(default)]
     pub flags: Vec<String>,
+}
+
+fn default_priced() -> bool {
+    true
 }
 
 impl TraceEntry {
@@ -122,6 +128,7 @@ pub struct TraceCompletion {
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
     pub cost_usd: f64,
+    pub priced: bool,
     pub cache_saved_usd: f64,
     pub incomplete_stream: bool,
 }
@@ -191,6 +198,7 @@ impl Recent {
             cache_read_tokens: 0,
             cache_write_tokens: 0,
             cost_usd: 0.0,
+            priced: true,
             cache_saved_usd: 0.0,
             blocked: start.reason.is_some(),
             reason: start.reason.map(str::to_owned),
@@ -222,6 +230,7 @@ impl Recent {
                 entry.cache_read_tokens = completion.cache_read_tokens;
                 entry.cache_write_tokens = completion.cache_write_tokens;
                 entry.cost_usd = completion.cost_usd;
+                entry.priced = completion.priced;
                 entry.cache_saved_usd = completion.cache_saved_usd;
                 if completion.incomplete_stream
                     && !entry.flags.iter().any(|f| f == "incomplete_stream")
@@ -443,6 +452,22 @@ fn authorize_management(
     Ok((share_active, require_local))
 }
 
+pub fn status_providers(registry: &crate::registry::Registry) -> Vec<Value> {
+    let mut providers = registry.providers_public_json();
+    for provider in &mut providers {
+        provider["base_url"] = json!(
+            provider["base_url"]
+                .as_str()
+                .and_then(|url| Url::parse(url).ok())
+                .map(|url| url.origin().ascii_serialization())
+        );
+        if let Some(obj) = provider.as_object_mut() {
+            obj.remove("quota_groups");
+        }
+    }
+    providers
+}
+
 pub async fn handler(
     State(state): State<Arc<Gateway>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -473,7 +498,7 @@ pub async fn handler(
         .zip(config.targets(None))
         .map(|(h, url)| {
             let mut value = h.json();
-            value["url"] = json!(url.as_str());
+            value["url"] = json!(url.origin().ascii_serialization());
             value
         })
         .collect();
@@ -489,7 +514,7 @@ pub async fn handler(
         "uptime_s": state.started.elapsed().as_secs(),
         "config": {
             "listen": state.listen.to_string(),
-            "upstream": config.upstream.as_str(),
+            "upstream": config.upstream.origin().ascii_serialization(),
             "max_request_bytes": config.max_request_bytes,
             "max_task_requests": config.max_task_requests,
             "max_task_input_bytes": config.max_task_input_bytes,
@@ -502,7 +527,7 @@ pub async fn handler(
         "latency": latency,
         "tasks": state.tasks.snapshot(config.max_task_requests.into(), config.max_task_input_bytes),
         "recent_requests": requests,
-        "providers": registry.providers_public_json(),
+        "providers": status_providers(&registry),
         "groups": registry.groups_public_json(),
         "profiles": registry.profiles_public_json(),
         "active_profile": registry.active_profile,
@@ -587,7 +612,7 @@ pub async fn quota_handler(
     );
     let body = json!({
         "window": window.as_str(),
-        "totals": snap.totals,
+        "totals": ledger::bucket_with_cache_metrics(&snap.totals),
         "by_provider": snap.by_provider,
         "by_group": snap.by_group,
         "by_agent": snap.by_agent,
@@ -731,7 +756,7 @@ pub async fn dashboard_handler(
 
 #[derive(Debug, Clone, Args)]
 pub struct TailArgs {
-    /// Number of recent requests to display initially (default 20, max 200).
+    /// Number of recent requests to display initially (default 20, max 200 live or 1000 offline).
     #[arg(short = 'n', long = "lines", default_value_t = 20)]
     pub lines: usize,
     /// Follow live requests in real time via SSE (`/api/events`).
@@ -750,7 +775,7 @@ fn format_hms_utc(unix_ms: u128) -> String {
     let h = secs / 3_600;
     let m = (secs % 3_600) / 60;
     let s = secs % 60;
-    format!("{h:02}:{m:02}:{s:02}")
+    format!("{h:02}:{m:02}:{s:02} UTC")
 }
 
 /// Formats a single trace JSON object as a compact, scannable terminal line.
@@ -766,16 +791,18 @@ pub fn format_trace_line(row: &Value) -> String {
     let provider = row["provider"].as_str();
     let routed_model = row["routed_model"].as_str();
     let account = row["account"].as_str();
-    let target = match (provider, routed_model, account) {
-        (Some(p), Some(m), Some(a)) => format!("{p}/{m}({a})"),
-        (Some(p), Some(m), None) => format!("{p}/{m}"),
-        (Some(p), None, _) => p.to_owned(),
+    let target = match (provider, routed_model) {
+        (Some(p), Some(m)) => format!("{p}/{m}"),
+        (Some(p), None) => p.to_owned(),
         _ => row["path"].as_str().unwrap_or("/").to_owned(),
     };
-    let route_desc = match req_model {
-        Some(rm) if routed_model != Some(rm) => format!("{rm} -> {target}"),
+    let mut route_desc = match req_model {
+        Some(rm) if routed_model != Some(rm) && rm != target => format!("{rm} -> {target}"),
         _ => target,
     };
+    if let Some(account) = account {
+        route_desc.push_str(&format!("({account})"));
+    }
     let status = row["status"].as_u64().unwrap_or(0);
     let ttfb = row["ttfb_ms"].as_f64();
     let dur = row["duration_ms"].as_f64().unwrap_or(0.0);
@@ -819,7 +846,9 @@ pub fn format_trace_line(row: &Value) -> String {
     } else {
         String::new()
     };
-    let cost_part = if cost > 0.0 {
+    let cost_part = if row["priced"] == false {
+        "  Unpriced".to_owned()
+    } else if cost > 0.0 {
         format!("  {}", pricing::format_usd(cost))
     } else {
         String::new()
@@ -944,7 +973,7 @@ pub fn run_tail(args: TailArgs) -> Result<(), String> {
     let jsonl = ledger::ledger_dir().map(|d| d.join("usage.jsonl"));
     let events = jsonl
         .as_deref()
-        .map(|p| ledger::load_recent_usage_events(p, limit))
+        .map(|p| ledger::load_recent_usage_events(p, args.lines.clamp(1, 1000)))
         .unwrap_or_default();
     let filtered: Vec<_> = events
         .into_iter()
@@ -978,6 +1007,7 @@ pub fn run_tail(args: TailArgs) -> Result<(), String> {
             "cache_read_tokens": ev.cache_read_tokens,
             "cache_write_tokens": ev.cache_write_tokens,
             "cost_usd": ev.cost_usd,
+            "priced": ev.priced,
             "flags": flags,
         });
         emit_trace_value(&val, args.json);
@@ -1053,6 +1083,7 @@ mod tests {
                     cache_read_tokens: 800,
                     cache_write_tokens: 0,
                     cost_usd: 0.005,
+                    priced: true,
                     cache_saved_usd: 0.002,
                     incomplete_stream: i == 213,
                 },

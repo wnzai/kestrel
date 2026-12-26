@@ -234,6 +234,9 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
             let mut data = status.unwrap_or_else(
                 || json!({"pid":null,"upstreams":[],"failover_count":0,"recent_requests":[],"cooldowns":[]}),
             );
+            if !running && let Some(reg) = &reg_for_share {
+                data["providers"] = json!(crate::status::status_providers(reg));
+            }
             data["running"] = json!(running);
             data["listen"] = json!(addr);
             data["clients"] = clients::report(home, None, true, false)?["clients"].take();
@@ -270,6 +273,19 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                     }
                     _ => println!("  (none)"),
                 }
+                if let Some(providers) = data["providers"].as_array()
+                    && !providers.is_empty()
+                {
+                    println!("\nProviders:");
+                    for provider in providers {
+                        println!(
+                            "  {} · {} · {}",
+                            provider["name"].as_str().unwrap_or("—"),
+                            provider["protocol"].as_str().unwrap_or("—"),
+                            provider["base_url"].as_str().unwrap_or("—")
+                        );
+                    }
+                }
                 if let Some(alerts) = data["alerts"].as_array()
                     && !alerts.is_empty()
                 {
@@ -305,15 +321,22 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 );
                 if let Some(today) = data.get("usage_windows").and_then(|w| w.get("today")) {
                     let req = today["requests"].as_u64().unwrap_or(0);
-                    let cost = today["cost_usd"].as_f64().unwrap_or(0.0);
+                    let bucket: crate::ledger::Bucket =
+                        serde_json::from_value(today.clone()).unwrap_or_default();
                     let saved = today["cache_saved_usd"].as_f64().unwrap_or(0.0);
                     let hit = today["cache_hit_rate_pct"].as_f64().unwrap_or(0.0);
                     println!(
-                        "  Today: {} req  ·  spend {}  ·  cache {:.1}% (saved {})",
+                        "  Today: {} client requests · {} upstream attempts · estimated cost {}  ·  cache {:.1}% (saved {})",
+                        bucket.client_requests(),
                         req,
-                        crate::pricing::format_usd(cost),
+                        bucket.display_cost(),
                         hit,
                         crate::pricing::format_usd(saved),
+                    );
+                }
+                if running {
+                    println!(
+                        "  Costs are estimates for reference only and may differ from actual billing."
                     );
                 }
                 let priv_enabled = data["privacy"]["enabled"]
