@@ -275,8 +275,9 @@ impl Drop for Report {
         let duration_ms = self.started.elapsed().as_secs_f64() * 1000.0;
         let mut parsed_json: Option<Value> = None;
         if complete
-            && let Some(sample) = &self.json_sample
-            && let Ok(body) = serde_json::from_slice::<Value>(sample.as_ref())
+            && let Some(sample) = self.json_sample.take()
+            && let Ok(bytes) = sample.finish()
+            && let Ok(body) = serde_json::from_slice::<Value>(&bytes)
         {
             self.tokens.update(Tokens::from_json(&body));
             parsed_json = Some(body);

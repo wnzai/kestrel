@@ -16,6 +16,9 @@ const chrome = [
 const html = readFileSync("../src/dashboard_html.rs", "utf8").split('r##"')[1].split('"##;')[0];
 const mock = structuredClone(runningMock);
 const status = mock.status;
+status.providers[1].auth = "oauth";
+status.providers[1].oauth = { provider: "codex", configured: true, status: "valid" };
+status.alerts[0].message = "anthropic-primary / requests window reached critical threshold near daily budget cap";
 const attack = '<img src=x onerror="window.injected=true">';
 status.cooldowns = [{ key: attack, until_unix_ms: Date.now() + 120000 }];
 status.recent_requests.push({
@@ -124,6 +127,16 @@ try {
             assert.ok(!(await row.innerText()).includes("→"));
             assert.ok((await row.locator("td").last().innerText()).includes("rate_limited"));
             assert.deepEqual(result.contrastFailures, []);
+            if (builtin) {
+              const percentages = await page.locator(".alert > .mono").evaluateAll(nodes => nodes.map(node => {
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                return range.getClientRects().length;
+              }));
+              assert.deepEqual(percentages, [1, 1]);
+            } else {
+              assert.equal(await page.locator(".chain li.first .role.api").count(), 1);
+            }
             assert.equal(result.docOverflow, false, `overflow ${result.overflowPx}px`);
             assert.equal(geometry.injected, false);
             assert.deepEqual(geometry.overlaps, []);

@@ -23,6 +23,7 @@ header{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:c
 main{max-width:82rem;margin:0 auto;padding:1.2rem 1.4rem 2rem;display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
 .alerts{display:grid;gap:.45rem}.alert{padding:.65rem .9rem;border-radius:12px;font-weight:600;font-size:.84rem;display:flex;justify-content:space-between;gap:.75rem}
 .alert.warning{background:var(--warn-bg);color:var(--warn)}.alert.critical{background:var(--err-bg);color:var(--err)}
+.alert>.mono{flex:none;white-space:nowrap}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.75rem}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:.9rem 1rem}
 .kpi .label{font-size:.72rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}

@@ -145,6 +145,7 @@ input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px va
 .chain li.is-expired code { border-color: var(--err-line); background: var(--err-bg); color: var(--err); }
 .role { font: 700 .62rem var(--mono); letter-spacing: .04em; padding: .04rem .3rem; border-radius: 4px; background: var(--track); color: var(--muted); white-space: nowrap; flex: none; }
 .role.sub { background: var(--ok-bg); color: var(--ok); }
+.chain li.first .role:not(.sub) { color: var(--text); }
 .chain li.is-expired .role.sub { background: var(--panel); color: var(--err); }
 .events { list-style: none; padding: 0; margin: .9rem 0 0; display: grid; gap: .35rem; font-size: .8rem; }
 .events li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .45rem; overflow-wrap: anywhere; }

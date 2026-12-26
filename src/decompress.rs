@@ -204,57 +204,138 @@ impl Decoding {
             })?;
             raw.extend(&chunk, limit)?;
         }
-        // Keep the reservation through validation and downstream delivery.
-        Ok(Bytes::from_owner(raw))
+        raw.finish()
     }
 }
 
+const CHUNK: usize = 64 * 1024;
+
 pub(crate) struct Buffer {
-    bytes: Vec<u8>,
+    chunks: Vec<Vec<u8>>,
+    len: usize,
     permit: OwnedSemaphorePermit,
+}
+
+struct ReservedBytes {
+    bytes: Vec<u8>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for ReservedBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 impl Buffer {
     pub fn new() -> Result<Self, &'static str> {
+        Self::with_budget(&BUFFERS)
+    }
+
+    fn with_budget(budget: &Arc<Semaphore>) -> Result<Self, &'static str> {
         Ok(Self {
-            bytes: Vec::new(),
-            permit: BUFFERS
+            chunks: Vec::new(),
+            len: 0,
+            permit: budget
                 .clone()
                 .try_acquire_many_owned(0)
                 .map_err(|_| EXHAUSTED)?,
         })
     }
 
-    pub fn extend(&mut self, chunk: &[u8], limit: usize) -> Result<(), &'static str> {
-        let size = self.bytes.len().saturating_add(chunk.len());
+    pub fn extend(&mut self, mut input: &[u8], limit: usize) -> Result<(), &'static str> {
+        let size = self.len.saturating_add(input.len());
         if size > limit {
             return Err(LARGE);
         }
-        // Avoid reallocating a large buffer on every 16 KiB read, while
-        // keeping small replies small and charging the entire reservation.
-        let step = if size <= 256 * 1024 {
-            BLOCK
-        } else {
-            256 * 1024
-        };
-        let units = (size.div_ceil(step) * step).min(limit).div_ceil(BLOCK);
-        if units > self.permit.num_permits() {
-            let extra = BUFFERS
-                .clone()
-                .try_acquire_many_owned((units - self.permit.num_permits()) as u32)
-                .map_err(|_| EXHAUSTED)?;
-            self.permit.merge(extra);
-            self.bytes
-                .try_reserve_exact(units * BLOCK - self.bytes.len())
-                .map_err(|_| EXHAUSTED)?;
+        // Growing a contiguous allocation repeatedly can leave dirty pages
+        // in macOS MALLOC_LARGE even after rejecting the response.
+        while !input.is_empty() {
+            if self.chunks.last().is_none_or(|chunk| chunk.len() == CHUNK) {
+                let extra = self
+                    .permit
+                    .semaphore()
+                    .clone()
+                    .try_acquire_many_owned((CHUNK / BLOCK) as u32)
+                    .map_err(|_| EXHAUSTED)?;
+                self.permit.merge(extra);
+                self.chunks.push(Vec::with_capacity(CHUNK));
+            }
+            let chunk = self.chunks.last_mut().unwrap();
+            let take = input.len().min(CHUNK - chunk.len());
+            chunk.extend_from_slice(&input[..take]);
+            input = &input[take..];
+            self.len += take;
         }
-        self.bytes.extend_from_slice(chunk);
         Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<Bytes, &'static str> {
+        // Only completed bodies need contiguous storage. Charge the temporary
+        // overlap as well as the bytes retained through downstream delivery.
+        let (bytes, permit) = match self.chunks.len() {
+            0 => return Ok(Bytes::new()),
+            1 => (self.chunks.pop().unwrap(), self.permit),
+            _ => {
+                let permit = self
+                    .permit
+                    .semaphore()
+                    .clone()
+                    .try_acquire_many_owned(self.len.div_ceil(BLOCK) as u32)
+                    .map_err(|_| EXHAUSTED)?;
+                let mut bytes = Vec::with_capacity(self.len);
+                for chunk in self.chunks {
+                    bytes.extend_from_slice(&chunk);
+                }
+                (bytes, permit)
+            }
+        };
+        Ok(Bytes::from_owner(ReservedBytes {
+            bytes,
+            _permit: permit,
+        }))
     }
 }
 
-impl AsRef<[u8]> for Buffer {
-    fn as_ref(&self) -> &[u8] {
-        &self.bytes
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunks_preserve_order_and_charge_the_finished_body_until_drop() {
+        let budget = Arc::new(Semaphore::new(16));
+        let mut buffer = Buffer::with_budget(&budget).unwrap();
+        let input = vec![1; CHUNK - 1];
+        let limit = CHUNK + 2;
+        buffer.extend(&input, limit).unwrap();
+        buffer.extend(&[2, 3, 4], limit).unwrap();
+        assert_eq!(buffer.chunks.len(), 2);
+        assert!(buffer.chunks.iter().all(|chunk| chunk.capacity() == CHUNK));
+        assert_eq!(budget.available_permits(), 8);
+        let body = buffer.finish().unwrap();
+        assert_eq!(&body[..input.len()], input);
+        assert_eq!(&body[input.len()..], &[2, 3, 4]);
+        assert_eq!(budget.available_permits(), 11);
+        drop(body);
+        assert_eq!(budget.available_permits(), 16);
+    }
+
+    #[test]
+    fn rejected_bodies_release_all_permits_without_flattening() {
+        let budget = Arc::new(Semaphore::new(8));
+        let collect = |limit| {
+            let mut buffer = Buffer::with_budget(&budget)?;
+            buffer.extend(&vec![0; CHUNK * 2], limit)?;
+            buffer.extend(&[1], limit)?;
+            buffer.finish()
+        };
+        assert_eq!(collect(CHUNK * 2), Err(LARGE));
+        assert_eq!(budget.available_permits(), 8);
+        assert_eq!(collect(CHUNK * 3), Err(EXHAUSTED));
+        assert_eq!(budget.available_permits(), 8);
+        let mut buffer = Buffer::with_budget(&budget).unwrap();
+        buffer.extend(&vec![0; CHUNK * 2], CHUNK * 2).unwrap();
+        assert_eq!(buffer.finish(), Err(EXHAUSTED));
+        assert_eq!(budget.available_permits(), 8);
     }
 }
