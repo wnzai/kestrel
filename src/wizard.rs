@@ -727,7 +727,13 @@ pub fn run_with_io(
     if !args.no_up {
         writeln!(out, "\nStarting gateway on http://{listen_addr}...")
             .map_err(|e| e.to_string())?;
-        background::run(Command::Up, home).map_err(|e| e.to_string())?;
+        background::run(
+            Command::Up {
+                listen: args.listen,
+            },
+            home,
+        )
+        .map_err(|e| e.to_string())?;
 
         if !args.skip_test {
             writeln!(out, "Sending short test request to {route_target}...")

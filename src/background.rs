@@ -143,7 +143,7 @@ fn isolate_pipes() -> io::Result<()> {
 }
 
 pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
-    let reg_for_share = if matches!(cmd, Command::Status { .. } | Command::Up) {
+    let reg_for_share = if matches!(cmd, Command::Status { .. } | Command::Up { .. }) {
         Some(crate::registry::load()?)
     } else {
         None
@@ -177,16 +177,24 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 .into(),
         );
     }
-    let addr: SocketAddr = env::var("MAGPIE_RUST_LISTEN")
-        .ok()
-        .or_else(|| {
-            reg_for_share
-                .as_ref()
-                .filter(|r| r.share.enabled)
-                .and_then(|r| r.share.listen.clone())
-        })
-        .unwrap_or_else(|| "127.0.0.1:8787".into())
-        .parse()?;
+    let listen_override = match &cmd {
+        Command::Up { listen } => *listen,
+        _ => None,
+    };
+    let addr: SocketAddr = if let Some(listen) = listen_override {
+        listen
+    } else {
+        env::var("MAGPIE_RUST_LISTEN")
+            .ok()
+            .or_else(|| {
+                reg_for_share
+                    .as_ref()
+                    .filter(|r| r.share.enabled)
+                    .and_then(|r| r.share.listen.clone())
+            })
+            .unwrap_or_else(|| "127.0.0.1:8787".into())
+            .parse()?
+    };
     let probe_addr = if addr.ip().is_unspecified() {
         SocketAddr::from(([127, 0, 0, 1], addr.port()))
     } else {
@@ -343,7 +351,7 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 }
             }
         }
-        Command::Up => {
+        Command::Up { listen } => {
             if (!addr.ip().is_loopback() && !share_enabled) || addr.port() == 0 {
                 return Err(
                     "up requires a fixed loopback listen address (or enable LAN sharing with `magpie-rust share on --listen 0.0.0.0:8787`)."
@@ -384,8 +392,11 @@ pub fn run(cmd: Command, home: Option<PathBuf>) -> Result<(), Box<dyn std::error
                 isolate_pipes()?;
                 child.creation_flags(0x08000000); // CREATE_NO_WINDOW
             }
+            child.arg("serve");
+            if let Some(listen_addr) = listen {
+                child.arg("--listen").arg(listen_addr.to_string());
+            }
             let mut child = child
-                .arg("serve")
                 .env(LEASE, &path)
                 .stdin(Stdio::null())
                 .stdout(log.try_clone()?)

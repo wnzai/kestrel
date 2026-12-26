@@ -11,20 +11,20 @@
 
 <h1>Magpie-Rust</h1>
 
-**给 API Key 用户的 5.5 MiB 安全带。**
+**给 API Key 用户的 6.7 MiB 安全带。**
 
 <a href="https://wnzai.github.io/magpie-rust/?lang=zh-CN">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
-  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — 给 API Key 用户的 5.5 MiB 安全带：体积小 20 倍、4.6 MiB 内存、+61 µs 延迟、429 自动换号与手机一键急停" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — 给 API Key 用户的 6.7 MiB 安全带：体积小 17 倍、4.6 MiB 内存、+61 µs 延迟、429 自动换号与手机一键急停" />
 </picture>
 </a>
 
 ### **凌晨 2 点 Claude Code 撞上 `429` 卡死，或者 Agent 死循环一夜烧干你的 API 账单。**
 
-**Magpie-Rust 是给 API Key 用户的 `5.5 MiB` 纯 Rust 安全带**（**体积小 20 倍**、`4.6 MiB` 空闲内存、`+61 µs` p50）。运行 `magpie-rust setup` 即可接管 Claude Code / Codex / OpenCode / Gemini CLI，获得 `429`、`usage` 与 `pace` 路由、内存级隐私脱敏、费用统计、`5xx` 防重复计费与手机一键急停。
+**Magpie-Rust 是给 API Key 用户的 `6.7 MiB` 纯 Rust 安全带**（**体积小 17 倍**、`4.6 MiB` 空闲内存、`+61 µs` p50）。运行 `magpie-rust setup` 即可接管 Claude Code / Codex / OpenCode / Gemini CLI，获得 `429`、`usage` 与 `pace` 路由、内存级隐私脱敏、费用统计、`5xx` 防重复计费与手机一键急停。
 
-[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-5.5%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-6.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
 **[🌐 官网](https://wnzai.github.io/magpie-rust/?lang=zh-CN)** · **[🕹️ 在线交互演示](https://wnzai.github.io/magpie-rust/?lang=zh-CN#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-android-v0.12.2-vc36-release.apk)** · **[⭐ 点个 Star](https://github.com/wnzai/magpie-rust)**
 
@@ -64,7 +64,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 | 对比维度 | 🦀 **Magpie-Rust（`v0.12.2`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7254`）** | 😵 **直连上游 / 手管 Key** |
 | :--- | :--- | :--- | :--- |
 | **订阅登录（ChatGPT Pro / Claude Max）** | ◐ 订阅透传（同一 Agent 自己的订阅照常用，叠加安全带与 `429` 换 Key；出于服务条款不做跨 Agent 共享） | ✅ 跨 Agent 共享订阅 | ❌ |
-| **CLI 单二进制（macOS arm64）** | **`5.5 MiB`** 纯 Rust（**缩小 20 倍**） | `111.1 MiB` Go 二进制 | — |
+| **CLI 单二进制（macOS arm64）** | **`6.7 MiB`** 纯 Rust（**缩小 17 倍**） | `111.1 MiB` Go 二进制 | — |
 | **桌面安装包（macOS）** | **`6.1 MiB`** Tauri 2 DMG（**缩小 7.4 倍**） | `44.5 MiB` DMG | — |
 | **空闲 / 压测后内存** | **`4.6 MiB`** 空闲 · **`5.6 MiB`** 压测后 | Go 运行时 + GUI 壳 | — |
 | **网关附加 p50 延迟** | **`+61 µs`** JSON · **`+91 µs`** SSE（Apple M5） | 本地 Go 代理一跳 | `0 µs` |
@@ -547,7 +547,7 @@ cargo test --offline --locked
 <details>
 <summary><strong>和 Magpie 相比，为什么只做精简内核？</strong></summary>
 
-Magpie-Rust 专注于成为一把 `5.5 MiB` 的纯 Rust 本地护栏（空闲内存 `4.6 MiB`、JSON `+61 µs` p50），原样转发上游模型 ID 与 `/v1/models`，刻意砍掉容易失步的模型目录、插件市场、MCP Hub 和自动分类器，把复杂度压到最低，专心做好死循环拦截、任务预算、可逆接线、fail-closed 双向桥接和手机一键熔断。
+Magpie-Rust 专注于成为一把 `6.7 MiB` 的纯 Rust 本地护栏（空闲内存 `4.6 MiB`、JSON `+61 µs` p50），原样转发上游模型 ID 与 `/v1/models`，刻意砍掉容易失步的模型目录、插件市场、MCP Hub 和自动分类器，把复杂度压到最低，专心做好死循环拦截、任务预算、可逆接线、fail-closed 双向桥接和手机一键熔断。
 
 </details>
 
@@ -596,7 +596,7 @@ cargo fmt --check && cargo test --locked
 
 ## 相关项目与致谢上游
 
-> **致谢与免责声明：** 感谢 [@yetone](https://github.com/yetone) 及 **[yetone/magpie](https://github.com/yetone/magpie)** 开创了便捷的多 Provider CLI 路由范式。**Magpie-Rust 为独立开源项目，与 `yetone/magpie` 无任何隶属或授权关系。** 本项目专注于 API Key、按 Key 卖的 coding plan 与本地模型用户，提供 `5.5 MiB` 纯 Rust 安全带（`5xx` 防重复计费、按任务防死循环预算、手机一键急停），不支持 OAuth 订阅登录。
+> **致谢与免责声明：** 感谢 [@yetone](https://github.com/yetone) 及 **[yetone/magpie](https://github.com/yetone/magpie)** 开创了便捷的多 Provider CLI 路由范式。**Magpie-Rust 为独立开源项目，与 `yetone/magpie` 无任何隶属或授权关系。** 本项目专注于 API Key、按 Key 卖的 coding plan 与本地模型用户，提供 `6.7 MiB` 纯 Rust 安全带（`5xx` 防重复计费、按任务防死循环预算、手机一键急停），不支持 OAuth 订阅登录。
 
 更多由 [@wnzai](https://github.com/wnzai) 开源的 Rust 与 AI Agent 工具：
 

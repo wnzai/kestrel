@@ -89,7 +89,7 @@ for col, dark in enumerate((False, True)):
     h1 = label('Magpie-Rust', 40, fg, 'Inter-SemiBold')
     img.alpha_composite(h1, (cx - h1.width // 2, y)); y += h1.height + 4
     img.alpha_composite(Image.new('RGBA', (panel_w - 2 * M, 1), rule), (col * panel_w + M, y)); y += 18
-    tag = label('The 5.5 MiB seatbelt for API-key coding agents.', 18, fg, 'Inter-Bold')
+    tag = label('The 6.7 MiB seatbelt for API-key coding agents.', 18, fg, 'Inter-Bold')
     img.alpha_composite(tag, (cx - tag.width // 2, y)); y += tag.height + 4
     tag2 = label('429 auto-failover, anti-loop budgets, phone kill-switch.', 16, sub)
     img.alpha_composite(tag2, (cx - tag2.width // 2, y))

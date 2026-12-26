@@ -111,16 +111,17 @@ fn managed_lifecycle() {
 fn doctor_disconnect_connect_and_status_human_vs_json() {
     let home = tempfile::tempdir().unwrap();
 
-    // 1. Default doctor output is human-readable checklist with magpie-rust commands.
+    // 1. Default doctor output is human-readable checklist with setup/provider guidance (no deprecated connect).
     let doctor_human = run(&home, &["doctor"], true);
     assert!(
         doctor_human.contains("Magpie-Rust Doctor"),
         "{doctor_human}"
     );
     assert!(doctor_human.contains("✗ claude"), "{doctor_human}");
+    assert!(doctor_human.contains("magpie-rust setup"), "{doctor_human}");
     assert!(
-        doctor_human.contains("magpie-rust connect codex"),
-        "{doctor_human}"
+        !doctor_human.contains("magpie-rust connect"),
+        "doctor should not recommend deprecated connect: {doctor_human}"
     );
     assert!(
         !doctor_human.trim_start().starts_with('{'),
@@ -131,8 +132,16 @@ fn doctor_disconnect_connect_and_status_human_vs_json() {
     let doctor_json: serde_json::Value =
         serde_json::from_str(&run(&home, &["doctor", "--json"], true)).unwrap();
     assert_eq!(doctor_json["clients"]["claude"], false);
-    assert!(doctor_json["fixes"].as_array().unwrap().iter().any(|f| {
-        f.as_str()
+    assert_eq!(
+        doctor_json["fixes"]
+            .as_array()
+            .unwrap()
+            .first()
+            .and_then(|v| v.as_str()),
+        Some("magpie-rust setup")
+    );
+    assert!(doctor_json["fixes"].as_array().unwrap().iter().all(|f| {
+        !f.as_str()
             .unwrap_or_default()
             .contains("magpie-rust connect")
     }));
@@ -190,6 +199,7 @@ fn doctor_disconnect_connect_and_status_human_vs_json() {
     let disconnect_json: serde_json::Value =
         serde_json::from_str(&run(&home, &["disconnect", "claude", "--json"], true)).unwrap();
     assert_eq!(disconnect_json["clients"]["claude"], false);
+    assert_eq!(disconnect_json["restored"]["claude"], false);
 }
 
 #[test]
@@ -1682,5 +1692,387 @@ fn concurrent_connect_same_and_different_clients_is_serialized_and_restores_clea
         run_disconnect_all();
         assert_eq!(fs::read(&codex_cfg).unwrap(), orig_codex);
         assert_eq!(fs::read(&claude_cfg).unwrap(), orig_claude);
+    }
+}
+
+#[test]
+fn up_listen_flag_precedence_and_port_conflict_commands() {
+    struct DownGuard(std::path::PathBuf);
+    impl Drop for DownGuard {
+        fn drop(&mut self) {
+            let _ = Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+                .arg("--home")
+                .arg(&self.0)
+                .arg("down")
+                .output();
+        }
+    }
+
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+
+    // Hold 3 distinct ports simultaneously so they don't collide.
+    let blocker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_addr = blocker.local_addr().unwrap();
+    let busy_str = busy_addr.to_string();
+
+    let free_guard_a = TcpListener::bind("127.0.0.1:0").unwrap();
+    let free_addr_a = free_guard_a.local_addr().unwrap().to_string();
+    let free_guard_b = TcpListener::bind("127.0.0.1:0").unwrap();
+    let free_addr_b = free_guard_b.local_addr().unwrap().to_string();
+    drop(free_guard_a);
+    drop(free_guard_b);
+
+    let run_cmd = |extra_env: &[(&str, &str)], args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("MAGPIE_RUST_HOME", home.path());
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        cmd.args(args).output().unwrap()
+    };
+
+    // Configure magpie-rust.env to point at the busy port.
+    let init_out = run_cmd(
+        &[],
+        &[
+            "init",
+            "--upstream",
+            "http://127.0.0.1:1",
+            "--listen",
+            &busy_str,
+        ],
+    );
+    assert!(init_out.status.success());
+
+    let expected_alt = format!(
+        "127.0.0.1:{}",
+        if busy_addr.port() < u16::MAX {
+            busy_addr.port() + 1
+        } else {
+            8788
+        }
+    );
+
+    // 1. Port occupied -> `up` stderr and `doctor` both suggest copy-pasteable `magpie-rust up --listen ...`.
+    let up_conflict = run_cmd(&[], &["up"]);
+    assert!(!up_conflict.status.success());
+    let up_stderr = String::from_utf8_lossy(&up_conflict.stderr);
+    assert!(
+        up_stderr.contains(&format!("magpie-rust up --listen {expected_alt}")),
+        "expected runnable `magpie-rust up --listen` hint in stderr, got:\n{up_stderr}"
+    );
+
+    let doc_out = run_cmd(&[], &["doctor"]);
+    assert!(doc_out.status.success());
+    let doc_stdout = String::from_utf8_lossy(&doc_out.stdout);
+    assert!(
+        doc_stdout.contains(&format!("magpie-rust up --listen {expected_alt}")),
+        "expected runnable `magpie-rust up --listen` hint in doctor, got:\n{doc_stdout}"
+    );
+
+    // 2. `--listen` flag overrides BOTH `MAGPIE_RUST_LISTEN` env var and config file.
+    let up_flag = run_cmd(
+        &[("MAGPIE_RUST_LISTEN", &busy_str)],
+        &["up", "--listen", &free_addr_a],
+    );
+    let _guard = DownGuard(home.path().to_path_buf());
+    assert!(
+        up_flag.status.success(),
+        "`up --listen` failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&up_flag.stdout),
+        String::from_utf8_lossy(&up_flag.stderr)
+    );
+    let up_flag_stdout = String::from_utf8_lossy(&up_flag.stdout);
+    assert!(
+        up_flag_stdout.contains(&format!("Running http://{free_addr_a}")),
+        "{up_flag_stdout}"
+    );
+    // Verify `up --listen` again sees already running on that port.
+    let up_again = run_cmd(
+        &[("MAGPIE_RUST_LISTEN", &busy_str)],
+        &["up", "--listen", &free_addr_a],
+    );
+    assert!(up_again.status.success());
+    assert!(
+        String::from_utf8_lossy(&up_again.stdout)
+            .contains(&format!("Already running http://{free_addr_a}"))
+    );
+    assert!(run_cmd(&[], &["down"]).status.success());
+
+    // 3. Without `--listen`, `MAGPIE_RUST_LISTEN` env var overrides config file (`busy_str`).
+    let up_env = run_cmd(&[("MAGPIE_RUST_LISTEN", &free_addr_b)], &["up"]);
+    assert!(
+        up_env.status.success(),
+        "`MAGPIE_RUST_LISTEN` override failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&up_env.stdout),
+        String::from_utf8_lossy(&up_env.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&up_env.stdout).contains(&format!("Running http://{free_addr_b}"))
+    );
+    assert!(run_cmd(&[], &["down"]).status.success());
+    drop(blocker);
+}
+
+#[test]
+fn doctor_next_steps_priority_up_and_missing_api_key_env() {
+    struct DownGuard(std::path::PathBuf, String);
+    impl Drop for DownGuard {
+        fn drop(&mut self) {
+            let _ = Command::new(env!("CARGO_BIN_EXE_magpie-rust"))
+                .env("MAGPIE_RUST_LISTEN", &self.1)
+                .arg("--home")
+                .arg(&self.0)
+                .arg("down")
+                .output();
+        }
+    }
+
+    let _port_lock = PORT_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let mock_upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let upstream_url = format!("http://{}", mock_upstream.local_addr().unwrap());
+    let listen_guard = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listen = listen_guard.local_addr().unwrap().to_string();
+    drop(listen_guard);
+
+    let run_cmd = |extra_env: &[(&str, &str)], remove_env: &[&str], args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-rust"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("MAGPIE_RUST_") || k == "XDG_CONFIG_HOME" || k == "APPDATA" {
+                cmd.env_remove(k);
+            }
+        }
+        for k in remove_env {
+            cmd.env_remove(k);
+        }
+        cmd.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("MAGPIE_RUST_HOME", home.path())
+            .env("MAGPIE_RUST_LISTEN", &listen);
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        let out = cmd.args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // 1. Empty HOME: recommends `magpie-rust setup` first, then `provider add`, never `connect`.
+    let empty_doc = run_cmd(&[], &["TEST_DOCTOR_API_KEY"], &["doctor"]);
+    let setup_pos = empty_doc.find("magpie-rust setup").expect(&empty_doc);
+    let add_pos = empty_doc
+        .find("magpie-rust provider add")
+        .expect(&empty_doc);
+    assert!(setup_pos < add_pos, "{empty_doc}");
+    assert!(
+        !empty_doc.contains("magpie-rust connect"),
+        "doctor should not suggest deprecated connect:\n{empty_doc}"
+    );
+
+    // 2. Add provider with --api-key-env TEST_DOCTOR_API_KEY and wire claude, while env var is unset & gateway stopped.
+    run_cmd(
+        &[],
+        &["TEST_DOCTOR_API_KEY"],
+        &[
+            "provider",
+            "add",
+            "demo",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &upstream_url,
+            "--api-key-env",
+            "TEST_DOCTOR_API_KEY",
+            "--models",
+            "claude-opus-5-5",
+        ],
+    );
+    run_cmd(
+        &[],
+        &["TEST_DOCTOR_API_KEY"],
+        &["claude", "demo/claude-opus-5-5"],
+    );
+
+    let missing_doc = run_cmd(&[], &["TEST_DOCTOR_API_KEY"], &["doctor"]);
+    assert!(
+        missing_doc.contains("! demo")
+            && missing_doc.contains("missing env var TEST_DOCTOR_API_KEY"),
+        "expected missing env var warning instead of green check:\n{missing_doc}"
+    );
+    assert!(
+        !missing_doc.contains(&format!("✓ demo  {upstream_url}")),
+        "upstream with missing api-key-env must not get a green check:\n{missing_doc}"
+    );
+    assert!(
+        missing_doc.contains("export TEST_DOCTOR_API_KEY="),
+        "expected export hint in Next steps:\n{missing_doc}"
+    );
+    assert!(
+        missing_doc.contains("  magpie-rust up\n"),
+        "expected `magpie-rust up` in Next steps when gateway is stopped:\n{missing_doc}"
+    );
+    assert!(
+        !missing_doc.contains("magpie-rust connect"),
+        "{missing_doc}"
+    );
+
+    let missing_json: serde_json::Value = serde_json::from_str(&run_cmd(
+        &[],
+        &["TEST_DOCTOR_API_KEY"],
+        &["doctor", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(
+        missing_json["upstreams"][0]["api_key_env"],
+        "TEST_DOCTOR_API_KEY"
+    );
+    assert_eq!(missing_json["upstreams"][0]["api_key_env_set"], false);
+    assert_eq!(
+        missing_json["upstreams"][0]["missing_api_key_env"],
+        "TEST_DOCTOR_API_KEY"
+    );
+    assert_eq!(
+        missing_json["missing_api_key_envs"],
+        serde_json::json!(["TEST_DOCTOR_API_KEY"])
+    );
+
+    // 3. With env var set but gateway still stopped: green check on upstream, Next steps still suggests `magpie-rust up`.
+    let env_ok_doc = run_cmd(&[("TEST_DOCTOR_API_KEY", "sk-demo-123")], &[], &["doctor"]);
+    assert!(
+        env_ok_doc.contains(&format!("✓ demo  {upstream_url}/")),
+        "{env_ok_doc}"
+    );
+    assert!(!env_ok_doc.contains("missing env var"), "{env_ok_doc}");
+    assert!(
+        env_ok_doc.contains("  magpie-rust up\n"),
+        "expected `magpie-rust up` when wired client has stopped gateway:\n{env_ok_doc}"
+    );
+
+    // 4. Start gateway with env var set -> All checks passed!
+    run_cmd(&[("TEST_DOCTOR_API_KEY", "sk-demo-123")], &[], &["up"]);
+    let _guard = DownGuard(home.path().to_path_buf(), listen.clone());
+    let healthy_doc = run_cmd(&[("TEST_DOCTOR_API_KEY", "sk-demo-123")], &[], &["doctor"]);
+    assert!(
+        healthy_doc.contains("All checks passed."),
+        "expected All checks passed when provider, env, client, and gateway are healthy:\n{healthy_doc}"
+    );
+    run_cmd(&[("TEST_DOCTOR_API_KEY", "sk-demo-123")], &[], &["down"]);
+    drop(mock_upstream);
+}
+
+#[test]
+fn disconnect_all_distinguishes_restored_vs_skipped_clients() {
+    let home = tempfile::tempdir().unwrap();
+    let claude_path = home.path().join(".claude/settings.json");
+    fs::create_dir_all(claude_path.parent().unwrap()).unwrap();
+    let original_claude = "{\n  \"theme\": \"light\"\n}\n";
+    fs::write(&claude_path, original_claude).unwrap();
+
+    // Connect ONLY claude.
+    run(&home, &["connect", "claude"], true);
+
+    // Disconnect all -> claude restored, codex/opencode/gemini skipped.
+    let out = run(&home, &["disconnect", "all"], true);
+    assert!(
+        out.contains("✓ claude    disconnected (original config restored)"),
+        "{out}"
+    );
+    for skipped in ["codex", "opencode", "gemini"] {
+        assert!(
+            out.contains(&format!("· {skipped:<9} not connected (skipped)")),
+            "expected {skipped} to be marked skipped:\n{out}"
+        );
+        assert!(
+            !out.contains(&format!("✓ {skipped}")),
+            "unconnected {skipped} must not be marked restored:\n{out}"
+        );
+    }
+
+    // Data behavior unchanged: claude restored byte-for-byte, others untouched.
+    assert_eq!(fs::read_to_string(&claude_path).unwrap(), original_claude);
+    assert!(!home.path().join(".codex/config.toml").exists());
+    assert!(!home.path().join(".config/opencode/opencode.json").exists());
+    assert!(!home.path().join(".gemini/settings.json").exists());
+
+    // Running disconnect all again reports all skipped in both human and JSON output.
+    let out_again = run(&home, &["disconnect", "all"], true);
+    assert!(
+        !out_again.contains("original config restored"),
+        "no client should report restored on second disconnect:\n{out_again}"
+    );
+    let json_again: serde_json::Value =
+        serde_json::from_str(&run(&home, &["disconnect", "all", "--json"], true)).unwrap();
+    for client in ["claude", "codex", "opencode", "gemini"] {
+        assert_eq!(json_again["clients"][client], false);
+        assert_eq!(json_again["restored"][client], false);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn install_script_selects_shell_rc_for_zsh_bash_fish_and_fallback() {
+    let script_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/install.sh");
+    let script = fs::read_to_string(&script_path).unwrap();
+    let start = script.find("shell_rc() {").expect("shell_rc missing");
+    let end = script[start..]
+        .find("\n}\n")
+        .map(|idx| start + idx + 3)
+        .expect("shell_rc closing brace missing");
+    let fn_def = &script[start..end];
+
+    let cases = [
+        ("Darwin", Some("/bin/zsh"), "~/.zprofile"),
+        ("Darwin", Some("/bin/bash"), "~/.bash_profile"),
+        ("Darwin", None, "~/.zprofile"),
+        ("Linux", Some("/bin/zsh"), "~/.zshrc"),
+        ("Linux", Some("/bin/bash"), "~/.bashrc"),
+        ("Linux", Some("/bin/sh"), "~/.profile"),
+        ("Linux", None, "~/.profile"),
+        (
+            "Darwin",
+            Some("/opt/homebrew/bin/fish"),
+            "~/.config/fish/config.fish",
+        ),
+        ("Linux", Some("/usr/bin/fish"), "~/.config/fish/config.fish"),
+    ];
+    for (os, shell, expected) in cases {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(format!("{fn_def}\nshell_rc"))
+            .env("MAGPIE_INSTALL_OS", os);
+        match shell {
+            Some(s) => {
+                cmd.env("SHELL", s);
+            }
+            None => {
+                cmd.env("SHELL", "");
+            }
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "shell_rc failed for ({os}, {shell:?}): {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let actual = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            actual.trim(),
+            expected,
+            "unexpected rc for ({os}, {shell:?})"
+        );
     }
 }

@@ -146,9 +146,47 @@ tar -xOzf "$work_dir/$archive" magpie-rust > "$work_dir/magpie-rust"
 install_bin "$work_dir/magpie-rust" magpie-rust
 printf 'Installed %s/magpie-rust (%s)\n' "$destination" "$tag"
 
+shell_rc() {
+    os_name=${MAGPIE_INSTALL_OS:-$(uname -s)}
+    case "${SHELL-}" in
+        */zsh)
+            if [ "$os_name" = "Darwin" ]; then
+                printf '%s\n' '~/.zprofile'
+            else
+                printf '%s\n' '~/.zshrc'
+            fi
+            ;;
+        */bash)
+            if [ "$os_name" = "Darwin" ]; then
+                printf '%s\n' '~/.bash_profile'
+            else
+                printf '%s\n' '~/.bashrc'
+            fi
+            ;;
+        */fish)
+            printf '%s\n' '~/.config/fish/config.fish'
+            ;;
+        *)
+            if [ "$os_name" = "Darwin" ]; then
+                printf '%s\n' '~/.zprofile'
+            else
+                printf '%s\n' '~/.profile'
+            fi
+            ;;
+    esac
+}
+
 case ":${PATH-}:" in
     *":$destination:"*) ;;
-    *) printf '%s is not on your PATH. Add it, for example:\n  echo '\''export PATH="%s:$PATH"'\'' >> ~/.profile && export PATH="%s:$PATH"\n' \
-        "$destination" "$destination" "$destination" ;;
+    *)
+        rc=$(shell_rc)
+        if [ "$rc" = '~/.config/fish/config.fish' ]; then
+            printf '%s is not on your PATH. Add it, for example:\n  fish_add_path %s\n' \
+                "$destination" "$destination"
+        else
+            printf '%s is not on your PATH. Add it, for example:\n  echo '\''export PATH="%s:$PATH"'\'' >> %s && export PATH="%s:$PATH"\n' \
+                "$destination" "$destination" "$rc" "$destination"
+        fi
+        ;;
 esac
 printf 'Next: magpie-rust setup\nSee `magpie-rust --help` for routing, privacy, pricing, and quota commands.\n'

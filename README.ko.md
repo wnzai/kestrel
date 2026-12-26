@@ -11,20 +11,20 @@
 
 <h1>Magpie-Rust</h1>
 
-**API 키 사용자를 위한 5.5 MiB 안전벨트.**
+**API 키 사용자를 위한 6.7 MiB 안전벨트.**
 
 <a href="https://wnzai.github.io/magpie-rust/?lang=ko">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
-  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — API 키 사용자를 위한 5.5 MiB 안전벨트: 20배 경량, 4.6 MiB RAM, +61 µs p50, 429 자동 전환, 휴대폰 긴급 정지" />
+  <img src="assets/banner-light.svg" width="100%" alt="Magpie-Rust — API 키 사용자를 위한 6.7 MiB 안전벨트: 17배 경량, 4.6 MiB RAM, +61 µs p50, 429 자동 전환, 휴대폰 긴급 정지" />
 </picture>
 </a>
 
 ### **새벽 2시 Claude Code가 `429`로 멈추거나, 에이전트 무한 루프가 밤새 API 요금을 태워 버립니다.**
 
-**Magpie-Rust는 API 키 사용자를 위한 `5.5 MiB` 순수 Rust 안전벨트**(**20배 경량**, `4.6 MiB` 유휴 RAM, `+61 µs` p50)입니다. `magpie-rust setup` 한 번으로 Claude Code / Codex / OpenCode / Gemini CLI를 연결하고 `429`·`usage` 라우팅, 메모리 내 프라이버시 마스킹, 비용 추적, `5xx` 중복 과금 방지, 휴대폰 긴급 정지를 바로 쓸 수 있습니다.
+**Magpie-Rust는 API 키 사용자를 위한 `6.7 MiB` 순수 Rust 안전벨트**(**17배 경량**, `4.6 MiB` 유휴 RAM, `+61 µs` p50)입니다. `magpie-rust setup` 한 번으로 Claude Code / Codex / OpenCode / Gemini CLI를 연결하고 `429`·`usage` 라우팅, 메모리 내 프라이버시 마스킹, 비용 추적, `5xx` 중복 과금 방지, 휴대폰 긴급 정지를 바로 쓸 수 있습니다.
 
-[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-5.5%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/wnzai/magpie-rust?style=flat-square&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust) [![Release](https://img.shields.io/github/v/release/wnzai/magpie-rust?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases/tag/v0.12.2) [![Downloads](https://img.shields.io/github/downloads/wnzai/magpie-rust/total?style=flat-square&color=0B0B0E&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/releases) [![Binary](https://img.shields.io/badge/binary-6.7%20MiB-2563EB?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.12.2.md) [![Idle RAM](https://img.shields.io/badge/idle%20RAM-4.6%20MiB-0B0B0E?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![p50 Overhead](https://img.shields.io/badge/p50-+61%20%C2%B5s-10B981?style=flat-square&labelColor=F8FAFC)](docs/releases/v0.5.0.md#local-verification) [![License MIT](https://img.shields.io/badge/license-MIT-0B0B0E?style=flat-square&labelColor=F8FAFC)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/wnzai/magpie-rust/ci.yml?branch=main&style=flat-square&label=CI&color=2563EB&labelColor=F8FAFC)](https://github.com/wnzai/magpie-rust/actions/workflows/ci.yml)
 
 **[🌐 웹사이트](https://wnzai.github.io/magpie-rust/?lang=ko)** · **[🕹️ 라이브 데모](https://wnzai.github.io/magpie-rust/?lang=ko#live-demo)** · **[⬇️ macOS](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-macos-arm64.dmg)** · **[⬇️ Windows](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-windows-x64.msi)** · **[⬇️ Linux](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-desktop-linux-x64.AppImage)** · **[⬇️ Android](https://github.com/wnzai/magpie-rust/releases/download/v0.12.2/magpie-rust-android-v0.12.2-vc36-release.apk)** · **[⭐ Star](https://github.com/wnzai/magpie-rust)**
 
@@ -63,7 +63,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 | 항목 | 🦀 **Magpie-Rust (`v0.12.2`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7254`)** | 😵 **직접 호출 / 수동 키** |
 | :--- | :--- | :--- | :--- |
 | **구독 로그인 (ChatGPT Pro / Claude Max)** | ◐ 구독 패스스루 (동일 에이전트 자체 구독 그대로 사용 + 안전벨트 + `429` API 키 폴백; 약관상 에이전트 간 공유 미지원) | ✅ 에이전트 간 구독 공유 | ❌ |
-| **CLI 바이너리 (macOS arm64)** | **`5.5 MiB`** 순수 Rust (**20배 경량**) | `111.1 MiB` Go 바이너리 | — |
+| **CLI 바이너리 (macOS arm64)** | **`6.7 MiB`** 순수 Rust (**17배 경량**) | `111.1 MiB` Go 바이너리 | — |
 | **데스크톱 DMG (macOS)** | **`6.1 MiB`** Tauri 2 DMG (**7.4배 경량**) | `44.5 MiB` DMG | — |
 | **유휴 / 부하 후 RAM** | **`4.6 MiB`** 유휴 · **`5.6 MiB`** 부하 후 | Go 런타임 + GUI | — |
 | **추가 p50 지연** | **`+61 µs`** JSON · **`+91 µs`** SSE (Apple M5) | 로컬 Go 프록시 | `0 µs` |
@@ -440,7 +440,7 @@ cargo test --offline --locked
 <details>
 <summary><strong>Magpie와 비교해 왜 핵심 기능만 남긴 경량 구조인가요?</strong></summary>
 
-Magpie-Rust는 `5.5 MiB` 순수 Rust 단일 바이너리(유휴 RAM `4.6 MiB`, JSON `+61 µs` p50)로서 업스트림 모델 ID와 `/v1/models`를 변경 없이 통과시키는 로컬 안전 계층에 집중합니다. 동기화가 어긋나기 쉬운 모델 카탈로그, 플러그인 마켓, MCP Hub, 자동 분류기를 의도적으로 제외해 유지보수 부담과 장애 지점을 최소화했습니다.
+Magpie-Rust는 `6.7 MiB` 순수 Rust 단일 바이너리(유휴 RAM `4.6 MiB`, JSON `+61 µs` p50)로서 업스트림 모델 ID와 `/v1/models`를 변경 없이 통과시키는 로컬 안전 계층에 집중합니다. 동기화가 어긋나기 쉬운 모델 카탈로그, 플러그인 마켓, MCP Hub, 자동 분류기를 의도적으로 제외해 유지보수 부담과 장애 지점을 최소화했습니다.
 
 </details>
 
@@ -480,7 +480,7 @@ cargo fmt --check && cargo test --locked
 
 ## 관련 프로젝트 및 감사 인사
 
-> **업스트림 감사:** 통합 요금제 풀 워크플로를 개척한 [@yetone](https://github.com/yetone)과 5.1만 스타 **[yetone/magpie](https://github.com/yetone/magpie)**에 감사드립니다. Magpie-Rust는 20배 가벼운 `5.5 MiB` 단일 바이너리, `5xx` 중복 과금 방지, 작업별 루프 방지 예산, 휴대폰 긴급 정지를 더한 독립 순수 Rust 재작성입니다.
+> **업스트림 감사:** 통합 요금제 풀 워크플로를 개척한 [@yetone](https://github.com/yetone)과 5.1만 스타 **[yetone/magpie](https://github.com/yetone/magpie)**에 감사드립니다. Magpie-Rust는 17배 가벼운 `6.7 MiB` 단일 바이너리, `5xx` 중복 과금 방지, 작업별 루프 방지 예산, 휴대폰 긴급 정지를 더한 독립 순수 Rust 재작성입니다.
 
 [@wnzai](https://github.com/wnzai)의 다른 오픈소스 프로젝트:
 

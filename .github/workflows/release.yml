@@ -116,6 +116,8 @@ jobs:
               raise SystemExit(f"Unexpected CLI version for {binary}: {cli_version}")
           subprocess.run([executable, "--help"], check=True)
           subprocess.run([executable, "serve", "--help"], check=True)
+          if os.environ["PLATFORM"] == "macos-arm64":
+              subprocess.run(["python3", "scripts/check-metrics.py", "--check-binary", str(executable)], check=True)
           entries[binary] = executable
 
           archive = Path("dist", f"magpie-rust-{os.environ['PLATFORM']}.{extension}")
@@ -213,7 +215,7 @@ jobs:
           mkdir -p "$tmp/tap/Formula"
           cat > "$tmp/tap/Formula/magpie-rust.rb" <<EOF
           class MagpieRust < Formula
-            desc "Pure-Rust 4.7 MiB safety gateway for API-key AI coding agents"
+            desc "Pure-Rust 6.7 MiB safety gateway for API-key AI coding agents"
             homepage "https://github.com/wnzai/magpie-rust"
             version "${ver}"
             license "MIT"

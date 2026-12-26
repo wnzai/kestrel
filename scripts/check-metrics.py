@@ -238,6 +238,13 @@ def check_cmp_table_translations(errors: list[str]) -> None:
 
 
 def main() -> int:
+    check_binary: pathlib.Path | None = None
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--check-binary":
+        check_binary = pathlib.Path(args[1])
+    elif args:
+        raise SystemExit("Usage: check-metrics.py [--check-binary <path>]")
+
     cargo_ver = load_cargo_version()
     bench = json.loads((ROOT / "docs/benchmarks.json").read_text(encoding="utf-8"))
     errors: list[str] = []
@@ -357,6 +364,21 @@ def main() -> int:
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
+
+    if check_binary is not None:
+        if not check_binary.is_file():
+            print(f"ERROR: binary not found: {check_binary}", file=sys.stderr)
+            return 1
+        actual_bytes = check_binary.stat().st_size
+        actual_mib = actual_bytes / (1024 * 1024)
+        expected_mib = float(bench["cli_binary_mib"])
+        if abs(actual_mib - expected_mib) >= 0.2:
+            print(
+                f"::warning::macOS arm64 CLI binary is {actual_bytes} B ({actual_mib:.2f} MiB), "
+                f"which differs from docs/benchmarks.json ({bench['cli_binary_mib']} MiB). "
+                "Update docs/benchmarks.json and published metrics before the next release.",
+                file=sys.stderr,
+            )
 
     print(
         f"Published metrics check OK (v{cargo_ver}: {bench['cli_binary_mib']} MiB binary, "
