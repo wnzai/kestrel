@@ -261,11 +261,11 @@ struct Config {
     #[arg(long)]
     control_dir: Option<std::path::PathBuf>,
     /// Allow keyed writes to fail over only when every target shares deduplication.
-    #[arg(long, env = "MAGPIE_RUST_SHARED_IDEMPOTENCY")]
+    #[arg(long, env = "MAGPIE_RUST_SHARED_IDEMPOTENCY", action = clap::ArgAction::SetTrue, value_parser = parse_bool_flag)]
     shared_idempotency: bool,
     /// Explicitly allow group POST requests to fail over on ambiguous 5xx / timeout errors
     /// without an Idempotency-Key (may double-bill if the first upstream already processed it).
-    #[arg(long, env = "MAGPIE_RUST_FAILOVER_ON_5XX")]
+    #[arg(long, env = "MAGPIE_RUST_FAILOVER_ON_5XX", action = clap::ArgAction::SetTrue, value_parser = parse_bool_flag)]
     failover_on_5xx: bool,
     /// Upper bound on connection attempts per request.
     #[arg(long, env = "MAGPIE_RUST_MAX_ATTEMPTS", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=10))]
@@ -289,20 +289,28 @@ struct Config {
     #[arg(long, env = "MAGPIE_RUST_SESSION_MAX_ENTRIES", default_value_t = 1_024, value_parser = clap::value_parser!(u32).range(1..=65_536))]
     session_max_entries: u32,
     /// Persist local Responses sessions to disk (`responses-sessions.json` in config dir).
-    #[arg(long, env = "MAGPIE_RUST_PERSIST_SESSIONS")]
+    #[arg(long, env = "MAGPIE_RUST_PERSIST_SESSIONS", action = clap::ArgAction::SetTrue, value_parser = parse_bool_flag)]
     persist_sessions: bool,
     /// Explicit file path for persisting local Responses sessions (implies persistence).
     #[arg(long, env = "MAGPIE_RUST_SESSION_STORE_PATH")]
     session_store_path: Option<std::path::PathBuf>,
     /// Enable in-memory privacy redaction (also controlled by `magpie-rust privacy on|off`).
-    #[arg(long, env = "MAGPIE_RUST_PRIVACY")]
+    #[arg(long, env = "MAGPIE_RUST_PRIVACY", action = clap::ArgAction::SetTrue, value_parser = parse_bool_flag)]
     privacy: bool,
     /// Enable LAN sharing authentication enforcement (also controlled by `magpie-rust share on|off`).
-    #[arg(long, env = "MAGPIE_RUST_SHARE")]
+    #[arg(long, env = "MAGPIE_RUST_SHARE", action = clap::ArgAction::SetTrue, value_parser = parse_bool_flag)]
     share: bool,
     /// Require a valid caller key even for localhost (`127.0.0.1`) requests when LAN sharing is active.
-    #[arg(long, env = "MAGPIE_RUST_REQUIRE_KEY_LOCAL")]
+    #[arg(long, env = "MAGPIE_RUST_REQUIRE_KEY_LOCAL", action = clap::ArgAction::SetTrue, value_parser = parse_bool_flag)]
     require_key_local: bool,
+}
+
+fn parse_bool_flag(raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Ok(true),
+        "false" | "0" | "no" | "off" => Ok(false),
+        _ => Err("expected one of: true, false, 1, 0, yes, no".to_owned()),
+    }
 }
 
 fn upstream_url(input: &str) -> Result<Url, String> {
@@ -823,6 +831,7 @@ fn message(reason: &str, estimate: u64, limit: u64) -> String {
         "all_accounts_in_cooldown" => "all accounts in the routing group are cooling down after HTTP 429; retry after Retry-After.".to_owned(),
         "upstream_request_failed" => "the upstream request failed before a response arrived. Run `magpie-rust doctor` to check upstream status and URLs.".to_owned(),
         "request_body_error" => "the request body could not be read. Retry the request or check `magpie-rust status`.".to_owned(),
+        "invalid_request_json" => "request body must be a valid non-empty JSON object.".to_owned(),
         "invalid_task_id" => "X-Magpie-Task-Id must be sent once, as 1-64 characters of A-Z, a-z, 0-9, '.', '_' or '-'.".to_owned(),
         "unsupported_sse_encoding" => "the upstream compressed an SSE stream with an unsupported Content-Encoding that Magpie-Rust cannot decode (502 Bad Gateway).".to_owned(),
         "unsupported_content_encoding" => "the upstream returned an unsupported Content-Encoding that Magpie-Rust cannot decode (502 Bad Gateway).".to_owned(),
@@ -867,6 +876,25 @@ fn failure(status: StatusCode, reason: &str, estimate: u64, limit: u64, unit: &s
     response
 }
 
+fn invalid_json_failure(reason: &'static str, detail: String, estimate: u64) -> Response {
+    let mut response = (
+        REJECTED,
+        [("x-should-retry", "false")],
+        Json(json!({"type": "error", "error": {
+            "type": "invalid_request_error",
+            "code": reason,
+            "message": format!("Magpie-Rust: {detail}"),
+            "reason": reason,
+            "estimate": estimate,
+            "limit": 0,
+            "unit": "bytes",
+        }})),
+    )
+        .into_response();
+    response.extensions_mut().insert(status::Rejected(reason));
+    response
+}
+
 /// Maps a rejection reason to its `'static` name for the request log.
 fn static_reason(reason: &str) -> &'static str {
     const REASONS: &[&str] = &[
@@ -886,6 +914,7 @@ fn static_reason(reason: &str) -> &'static str {
         "all_accounts_in_cooldown",
         "upstream_request_failed",
         "request_body_error",
+        "invalid_request_json",
         "invalid_task_id",
         "unsupported_sse_encoding",
         "unsupported_content_encoding",
@@ -2304,6 +2333,44 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
         }
     };
     let estimate = body.len() as u64;
+    let parsed_json_body: Option<Value> = if parts.method == Method::POST
+        && matches!(
+            route,
+            "/v1/messages" | "/v1/chat/completions" | "/v1/responses"
+        ) {
+        if body.iter().all(u8::is_ascii_whitespace) {
+            let reason = "invalid_request_json";
+            log(route, REJECTED, estimate, 0, Some(reason));
+            return invalid_json_failure(
+                reason,
+                format!("request body for POST {route} is empty; expected a JSON object."),
+                estimate,
+            );
+        }
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(val) if val.is_object() => Some(val),
+            Ok(_) => {
+                let reason = "invalid_request_json";
+                log(route, REJECTED, estimate, 0, Some(reason));
+                return invalid_json_failure(
+                    reason,
+                    format!("request body for POST {route} must be a JSON object."),
+                    estimate,
+                );
+            }
+            Err(err) => {
+                let reason = "invalid_request_json";
+                log(route, REJECTED, estimate, 0, Some(reason));
+                return invalid_json_failure(
+                    reason,
+                    format!("invalid JSON request body for POST {route}: {err}."),
+                    estimate,
+                );
+            }
+        }
+    } else {
+        None
+    };
     let duplicate_key = state.duplicate_key(
         &parts.method,
         path,
@@ -2364,9 +2431,13 @@ async fn proxy(State(state): State<Arc<Gateway>>, request: Request) -> Response 
 
     let gemini_route = gemini::parse_route(route);
     let request_model = gemini_route.as_ref().map(|(m, _)| m.clone()).or_else(|| {
-        serde_json::from_slice::<Value>(&body)
-            .ok()
-            .and_then(|v| v["model"].as_str().map(str::to_owned))
+        if let Some(v) = &parsed_json_body {
+            v["model"].as_str().map(str::to_owned)
+        } else {
+            serde_json::from_slice::<Value>(&body)
+                .ok()
+                .and_then(|v| v["model"].as_str().map(str::to_owned))
+        }
     });
     let pending_responses_turn = if parts.method == Method::POST
         && matches!(route, "/v1/responses" | "/bridge/v1/responses")
@@ -4684,4 +4755,49 @@ where
         }
         report.eof();
     })
+}
+
+#[cfg(test)]
+mod bool_flag_tests {
+    use super::*;
+
+    #[test]
+    fn parse_bool_flag_accepts_common_boolish_values() {
+        for truthy in ["true", "TRUE", "1", "yes", "Yes", "on", " 1 "] {
+            assert_eq!(parse_bool_flag(truthy), Ok(true), "{truthy}");
+        }
+        for falsy in ["false", "FALSE", "0", "no", "No", "off", " 0 "] {
+            assert_eq!(parse_bool_flag(falsy), Ok(false), "{falsy}");
+        }
+        for bad in ["", "maybe", "2", "truthy"] {
+            let err = parse_bool_flag(bad).unwrap_err();
+            assert!(err.contains("true, false, 1, 0, yes, no"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn serve_bool_cli_flags_work_without_value_argument() {
+        let cli = Cli::try_parse_from([
+            "magpie-rust",
+            "serve",
+            "--upstream",
+            "http://127.0.0.1:8080",
+            "--shared-idempotency",
+            "--failover-on-5xx",
+            "--persist-sessions",
+            "--privacy",
+            "--share",
+            "--require-key-local",
+        ])
+        .unwrap();
+        let Command::Serve(cfg) = cli.command else {
+            panic!("expected serve");
+        };
+        assert!(cfg.shared_idempotency);
+        assert!(cfg.failover_on_5xx);
+        assert!(cfg.persist_sessions);
+        assert!(cfg.privacy);
+        assert!(cfg.share);
+        assert!(cfg.require_key_local);
+    }
 }
