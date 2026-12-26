@@ -98,7 +98,8 @@ impl OAuthProviderKind {
     pub fn default_models(self) -> Vec<String> {
         match self {
             Self::Codex => vec![
-                "gpt-5.4".to_owned(),
+                "gpt-5.6-luna".to_owned(),
+                "gpt-6-luna".to_owned(),
                 "gpt-5.3-codex".to_owned(),
                 "gpt-5.2-codex".to_owned(),
                 "gpt-5.1-codex-max".to_owned(),

@@ -63,7 +63,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 | 对比维度 | 🦀 **Magpie-Rust（`v0.12.2`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7254`）** | 😵 **直连上游 / 手管 Key** |
 | :--- | :--- | :--- | :--- |
-| **订阅登录（ChatGPT Pro / Claude Max）** | ◐ 订阅透传（同一 Agent 自己的订阅照常用，叠加安全带与 `429` 换 Key；出于服务条款不做跨 Agent 共享） | ✅ 跨 Agent 共享订阅 | ❌ |
+| **订阅登录（ChatGPT Pro / Claude Max）** | `auth import` + 订阅透传（同一 Agent 自己的订阅照常用，叠加安全带与 `429` 换 Key；出于服务条款不做跨 Agent 共享） | ✅ 跨 Agent 共享订阅 | ❌ |
 | **CLI 单二进制（macOS arm64）** | **`6.7 MiB`** 纯 Rust（**缩小 17 倍**） | `111.1 MiB` Go 二进制 | — |
 | **桌面安装包（macOS）** | **`6.1 MiB`** Tauri 2 DMG（**缩小 7.4 倍**） | `44.5 MiB` DMG | — |
 | **空闲 / 压测后内存** | **`4.6 MiB`** 空闲 · **`5.6 MiB`** 压测后 | Go 运行时 + GUI 壳 | — |
@@ -84,7 +84,9 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 <sub>**可复现数据出处：** 二进制与安装包体积来自 `gh release view v0.12.2` 与 `gh api repos/yetone/magpie/releases/latest`（`v0.1.7254`）；延迟与常驻内存来自 Apple M5 上 `v0.5.0` 本机 mock 基准（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
 
-> **适用范围与订阅透传：** 专为 API Key、按 Key 计费的 coding plan（GLM、Kimi、DeepSeek 等）和本地模型打造，同时支持**同 Agent 订阅透传**（`magpie-rust claude passthrough`：原样透传自己的订阅请求，叠加防死循环预算、手机急停与可选 `429` 换 API Key）。出于服务条款不做跨 Agent 共享 OAuth 订阅凭证——如需跨 Agent 共享 ChatGPT Pro / Claude Max 订阅，请使用 [yetone/magpie](https://github.com/yetone/magpie)。
+> **适用范围与订阅透传：** 专为 API Key、按 Key 计费的 coding plan（GLM、Kimi、DeepSeek 等）和本地模型打造，同时支持**同 Agent 订阅透传**（`magpie-rust claude passthrough`：原样透传自己的订阅请求，叠加防死循环预算、手机急停与可选 `429` 换 API Key）
+>
+> 用 `magpie-rust auth import codex` 导入已登录的 CLI 凭据（也支持 `claude` 或 `gemini`）。导入的令牌保存在 `~/.config/magpie-rust/magpie.json`（Unix 权限 0600），可用 `magpie-rust auth status` 查看状态。示例 `magpie-rust codex codex-oauth/gpt-5.6-luna`，请按账号可用模型选择。已有自定义 Codex 提供商时用 `codex --profile magpie-rust` 启动。若已使用旧版内嵌配置，先执行 `magpie-rust disconnect codex` 再重新绑定。
 
 ### 一行命令安装
 
@@ -314,7 +316,7 @@ magpie-rust provider add openrouter --api-key-env OPENROUTER_API_KEY --models de
 
 ### 订阅透传模式（自有订阅照常用 + 安全带 + 429 自动切 Key）
 
-不读取、不跨 Agent 共享 OAuth 凭证（遵守服务条款）：客户端自带的 `Authorization` / `x-api-key` 原样发往对应官方端点，绝不落盘、绝不进日志，中间叠加防死循环预算、重复拦截、手机急停与用量台账：
+透传模式下无需导入 OAuth 凭证：客户端自带的 `Authorization` / `x-api-key` 原样发往对应官方端点，绝不落盘、绝不进日志，中间叠加防死循环预算、重复拦截、手机急停与用量台账：
 
 ```sh
 # 1. 一条命令给自有订阅套安全带
@@ -596,7 +598,7 @@ cargo fmt --check && cargo test --locked
 
 ## 相关项目与致谢上游
 
-> **致谢与免责声明：** 感谢 [@yetone](https://github.com/yetone) 及 **[yetone/magpie](https://github.com/yetone/magpie)** 开创了便捷的多 Provider CLI 路由范式。**Magpie-Rust 为独立开源项目，与 `yetone/magpie` 无任何隶属或授权关系。** 本项目专注于 API Key、按 Key 卖的 coding plan 与本地模型用户，提供 `6.7 MiB` 纯 Rust 安全带（`5xx` 防重复计费、按任务防死循环预算、手机一键急停），不支持 OAuth 订阅登录。
+> **致谢与免责声明：** 感谢 [@yetone](https://github.com/yetone) 及 **[yetone/magpie](https://github.com/yetone/magpie)** 开创了便捷的多 Provider CLI 路由范式。**Magpie-Rust 为独立开源项目，与 `yetone/magpie` 无任何隶属或授权关系。** 本项目专注于 API Key、按 Key 卖的 coding plan 与本地模型用户，提供 `6.7 MiB` 纯 Rust 安全带（`5xx` 防重复计费、按任务防死循环预算、手机一键急停）。
 
 更多由 [@wnzai](https://github.com/wnzai) 开源的 Rust 与 AI Agent 工具：
 

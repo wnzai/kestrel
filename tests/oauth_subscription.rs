@@ -371,6 +371,9 @@ async fn codex_oauth_forwarding_streaming_nonstreaming_and_cross_protocol() {
                 assert!(body.get("max_output_tokens").is_none());
                 assert!(body.get("temperature").is_none());
 
+                if body["model"] == "gpt-5.4" {
+                    return (StatusCode::BAD_REQUEST, "The 'gpt-5.4' model is not supported when using Codex with a ChatGPT account.").into_response();
+                }
                 seen.lock().unwrap().push((path, auth, acct, body));
 
                 // Simulate real ChatGPT Codex backend omitting Content-Type on HTTP 200 SSE
@@ -409,18 +412,25 @@ async fn codex_oauth_forwarding_streaming_nonstreaming_and_cross_protocol() {
     .unwrap();
 
     let base_url = format!("http://{codex_addr}/backend-api/codex");
-    run_ok(
+    let imported = run_ok(
         home.path(),
         &[
             "auth",
             "import",
             "codex",
+            "--json",
             "--from",
             auth_path.to_str().unwrap(),
             "--base-url",
             &base_url,
         ],
     );
+
+    let imported: Value = serde_json::from_str(&imported).unwrap();
+    let first = imported["providers"][0]["models"][0].as_str().unwrap();
+    assert_eq!(first, "gpt-5.6-luna");
+    let target = format!("codex-oauth/{first}");
+    run_ok(home.path(), &["codex", &target]);
 
     let gw = RunningGateway::start(home.path(), &[]).await;
     let client = http_client();
@@ -429,7 +439,7 @@ async fn codex_oauth_forwarding_streaming_nonstreaming_and_cross_protocol() {
     let r1 = client
         .post(gw.url("/v1/responses"))
         .json(&json!({
-            "model": "codex-oauth/gpt-5.3-codex",
+            "model": target,
             "input": "Reply with exactly: pong",
             "max_output_tokens": 16,
             "stream": true
@@ -478,6 +488,7 @@ async fn codex_oauth_forwarding_streaming_nonstreaming_and_cross_protocol() {
 
     let recorded = seen_headers.lock().unwrap();
     assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[0].3["model"], first);
     for (_, auth, acct, _) in recorded.iter() {
         assert_eq!(auth, &format!("Bearer {tok}"));
         assert_eq!(acct, "acct-codex-live-mock");
@@ -1010,4 +1021,23 @@ async fn proactive_expiry_refresh_and_manual_auth_refresh() {
 
     token_task.abort();
     upstream_task.abort();
+}
+
+#[test]
+fn readmes_document_subscription_import_and_storage() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for lang in ["", ".zh-CN", ".zh-TW", ".ja", ".ko", ".de", ".fr", ".es"] {
+        let readme = fs::read_to_string(root.join(format!("README{lang}.md"))).unwrap();
+        for text in [
+            "magpie-rust auth import codex",
+            "magpie-rust auth status",
+            "magpie.json",
+            "0600",
+            "codex-oauth/gpt-5.6-luna",
+        ] {
+            assert!(readme.contains(text), "README{lang}: {text}");
+        }
+        assert!(!readme.contains("does not implement OAuth subscription sign-in"));
+        assert!(!readme.contains("不支持 OAuth 订阅登录"));
+    }
 }

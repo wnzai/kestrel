@@ -62,7 +62,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 | Kriterium | 🦀 **Magpie-Rust (`v0.12.2`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7254`)** | 😵 **Direkte API-Keys** |
 | :--- | :--- | :--- | :--- |
-| **Abo-Anmeldung (ChatGPT Pro / Claude Max)** | ◐ Abo-Passthrough (derselbe Agent nutzt sein eigenes Abo + Gurt + `429`-Fallback auf API-Key; kein OAuth-Sharing zwischen Agenten wegen ToS) | ✅ Abo-Sharing über Agenten | ❌ |
+| **Abo-Anmeldung (ChatGPT Pro / Claude Max)** | `auth import` + Abo-Passthrough (derselbe Agent nutzt sein eigenes Abo + Gurt + `429`-Fallback auf API-Key) | ✅ Abo-Sharing über Agenten | ❌ |
 | **CLI-Binary (macOS arm64)** | **`6.7 MiB`** reines Rust (**17× kleiner**) | `111.1 MiB` Go-Binary | — |
 | **Desktop-Installer (macOS)** | **`6.1 MiB`** Tauri-2-DMG (**7,4× kleiner**) | `44.5 MiB` DMG | — |
 | **RAM Leerlauf / Last** | **`4.6 MiB`** Leerlauf · **`5.6 MiB`** Last | Go-Runtime + GUI | — |
@@ -83,7 +83,9 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 <sub>**Reproduzierbare Quellen:** Dateigrößen aus `gh release view v0.12.2` und `gh api repos/yetone/magpie/releases/latest` (`v0.1.7254`); Latenz & RSS aus dem lokalen `v0.5.0`-Mock auf Apple M5 (`cargo run --release --locked --example overhead -- target/release/magpie-rust`).</sub>
 
-> **Einsatzbereich & Passthrough:** Gebaut für API-Keys, Key-basierte Coding-Plans (GLM, Kimi, DeepSeek usw.) und lokale Modelle — plus **Same-Agent-Abo-Passthrough** (`magpie-rust claude passthrough`) mit Anti-Loop-Budgets, Handy-Not-Aus und optionalem `429`-Fallback. Kein agentenübergreifendes OAuth-Sharing wegen Anbieter-ToS (dafür nutze [yetone/magpie](https://github.com/yetone/magpie)).
+> **Einsatzbereich & Passthrough:** Gebaut für API-Keys, Key-basierte Coding-Plans (GLM, Kimi, DeepSeek usw.) und lokale Modelle — plus **Same-Agent-Abo-Passthrough** (`magpie-rust claude passthrough`) mit Anti-Loop-Budgets, Handy-Not-Aus und optionalem `429`-Fallback.
+>
+> Importiere OAuth-Zugangsdaten aus einer angemeldeten CLI mit `magpie-rust auth import codex` (auch `claude` oder `gemini`). Die Tokens liegen in `~/.config/magpie-rust/magpie.json` (Unix-Modus 0600). Prüfe den Status mit `magpie-rust auth status` und wähle ein Modell für dein Konto, etwa `magpie-rust codex codex-oauth/gpt-5.6-luna`.
 
 ### Installation in einer Zeile
 

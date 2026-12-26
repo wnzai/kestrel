@@ -209,38 +209,15 @@ fn patch(
     target: Option<&str>,
 ) -> io::Result<Vec<u8>> {
     let base = format!("http://{addr}");
-    if name == "codex" {
+    if matches!(name, "codex" | "codex-profile") {
         let raw = std::str::from_utf8(original.unwrap_or_default())
             .map_err(|_| io::Error::other("expected UTF-8 TOML"))?;
         let crlf = raw.contains("\r\n");
-        let nl = if crlf { "\r\n" } else { "\n" };
         let mut doc = raw
             .parse::<toml_edit::DocumentMut>()
             .map_err(|_| io::Error::other("invalid Codex TOML"))?;
-        if doc
-            .get("model_provider")
-            .is_some_and(|p| p.as_str() != Some("openai") && p.as_str() != Some("magpie-rust"))
-        {
-            let model_line = target
-                .map(|m| format!("model = \"{m}\"{nl}"))
-                .unwrap_or_default();
-            // Append to the original bytes so even CRLF and comment spacing survive.
-            let suffix = apply_line_endings(
-                format!(
-                    "\n\n# BEGIN Magpie-Rust managed profile\n[model_providers.magpie-rust]\nname = \"Magpie-Rust\"\nbase_url = \"{base}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n\n[profiles.magpie-rust]\nmodel_provider = \"magpie-rust\"\n{model_line}# END Magpie-Rust managed profile\n"
-                ),
-                crlf,
-            );
-            let installed = format!("{raw}{suffix}");
-            installed.parse::<toml_edit::DocumentMut>().map_err(|_| {
-                io::Error::other(
-                    "cannot append Magpie-Rust profile without conflicting with existing tables",
-                )
-            })?;
-            return Ok(installed.into_bytes());
-        }
-        if let Some(m) = target {
-            if !m.ends_with("/*") {
+        if name == "codex-profile" || target.is_some() {
+            if let Some(m) = target.filter(|m| !m.ends_with("/*")) {
                 doc["model"] = toml_edit::value(m);
             }
             doc["model_provider"] = toml_edit::value("magpie-rust");
@@ -489,6 +466,43 @@ struct File {
 }
 impl File {
     fn load(name: &'static str, path: PathBuf) -> io::Result<Self> {
+        let file = Self::load_path(name, path)?;
+        if name != "codex" {
+            return Ok(file);
+        }
+        let profile = file.path.with_file_name("magpie-rust.config.toml");
+        // Keep tracking the same file even if the user edits the base config.
+        if file.meta.is_some() || file.saved.is_some() {
+            return Ok(file);
+        }
+        if profile
+            .with_extension("toml.magpie-rust.json")
+            .try_exists()?
+            || profile
+                .with_extension("toml.magpie-rust.bak")
+                .try_exists()?
+        {
+            return Self::load_path("codex-profile", profile);
+        }
+        let Some(raw) = file.before.as_deref() else {
+            return Ok(file);
+        };
+        let Some(doc) = std::str::from_utf8(raw)
+            .ok()
+            .and_then(|s| s.parse::<toml_edit::DocumentMut>().ok())
+        else {
+            return Ok(file);
+        };
+        if doc
+            .get("model_provider")
+            .is_some_and(|p| !matches!(p.as_str(), Some("openai" | "magpie-rust")))
+        {
+            return Self::load_path("codex-profile", profile);
+        }
+        Ok(file)
+    }
+
+    fn load_path(name: &'static str, path: PathBuf) -> io::Result<Self> {
         let _ = crate::legacy::migrate_client_backup(&path)?;
         let suffix = |s: &str| {
             let mut p = path.as_os_str().to_owned();
@@ -564,6 +578,11 @@ impl File {
         })
     }
     fn ensure_writable(&self) -> io::Result<()> {
+        if self.name == "codex-profile" && self.before.is_some() && self.meta.is_none() {
+            return Err(io::Error::other(
+                "refusing to overwrite existing magpie-rust.config.toml",
+            ));
+        }
         if self.before.is_none() {
             return Ok(());
         }
@@ -598,7 +617,42 @@ impl File {
             })?;
         Ok(())
     }
+    fn check_codex_profile(&self) -> io::Result<()> {
+        if self.name == "codex"
+            && self.meta.is_some()
+            && self
+                .before
+                .as_deref()
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .is_some_and(|s| s.contains("# BEGIN Magpie-Rust managed profile"))
+        {
+            return Err(io::Error::other(
+                "legacy Codex profile detected. Run `magpie-rust disconnect codex` and bind Codex again to create magpie-rust.config.toml",
+            ));
+        }
+        if self.name == "codex-profile" {
+            let raw = fs::read_to_string(self.path.with_file_name("config.toml"))?;
+            let doc = raw
+                .parse::<toml_edit::DocumentMut>()
+                .map_err(|_| io::Error::other("invalid Codex TOML"))?;
+            if doc.get("profile").and_then(|p| p.as_str()) == Some("magpie-rust")
+                || doc
+                    .get("profiles")
+                    .and_then(|p| p.get("magpie-rust"))
+                    .is_some()
+            {
+                return Err(io::Error::other(
+                    "existing legacy Codex profile magpie-rust conflicts with the new profile",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn plan(&self, connect: bool, addr: SocketAddr) -> io::Result<Option<Vec<u8>>> {
+        if connect {
+            self.check_codex_profile()?;
+        }
         if self.meta.is_some() || self.saved.is_some() {
             if !self.intact() {
                 return Err(io::Error::other(
@@ -623,6 +677,7 @@ impl File {
             .transpose()
     }
     fn apply_target(&self, addr: SocketAddr, target: Option<&str>) -> io::Result<()> {
+        self.check_codex_profile()?;
         self.verify_unchanged()?;
         self.ensure_writable()?;
         if self.meta.is_some() || self.saved.is_some() {
@@ -934,35 +989,16 @@ fn matches_client(entry_name: &str, client: &str) -> bool {
 /// Losslessly wires (or re-wires) one agent's config to point at the gateway
 /// and select `target` (`<provider>/<model>` or `group/<name>`).
 pub fn wire_target(home: Option<PathBuf>, agent: &str, target: &str) -> Result<(), String> {
-    let lock_home = home.clone();
-    let (addr, files) = client_files(home)?;
-    if !addr.ip().is_loopback() || addr.port() == 0 {
-        return Err("wiring requires a fixed loopback address".into());
-    }
-    let matched: Vec<_> = files
-        .into_iter()
-        .filter(|(n, _)| matches_client(n, agent))
-        .collect();
-    if matched.is_empty() {
-        return Err(format!("unknown agent '{agent}'"));
-    }
-    let mut _locks = Vec::with_capacity(matched.len());
-    for (name, path) in &matched {
-        _locks.push(
-            lock_client_path(lock_home.as_deref(), path).map_err(|e| format!("{name}: {e}"))?,
-        );
-    }
-    for (name, path) in matched {
-        let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
-        file.apply_target(addr, Some(target))
-            .map_err(|e| format!("{name}: {e}"))?;
-    }
-    Ok(())
+    wire(home, agent, Some(target))
 }
 
 /// Losslessly wires one agent's base URL to the gateway without overriding its
 /// model selection (for same-agent subscription passthrough mode).
 pub fn wire_passthrough(home: Option<PathBuf>, agent: &str) -> Result<(), String> {
+    wire(home, agent, None)
+}
+
+fn wire(home: Option<PathBuf>, agent: &str, target: Option<&str>) -> Result<(), String> {
     let lock_home = home.clone();
     let (addr, files) = client_files(home)?;
     if !addr.ip().is_loopback() || addr.port() == 0 {
@@ -983,8 +1019,11 @@ pub fn wire_passthrough(home: Option<PathBuf>, agent: &str) -> Result<(), String
     }
     for (name, path) in matched {
         let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
-        file.apply_target(addr, None)
+        file.apply_target(addr, target)
             .map_err(|e| format!("{name}: {e}"))?;
+        if file.name == "codex-profile" {
+            println!("Launch: codex --profile magpie-rust");
+        }
     }
     Ok(())
 }
@@ -1019,19 +1058,7 @@ pub fn report(
             continue;
         }
         let file = File::load(name, path).map_err(|e| format!("{name}: {e}"))?;
-        if name == "codex"
-            && matches!(action, Some((_, true)))
-            && file
-                .before
-                .as_deref()
-                .and_then(|b| std::str::from_utf8(b).ok())
-                .and_then(|s| s.parse::<toml_edit::DocumentMut>().ok())
-                .is_some_and(|d| {
-                    d.get("model_provider").is_some_and(|p| {
-                        p.as_str() != Some("openai") && p.as_str() != Some("magpie-rust")
-                    })
-                })
-        {
+        if file.name == "codex-profile" && matches!(action, Some((_, true))) {
             report["launch"] = json!("codex --profile magpie-rust");
         }
         if let Some((_, connect)) = &action {

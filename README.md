@@ -63,7 +63,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 | Dimension | 🦀 **Magpie-Rust (`v0.12.2`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7254`)** | 😵 **Direct / Unmanaged Keys** |
 | :--- | :--- | :--- | :--- |
-| **Subscription sign-in (ChatGPT Pro / Claude Max)** | ◐ Subscription passthrough (same agent keeps its own subscription + seatbelt + optional `429` API-key fallback; no cross-agent OAuth sharing due to ToS) | ✅ Cross-agent subscription sharing | ❌ |
+| **Subscription sign-in (ChatGPT Pro / Claude Max)** | `auth import` + Subscription passthrough (same agent keeps its own subscription + seatbelt + optional `429` API-key fallback) | ✅ Cross-agent subscription sharing | ❌ |
 | **CLI binary (macOS arm64)** | **`6.7 MiB`** pure Rust (**17× smaller**) | `111.1 MiB` Go binary | — |
 | **Desktop installer (macOS)** | **`6.1 MiB`** Tauri 2 DMG (**7.4× smaller**) | `44.5 MiB` DMG | — |
 | **Idle / post-load RAM** | **`4.6 MiB`** idle · **`5.6 MiB`** post-load | Go runtime + GUI shell | — |
@@ -84,7 +84,9 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 <sub>**Reproducible sources:** binary & installer sizes from `gh release view v0.12.2` and `gh api repos/yetone/magpie/releases/latest` (`v0.1.7254`); latency & RSS from the `v0.5.0` local mock baseline on Apple M5 (`cargo run --release --locked --example overhead -- target/release/magpie-rust`).</sub>
 
-> **Scope & passthrough:** Built for API keys, key-based coding plans (GLM, Kimi, DeepSeek, etc.), and local models — plus **same-agent subscription passthrough** (`magpie-rust claude passthrough`) so your own Claude / Codex subscription gets anti-loop budgets, a phone kill-switch, and optional `429` API-key fallback. We intentionally do not share OAuth tokens across agents due to provider ToS (if you need cross-agent subscription sharing, use [yetone/magpie](https://github.com/yetone/magpie)).
+> **Scope & passthrough:** Built for API keys, key-based coding plans (GLM, Kimi, DeepSeek, etc.), and local models — plus **same-agent subscription passthrough** (`magpie-rust claude passthrough`) so your own Claude / Codex subscription gets anti-loop budgets, a phone kill-switch, and optional `429` API-key fallback.
+>
+> Import credentials from a signed-in CLI with `magpie-rust auth import codex` (also `claude` or `gemini`). Import stores tokens in `~/.config/magpie-rust/magpie.json` (mode 0600 on Unix). Check with `magpie-rust auth status`. For Codex, try `magpie-rust codex codex-oauth/gpt-5.6-luna` or choose a model available to your account. For a custom Codex provider, launch with `codex --profile magpie-rust`. Existing managed inline profiles require `magpie-rust disconnect codex` before rebinding.
 
 ### Install in one line
 
@@ -269,7 +271,7 @@ magpie-rust provider add openrouter --api-key-env OPENROUTER_API_KEY --models de
 
 #### Same-agent subscription passthrough (keep your own subscription + add the seatbelt)
 
-Wrap your already-logged-in Claude Code or Codex without reading or sharing OAuth tokens across agents (client `Authorization` / `x-api-key` headers pass straight to the official same-protocol endpoint, never written to disk or logged):
+In passthrough mode, wrap your already-logged-in Claude Code or Codex without importing OAuth tokens (client `Authorization` / `x-api-key` headers pass straight to the official same-protocol endpoint, never written to disk or logged):
 
 ```sh
 # 1. One-command passthrough seatbelt (anti-loop budgets, duplicate block, phone pause, quota)
@@ -565,7 +567,7 @@ cargo fmt --check && cargo test --locked
 
 ## Related Projects & Upstream Credits
 
-> **Upstream credit & disclaimer:** Thanks to [@yetone](https://github.com/yetone) and **[yetone/magpie](https://github.com/yetone/magpie)** for popularizing multi-provider CLI routing ergonomics. **Magpie-Rust is an independent open-source project and is not affiliated with or endorsed by `yetone/magpie`.** It focuses specifically on API-key, key-based coding-plan, and local-model users who want a `6.7 MiB` pure-Rust seatbelt with `5xx` anti-double-billing, per-task anti-loop budgets, and a phone kill-switch (it does not implement OAuth subscription sign-in).
+> **Upstream credit & disclaimer:** Thanks to [@yetone](https://github.com/yetone) and **[yetone/magpie](https://github.com/yetone/magpie)** for popularizing multi-provider CLI routing ergonomics. **Magpie-Rust is an independent open-source project and is not affiliated with or endorsed by `yetone/magpie`.** It focuses specifically on API-key, key-based coding-plan, and local-model users who want a `6.7 MiB` pure-Rust seatbelt with `5xx` anti-double-billing, per-task anti-loop budgets, and a phone kill-switch.
 
 More open-source Rust & AI agent tools by [@wnzai](https://github.com/wnzai):
 
