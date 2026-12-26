@@ -1019,3 +1019,739 @@ async fn defect3_cache_read_and_creation_pricing_ledger_exact_math() {
         "expected cache_saved_usd ${expected_saved}, got ${actual_saved}"
     );
 }
+
+fn gzip_compress(data: &[u8]) -> Vec<u8> {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+    let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(data).unwrap();
+    enc.finish().unwrap()
+}
+
+fn deflate_compress(data: &[u8]) -> Vec<u8> {
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(data).unwrap();
+    enc.finish().unwrap()
+}
+
+fn brotli_compress(data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut out = Vec::new();
+    {
+        let mut enc = brotli::CompressorWriter::new(&mut out, 4096, 4, 22);
+        enc.write_all(data).unwrap();
+    }
+    out
+}
+
+fn raw_http_response(content_type: &str, encoding: &str, body: &[u8]) -> Vec<u8> {
+    let mut out = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Encoding: {encoding}\r\nConnection: close\r\n\r\n"
+    )
+    .into_bytes();
+    out.extend_from_slice(body);
+    out
+}
+
+fn raw_no_decompress_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .no_gzip()
+        .no_deflate()
+        .no_brotli()
+        .build()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn defect4_compressed_json_gzip_deflate_br_truncated_and_unsupported_all_protocols() {
+    let home = tempfile::tempdir().unwrap();
+
+    let ant_valid = serde_json::to_vec(&json!({
+        "id": "msg_gz_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-opus-5-5",
+        "content": [{"type": "text", "text": "hello compressed anthropic"}],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 20, "output_tokens": 7}
+    }))
+    .unwrap();
+    let oai_chat_valid = serde_json::to_vec(&json!({
+        "id": "chatcmpl_comp_1",
+        "object": "chat.completion",
+        "model": "gpt-5.2",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": "hello compressed chat"},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40}
+    }))
+    .unwrap();
+    let oai_resp_valid = serde_json::to_vec(&json!({
+        "id": "resp_comp_1",
+        "object": "response",
+        "status": "completed",
+        "model": "gpt-5.2",
+        "output": [{
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [{"type": "output_text", "text": "hello compressed responses"}]
+        }],
+        "usage": {"input_tokens": 40, "output_tokens": 12, "total_tokens": 52}
+    }))
+    .unwrap();
+
+    let (ant_addr, _ant_hits) = spawn_raw_http_mock(move |_, req| {
+        if req.contains("case-trunc-gz") {
+            let gz = gzip_compress(&ant_valid);
+            raw_http_response("application/json", "gzip", &gz[..gz.len() / 2])
+        } else if req.contains("case-gz-trunc-json") {
+            let gz = gzip_compress(
+                br#"{"id":"trunc_gz","type":"message","content":[{"type":"text","te"#,
+            );
+            raw_http_response("application/json", "gzip", &gz)
+        } else if req.contains("case-corrupt-gz") {
+            raw_http_response(
+                "application/json",
+                "gzip",
+                b"\x1f\x8b\x08\x00not-a-valid-gzip-stream",
+            )
+        } else if req.contains("case-unsupported-enc") {
+            raw_http_response("application/json", "zstd", b"fake-zstd-payload")
+        } else if req.contains("case-deflate") {
+            raw_http_response("application/json", "deflate", &deflate_compress(&ant_valid))
+        } else if req.contains("case-br") {
+            raw_http_response("application/json", "br", &brotli_compress(&ant_valid))
+        } else {
+            raw_http_response("application/json", "gzip", &gzip_compress(&ant_valid))
+        }
+    })
+    .await;
+
+    let (oai_addr, _oai_hits) = spawn_raw_http_mock(move |_, req| {
+        let is_responses = req.starts_with("POST /v1/responses");
+        let payload = if is_responses {
+            &oai_resp_valid
+        } else {
+            &oai_chat_valid
+        };
+        if req.contains("case-trunc-gz") {
+            let gz = gzip_compress(payload);
+            raw_http_response("application/json", "gzip", &gz[..gz.len() / 2])
+        } else if req.contains("case-unsupported-enc") {
+            raw_http_response("application/json", "zstd", b"fake-zstd-payload")
+        } else if req.contains("case-deflate") {
+            raw_http_response("application/json", "deflate", &deflate_compress(payload))
+        } else if req.contains("case-br") {
+            raw_http_response("application/json", "br", &brotli_compress(payload))
+        } else {
+            raw_http_response("application/json", "gzip", &gzip_compress(payload))
+        }
+    })
+    .await;
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "gz-ant",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &format!("http://{ant_addr}"),
+            "--api-key",
+            "sk-ant-gz-test",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "gz-oai",
+            "--protocol",
+            "openai",
+            "--base-url",
+            &format!("http://{oai_addr}"),
+            "--api-key",
+            "sk-oai-gz-test",
+            "--models",
+            "gpt-5.2",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "gz-resp",
+            "--protocol",
+            "openai-responses",
+            "--base-url",
+            &format!("http://{oai_addr}"),
+            "--api-key",
+            "sk-resp-gz-test",
+            "--models",
+            "gpt-5.2",
+        ],
+        &[],
+    );
+
+    let gw = RunningGateway::start(home.path(), &[], &[]).await;
+    let client = raw_no_decompress_client();
+    let listen_env = gw.addr.to_string();
+    let cli_env = [("MAGPIE_RUST_LISTEN", listen_env.as_str())];
+
+    // --- Part A: Complete gzip / deflate / br JSON across all 3 protocols (same-protocol & cross-protocol) ---
+    // 1. Exact repro: Claude `/v1/messages?beta=true` same-protocol gzip (usage 20/7 -> $0.000825 on claude-opus-5-5)
+    for enc_tag in ["case-gzip", "case-deflate", "case-br"] {
+        let r = client
+            .post(gw.url("/v1/messages?beta=true"))
+            .header("anthropic-version", "2023-06-01")
+            .json(&json!({
+                "model": "gz-ant/claude-opus-5-5",
+                "max_tokens": 32,
+                "messages": [{"role": "user", "content": format!("same-ant-{enc_tag}")}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "same-ant {enc_tag}");
+        assert!(
+            r.headers().get("content-encoding").is_none(),
+            "gateway must strip content-encoding on decompressed body ({enc_tag})"
+        );
+        let cl: usize = r
+            .headers()
+            .get("content-length")
+            .expect("content-length must be set")
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let body = r.bytes().await.unwrap();
+        assert_eq!(
+            body.len(),
+            cl,
+            "content-length must match decompressed body"
+        );
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["id"], "msg_gz_1");
+        assert_eq!(v["content"][0]["text"], "hello compressed anthropic");
+    }
+
+    // 2. Cross-protocol OpenAI `/v1/chat/completions` -> Anthropic gzip
+    let r_c2m = client
+        .post(gw.url("/v1/chat/completions"))
+        .json(&json!({
+            "model": "gz-ant/claude-opus-5-5",
+            "messages": [{"role": "user", "content": "cross-chat-gzip"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_c2m.status(), StatusCode::OK);
+    assert!(r_c2m.headers().get("content-encoding").is_none());
+    let v_c2m: Value = r_c2m.json().await.unwrap();
+    assert_eq!(
+        v_c2m["choices"][0]["message"]["content"],
+        "hello compressed anthropic"
+    );
+
+    // 3. Cross-protocol Codex `/v1/responses` -> Anthropic gzip
+    let r_r2m = client
+        .post(gw.url("/v1/responses"))
+        .json(&json!({
+            "model": "gz-ant/claude-opus-5-5",
+            "input": "cross-resp-gzip"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_r2m.status(), StatusCode::OK);
+    assert!(r_r2m.headers().get("content-encoding").is_none());
+    let v_r2m: Value = r_r2m.json().await.unwrap();
+    assert_eq!(v_r2m["status"], "completed");
+
+    // Verify exact quota ledger for the 5 Anthropic compressed requests (5 * 20 in, 5 * 7 out, 5 * $0.000825, estimated=false)!
+    let q_ant: Value = serde_json::from_str(&run_ok(
+        home.path(),
+        &["quota", "--json", "--offline"],
+        &cli_env,
+    ))
+    .unwrap();
+    let b_ant = &q_ant["by_provider"]["gz-ant"];
+    assert_eq!(b_ant["success"], 5, "b_ant={b_ant}");
+    assert_eq!(b_ant["errors"], 0, "b_ant={b_ant}");
+    assert_eq!(b_ant["input_tokens"], 100, "b_ant={b_ant}");
+    assert_eq!(b_ant["output_tokens"], 35, "b_ant={b_ant}");
+    assert_eq!(b_ant["estimated"], false, "b_ant={b_ant}");
+    let expected_ant_cost = 5.0 * 0.000825;
+    assert!(
+        (b_ant["cost_usd"].as_f64().unwrap() - expected_ant_cost).abs() < 1e-9,
+        "expected ${expected_ant_cost}, got {}",
+        b_ant["cost_usd"]
+    );
+
+    // 4. Native OpenAI Chat (deflate + br) and Native OpenAI Responses (gzip + br)
+    for enc_tag in ["case-deflate", "case-br"] {
+        let r = client
+            .post(gw.url("/v1/chat/completions"))
+            .json(&json!({
+                "model": "gz-oai/gpt-5.2",
+                "messages": [{"role": "user", "content": format!("native-chat-{enc_tag}")}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(r.headers().get("content-encoding").is_none());
+        let v: Value = r.json().await.unwrap();
+        assert_eq!(
+            v["choices"][0]["message"]["content"],
+            "hello compressed chat"
+        );
+    }
+    for enc_tag in ["case-gzip", "case-br"] {
+        let r = client
+            .post(gw.url("/v1/responses"))
+            .json(&json!({
+                "model": "gz-resp/gpt-5.2",
+                "input": format!("native-resp-{enc_tag}")
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(r.headers().get("content-encoding").is_none());
+        let v: Value = r.json().await.unwrap();
+        assert_eq!(v["id"], "resp_comp_1");
+    }
+
+    // --- Part B: Truncated gzip, corrupt gzip, gzip-of-truncated-JSON, and unsupported encoding ---
+    run_ok(home.path(), &["quota", "--reset"], &cli_env);
+
+    // 1) Truncated gzip across all 3 protocol shapes (same-protocol + cross-protocol)
+    let r_t1 = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "gz-ant/claude-opus-5-5",
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "case-trunc-gz"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_t1.status(), StatusCode::BAD_GATEWAY);
+
+    let r_t2 = client
+        .post(gw.url("/v1/chat/completions"))
+        .json(&json!({
+            "model": "gz-oai/gpt-5.2",
+            "messages": [{"role": "user", "content": "case-trunc-gz"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_t2.status(), StatusCode::BAD_GATEWAY);
+
+    let r_t3 = client
+        .post(gw.url("/v1/responses"))
+        .json(&json!({
+            "model": "gz-ant/claude-opus-5-5",
+            "input": "case-trunc-gz"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_t3.status(), StatusCode::BAD_GATEWAY);
+
+    // 2) Corrupt gzip stream
+    let r_bad_gz = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "gz-ant/claude-opus-5-5",
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "case-corrupt-gz"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_bad_gz.status(), StatusCode::BAD_GATEWAY);
+
+    // 3) Valid gzip wrapping truncated JSON
+    let r_gz_trunc = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "gz-ant/claude-opus-5-5",
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "case-gz-trunc-json"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_gz_trunc.status(), StatusCode::BAD_GATEWAY);
+    let b_gz_trunc: Value = r_gz_trunc.json().await.unwrap();
+    assert_eq!(b_gz_trunc["error"]["code"], "invalid_upstream_json");
+
+    // 4) Unsupported Content-Encoding (`zstd`) across same-protocol & cross-protocol (must return explicit 502, never estimate!)
+    let r_u1 = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "gz-ant/claude-opus-5-5",
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "case-unsupported-enc"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_u1.status(), StatusCode::BAD_GATEWAY);
+    let b_u1: Value = r_u1.json().await.unwrap();
+    assert_eq!(b_u1["error"]["code"], "unsupported_content_encoding");
+
+    let r_u2 = client
+        .post(gw.url("/v1/chat/completions"))
+        .json(&json!({
+            "model": "gz-ant/claude-opus-5-5",
+            "messages": [{"role": "user", "content": "case-unsupported-enc"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_u2.status(), StatusCode::BAD_GATEWAY);
+
+    let r_u3 = client
+        .post(gw.url("/v1/responses"))
+        .json(&json!({
+            "model": "gz-resp/gpt-5.2",
+            "input": "case-unsupported-enc"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_u3.status(), StatusCode::BAD_GATEWAY);
+    let b_u3: Value = r_u3.json().await.unwrap();
+    assert_eq!(b_u3["error"]["code"], "unsupported_content_encoding");
+
+    let q_err: Value = serde_json::from_str(&run_ok(
+        home.path(),
+        &["quota", "--json", "--offline"],
+        &cli_env,
+    ))
+    .unwrap();
+    let tot = &q_err["totals"];
+    assert_eq!(tot["requests"], 8, "tot={tot}");
+    assert_eq!(tot["success"], 0, "tot={tot}");
+    assert_eq!(tot["errors"], 8, "tot={tot}");
+    assert_eq!(tot["input_tokens"], 0, "tot={tot}");
+    assert_eq!(tot["output_tokens"], 0, "tot={tot}");
+    assert_eq!(tot["estimated"], false, "tot={tot}");
+    assert_eq!(tot["cost_usd"], 0.0, "tot={tot}");
+}
+
+#[tokio::test]
+async fn defect4_compressed_sse_gzip_deflate_br_truncated_and_unsupported_all_protocols() {
+    let home = tempfile::tempdir().unwrap();
+
+    let ant_sse = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_sse_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"usage\":{\"input_tokens\":20,\"output_tokens\":1}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi gz sse\"}}\n\n",
+        "event: content_block_stop\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\n",
+        "event: message_stop\n",
+        "data: {\"type\":\"message_stop\"}\n\n"
+    )
+    .as_bytes()
+    .to_vec();
+
+    let chat_sse = concat!(
+        "data: {\"id\":\"chat_sse_1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi deflate sse\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chat_sse_1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.2\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":10,\"total_tokens\":40}}\n\n",
+        "data: [DONE]\n\n"
+    )
+    .as_bytes()
+    .to_vec();
+
+    let resp_sse = concat!(
+        "event: response.created\n",
+        "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_sse_1\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-5.2\"}}\n\n",
+        "event: response.output_item.added\n",
+        "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"item_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"in_progress\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\n",
+        "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"item_id\":\"item_1\",\"delta\":\"hi br sse\"}\n\n",
+        "event: response.output_item.done\n",
+        "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"item_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi br sse\"}]}}\n\n",
+        "event: response.completed\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_sse_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.2\",\"output\":[{\"id\":\"item_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi br sse\"}]}],\"usage\":{\"input_tokens\":40,\"output_tokens\":12,\"total_tokens\":52}}}\n\n"
+    )
+    .as_bytes()
+    .to_vec();
+
+    let (sse_addr, _) = spawn_raw_http_mock(move |_, req| {
+        let is_messages = req.starts_with("POST /v1/messages");
+        let is_responses = req.starts_with("POST /v1/responses");
+        let payload = if is_messages {
+            &ant_sse
+        } else if is_responses {
+            &resp_sse
+        } else {
+            &chat_sse
+        };
+        if req.contains("case-trunc-gz-sse") {
+            let gz = gzip_compress(payload);
+            raw_http_response("text/event-stream", "gzip", &gz[..gz.len() / 2])
+        } else if req.contains("case-unsupported-sse") {
+            raw_http_response("text/event-stream", "zstd", b"fake-zstd-sse")
+        } else if req.contains("case-deflate") {
+            raw_http_response("text/event-stream", "deflate", &deflate_compress(payload))
+        } else if req.contains("case-br") {
+            raw_http_response("text/event-stream", "br", &brotli_compress(payload))
+        } else {
+            raw_http_response("text/event-stream", "gzip", &gzip_compress(payload))
+        }
+    })
+    .await;
+
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "sse-ant",
+            "--protocol",
+            "anthropic",
+            "--base-url",
+            &format!("http://{sse_addr}"),
+            "--api-key",
+            "sk-ant-sse-gz",
+            "--models",
+            "claude-opus-5-5",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "sse-oai",
+            "--protocol",
+            "openai",
+            "--base-url",
+            &format!("http://{sse_addr}"),
+            "--api-key",
+            "sk-oai-sse-gz",
+            "--models",
+            "gpt-5.2",
+        ],
+        &[],
+    );
+    run_ok(
+        home.path(),
+        &[
+            "provider",
+            "add",
+            "sse-resp",
+            "--protocol",
+            "openai-responses",
+            "--base-url",
+            &format!("http://{sse_addr}"),
+            "--api-key",
+            "sk-resp-sse-gz",
+            "--models",
+            "gpt-5.2",
+        ],
+        &[],
+    );
+
+    let gw = RunningGateway::start(home.path(), &[], &[]).await;
+    let client = raw_no_decompress_client();
+    let listen_env = gw.addr.to_string();
+    let cli_env = [("MAGPIE_RUST_LISTEN", listen_env.as_str())];
+
+    // 1) Anthropic SSE gzip (same-protocol)
+    let r_a = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "sse-ant/claude-opus-5-5",
+            "max_tokens": 32,
+            "stream": true,
+            "messages": [{"role": "user", "content": "ant-sse-gzip"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_a.status(), StatusCode::OK);
+    assert!(r_a.headers().get("content-encoding").is_none());
+    let txt_a = r_a.text().await.unwrap();
+    assert!(
+        txt_a.contains("message_stop") && txt_a.contains("hi gz sse"),
+        "{txt_a}"
+    );
+
+    // 2) Cross-protocol OpenAI Chat SSE -> Anthropic gzip SSE
+    let r_xa = client
+        .post(gw.url("/v1/chat/completions"))
+        .json(&json!({
+            "model": "sse-ant/claude-opus-5-5",
+            "stream": true,
+            "messages": [{"role": "user", "content": "cross-chat-sse-gzip"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_xa.status(), StatusCode::OK);
+    assert!(r_xa.headers().get("content-encoding").is_none());
+    let txt_xa = r_xa.text().await.unwrap();
+    assert!(
+        txt_xa.contains("[DONE]") && txt_xa.contains("hi gz sse"),
+        "{txt_xa}"
+    );
+
+    // 3) Cross-protocol Codex Responses SSE -> Anthropic gzip SSE
+    let r_xr = client
+        .post(gw.url("/v1/responses"))
+        .json(&json!({
+            "model": "sse-ant/claude-opus-5-5",
+            "stream": true,
+            "input": "cross-resp-sse-gzip"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_xr.status(), StatusCode::OK);
+    assert!(r_xr.headers().get("content-encoding").is_none());
+    let txt_xr = r_xr.text().await.unwrap();
+    assert!(
+        txt_xr.contains("response.completed") && txt_xr.contains("hi gz sse"),
+        "{txt_xr}"
+    );
+
+    // 4) Native OpenAI Chat SSE with deflate
+    let r_c = client
+        .post(gw.url("/v1/chat/completions"))
+        .json(&json!({
+            "model": "sse-oai/gpt-5.2",
+            "stream": true,
+            "messages": [{"role": "user", "content": "case-deflate"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_c.status(), StatusCode::OK);
+    assert!(r_c.headers().get("content-encoding").is_none());
+    let txt_c = r_c.text().await.unwrap();
+    assert!(
+        txt_c.contains("[DONE]") && txt_c.contains("hi deflate sse"),
+        "{txt_c}"
+    );
+
+    // 5) Native Codex Responses SSE with br
+    let r_r = client
+        .post(gw.url("/v1/responses"))
+        .json(&json!({
+            "model": "sse-resp/gpt-5.2",
+            "stream": true,
+            "input": "case-br"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_r.status(), StatusCode::OK);
+    assert!(r_r.headers().get("content-encoding").is_none());
+    let txt_r = r_r.text().await.unwrap();
+    assert!(
+        txt_r.contains("response.completed") && txt_r.contains("hi br sse"),
+        "{txt_r}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let q_ok: Value = serde_json::from_str(&run_ok(
+        home.path(),
+        &["quota", "--json", "--offline"],
+        &cli_env,
+    ))
+    .unwrap();
+    assert_eq!(q_ok["totals"]["success"], 5, "q_ok={q_ok}");
+    assert_eq!(q_ok["totals"]["errors"], 0, "q_ok={q_ok}");
+    assert_eq!(q_ok["by_provider"]["sse-ant"]["input_tokens"], 60);
+    assert_eq!(q_ok["by_provider"]["sse-ant"]["output_tokens"], 21);
+    assert_eq!(q_ok["by_provider"]["sse-ant"]["estimated"], false);
+    assert_eq!(q_ok["by_provider"]["sse-oai"]["input_tokens"], 30);
+    assert_eq!(q_ok["by_provider"]["sse-oai"]["output_tokens"], 10);
+    assert_eq!(q_ok["by_provider"]["sse-resp"]["input_tokens"], 40);
+    assert_eq!(q_ok["by_provider"]["sse-resp"]["output_tokens"], 12);
+
+    // 6) Truncated gzip SSE -> client stream aborts with error, ledger records error + 0 tokens
+    run_ok(home.path(), &["quota", "--reset"], &cli_env);
+    let r_tr = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "sse-ant/claude-opus-5-5",
+            "max_tokens": 32,
+            "stream": true,
+            "messages": [{"role": "user", "content": "case-trunc-gz-sse"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_tr.status(), StatusCode::OK);
+    assert!(
+        r_tr.text().await.is_err(),
+        "truncated gzip SSE must abort client stream"
+    );
+
+    // 7) Unsupported SSE Content-Encoding (`zstd`) -> explicit 502 `unsupported_sse_encoding`
+    let r_us = client
+        .post(gw.url("/v1/messages?beta=true"))
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": "sse-ant/claude-opus-5-5",
+            "max_tokens": 32,
+            "stream": true,
+            "messages": [{"role": "user", "content": "case-unsupported-sse"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_us.status(), StatusCode::BAD_GATEWAY);
+    let b_us: Value = r_us.json().await.unwrap();
+    assert_eq!(b_us["error"]["code"], "unsupported_sse_encoding");
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let q_bad: Value = serde_json::from_str(&run_ok(
+        home.path(),
+        &["quota", "--json", "--offline"],
+        &cli_env,
+    ))
+    .unwrap();
+    assert_eq!(q_bad["totals"]["requests"], 2, "q_bad={q_bad}");
+    assert_eq!(q_bad["totals"]["success"], 0, "q_bad={q_bad}");
+    assert_eq!(q_bad["totals"]["errors"], 2, "q_bad={q_bad}");
+    assert_eq!(q_bad["totals"]["input_tokens"], 0, "q_bad={q_bad}");
+    assert_eq!(q_bad["totals"]["output_tokens"], 0, "q_bad={q_bad}");
+    assert_eq!(q_bad["totals"]["estimated"], false, "q_bad={q_bad}");
+}
