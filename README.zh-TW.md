@@ -62,7 +62,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 | 對比維度 | 🦀 **Magpie-Rust（`v0.12.2`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7254`）** | 😵 **直連上游 / 手管 Key** |
 | :--- | :--- | :--- | :--- |
-| **訂閱登入（ChatGPT Pro / Claude Max）** | ◐ 訂閱透傳（同一 Agent 自己的訂閱照常用，疊加安全帶與 `429` 換 Key；出於服務條款不做跨 Agent 共享） | ✅ 跨 Agent 共享訂閱 | ❌ |
+| **訂閱登入（ChatGPT Pro / Claude Max）** | `auth import` + 訂閱透傳（同一 Agent 自己的訂閱照常用，疊加安全帶與 `429` 換 Key；出於服務條款不做跨 Agent 共享） | ✅ 跨 Agent 共享訂閱 | ❌ |
 | **CLI 單一執行檔（macOS arm64）** | **`6.7 MiB`** 純 Rust（**縮小 17 倍**） | `111.1 MiB` Go 執行檔 | — |
 | **桌面安裝檔（macOS）** | **`6.1 MiB`** Tauri 2 DMG（**縮小 7.4 倍**） | `44.5 MiB` DMG | — |
 | **空閒 / 壓測後記憶體** | **`4.6 MiB`** 空閒 · **`5.6 MiB`** 壓測後 | Go 執行環境 + GUI | — |
@@ -83,7 +83,9 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 <sub>**可復現數據出處：** 執行檔與安裝檔體積來自 `gh release view v0.12.2` 與 `gh api repos/yetone/magpie/releases/latest`（`v0.1.7254`）；延遲與記憶體來自 Apple M5 上 `v0.5.0` 本機 mock 基準（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
 
-> **適用範圍與訂閱透傳：** 專為 API Key、按 Key 計費的 coding plan（GLM、Kimi、DeepSeek 等）與本機模型打造，同時支援**同 Agent 訂閱透傳**（`magpie-rust claude passthrough`：原樣透傳自己的訂閱請求，疊加防迴圈預算、手機急停與可選 `429` 換 API Key）。出於服務條款不做跨 Agent 共享 OAuth 訂閱憑證——如需跨 Agent 共享 ChatGPT Pro / Claude Max 訂閱，請使用 [yetone/magpie](https://github.com/yetone/magpie)。
+> **適用範圍與訂閱透傳：** 專為 API Key、按 Key 計費的 coding plan（GLM、Kimi、DeepSeek 等）與本機模型打造，同時支援**同 Agent 訂閱透傳**（`magpie-rust claude passthrough`：原樣透傳自己的訂閱請求，疊加防迴圈預算、手機急停與可選 `429` 換 API Key）
+>
+> 用 `magpie-rust auth import codex` 匯入已登入的 CLI 憑證（也支援 `claude` 或 `gemini`）。匯入的權杖儲存在 `~/.config/magpie-rust/magpie.json`（Unix 權限 0600），用 `magpie-rust auth status` 查看狀態。依帳號可用模型選擇，例如 `magpie-rust codex codex-oauth/gpt-5.6-luna`。
 
 ### 一行指令安裝
 

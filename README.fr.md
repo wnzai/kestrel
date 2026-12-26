@@ -62,7 +62,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 | Critère | 🦀 **Magpie-Rust (`v0.12.2`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7254`)** | 😵 **Clés directes** |
 | :--- | :--- | :--- | :--- |
-| **Connexion par abonnement (ChatGPT Pro / Claude Max)** | ◐ Passthrough d’abonnement (le même agent garde son abonnement + ceinture + bascule `429` vers clé API ; pas de partage OAuth inter-agents par respect des CGU) | ✅ Partage d’abonnement inter-agents | ❌ |
+| **Connexion par abonnement (ChatGPT Pro / Claude Max)** | `auth import` + Passthrough d’abonnement (le même agent garde son abonnement + ceinture + bascule `429` vers clé API) | ✅ Partage d’abonnement inter-agents | ❌ |
 | **Binaire CLI (macOS arm64)** | **`6.7 MiB`** Rust pur (**17× plus léger**) | `111.1 MiB` binaire Go | — |
 | **Installeur macOS** | **`6.1 MiB`** DMG Tauri 2 (**7,4× plus léger**) | `44.5 MiB` DMG | — |
 | **RAM au repos / charge** | **`4.6 MiB`** repos · **`5.6 MiB`** charge | Runtime Go + GUI | — |
@@ -83,7 +83,9 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 <sub>**Sources reproductibles :** tailles issues de `gh release view v0.12.2` et `gh api repos/yetone/magpie/releases/latest` (`v0.1.7254`) ; latence et RSS mesurés sur Apple M5 en mock local `v0.5.0` (`cargo run --release --locked --example overhead -- target/release/magpie-rust`).</sub>
 
-> **Périmètre & passthrough :** Conçu pour les clés API, forfaits coding par clé (GLM, Kimi, DeepSeek, etc.) et modèles locaux — plus le **passthrough d’abonnement pour un même agent** (`magpie-rust claude passthrough`) avec budgets anti-boucle, coupe-circuit mobile et bascule `429` optionnelle. Aucun partage de jetons OAuth inter-agents par respect des CGU (pour partager entre agents, utilisez [yetone/magpie](https://github.com/yetone/magpie)).
+> **Périmètre & passthrough :** Conçu pour les clés API, forfaits coding par clé (GLM, Kimi, DeepSeek, etc.) et modèles locaux — plus le **passthrough d’abonnement pour un même agent** (`magpie-rust claude passthrough`) avec budgets anti-boucle, coupe-circuit mobile et bascule `429` optionnelle.
+>
+> Importez les identifiants OAuth d’une CLI connectée avec `magpie-rust auth import codex` (ou `claude`, `gemini`). Les jetons sont stockés dans `~/.config/magpie-rust/magpie.json` (mode Unix 0600). Vérifiez l’état avec `magpie-rust auth status` et choisissez un modèle disponible pour votre compte, par exemple `magpie-rust codex codex-oauth/gpt-5.6-luna`.
 
 ### Installation en une ligne
 

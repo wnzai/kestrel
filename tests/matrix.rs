@@ -1038,7 +1038,13 @@ fn matrix_c_complex_client_configs_byte_exact_restore() {
     let codex_connected = fs::read(&codex_target).unwrap();
     let codex_connected_str = String::from_utf8(codex_connected).unwrap();
     assert!(codex_connected_str.contains("\r\n"));
-    assert!(codex_connected_str.contains("# BEGIN Magpie-Rust managed profile"));
+    assert_eq!(codex_connected_str.as_bytes(), codex_bytes);
+    let profile = codex_dir.join("magpie-rust.config.toml");
+    assert!(
+        fs::read_to_string(&profile)
+            .unwrap()
+            .contains("[model_providers.magpie-rust]")
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1080,6 +1086,7 @@ fn matrix_c_complex_client_configs_byte_exact_restore() {
         assert!(st.success(), "concurrent disconnect failed: {st}");
     }
 
+    assert!(!profile.exists());
     assert_eq!(
         sha256_hex(&fs::read(&codex_target).unwrap()),
         sha256_hex(&codex_bytes),

@@ -62,7 +62,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 | 比較項目 | 🦀 **Magpie-Rust（`v0.12.2`）** | 🐦 **[Magpie](https://github.com/yetone/magpie)（`v0.1.7254`）** | 😵 **直接接続 / 手動キー管理** |
 | :--- | :--- | :--- | :--- |
-| **サブスクログイン（ChatGPT Pro / Claude Max）** | ◐ サブスク透過（同一エージェント自身のサブスクに安全ベルト＋`429` キー切替を追加；規約遵守のためクロスエージェント共有なし） | ✅ クロスエージェント共有 | ❌ |
+| **サブスクログイン（ChatGPT Pro / Claude Max）** | `auth import` + サブスク透過（同一エージェント自身のサブスクに安全ベルト＋`429` キー切替を追加；規約遵守のためクロスエージェント共有なし） | ✅ クロスエージェント共有 | ❌ |
 | **CLI バイナリ（macOS arm64）** | **`6.7 MiB`** 純 Rust（**17倍軽量**） | `111.1 MiB` Go バイナリ | — |
 | **デスクトップ DMG（macOS）** | **`6.1 MiB`** Tauri 2 DMG（**7.4倍軽量**） | `44.5 MiB` DMG | — |
 | **アイドル / 負荷後 RAM** | **`4.6 MiB`** アイドル · **`5.6 MiB`** 負荷後 | Go ランタイム + GUI | — |
@@ -83,7 +83,9 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 <sub>**再現可能な出典：** バイナリおよび DMG サイズは `gh release view v0.12.2` と `gh api repos/yetone/magpie/releases/latest`（`v0.1.7254`）より取得。レイテンシと RSS は Apple M5 の `v0.5.0` ローカル mock 計測（`cargo run --release --locked --example overhead -- target/release/magpie-rust`）。</sub>
 
-> **対象範囲とサブスク透過：** API キー、キー型コーディングプラン（GLM・Kimi・DeepSeek など）、ローカルモデル向けに設計されており、**同一エージェントのサブスク透過**（`magpie-rust claude passthrough`：自身のサブスクにループ防止予算・スマホ緊急停止・任意の `429` API キー切替を追加）にも対応します。規約遵守のためクロスエージェントの OAuth 共有は行いません（複数エージェントでのサブスク共有には [yetone/magpie](https://github.com/yetone/magpie) をご利用ください）。
+> **対象範囲とサブスク透過：** API キー、キー型コーディングプラン（GLM・Kimi・DeepSeek など）、ローカルモデル向けに設計されており、**同一エージェントのサブスク透過**（`magpie-rust claude passthrough`：自身のサブスクにループ防止予算・スマホ緊急停止・任意の `429` API キー切替を追加）にも対応します
+>
+> ログイン済みの CLI から `magpie-rust auth import codex` で OAuth 認証情報を取り込めます（`claude`、`gemini` にも対応）。トークンは `~/.config/magpie-rust/magpie.json`（Unix では 0600）に保存されます。状態は `magpie-rust auth status` で確認し、アカウントで利用可能なモデルを選択してください。例 `magpie-rust codex codex-oauth/gpt-5.6-luna`。
 
 ### 1 行でインストール
 

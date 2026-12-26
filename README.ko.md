@@ -62,7 +62,7 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 | 항목 | 🦀 **Magpie-Rust (`v0.12.2`)** | 🐦 **[Magpie](https://github.com/yetone/magpie) (`v0.1.7254`)** | 😵 **직접 호출 / 수동 키** |
 | :--- | :--- | :--- | :--- |
-| **구독 로그인 (ChatGPT Pro / Claude Max)** | ◐ 구독 패스스루 (동일 에이전트 자체 구독 그대로 사용 + 안전벨트 + `429` API 키 폴백; 약관상 에이전트 간 공유 미지원) | ✅ 에이전트 간 구독 공유 | ❌ |
+| **구독 로그인 (ChatGPT Pro / Claude Max)** | `auth import` + 구독 패스스루 (동일 에이전트 자체 구독 그대로 사용 + 안전벨트 + `429` API 키 폴백; 약관상 에이전트 간 공유 미지원) | ✅ 에이전트 간 구독 공유 | ❌ |
 | **CLI 바이너리 (macOS arm64)** | **`6.7 MiB`** 순수 Rust (**17배 경량**) | `111.1 MiB` Go 바이너리 | — |
 | **데스크톱 DMG (macOS)** | **`6.1 MiB`** Tauri 2 DMG (**7.4배 경량**) | `44.5 MiB` DMG | — |
 | **유휴 / 부하 후 RAM** | **`4.6 MiB`** 유휴 · **`5.6 MiB`** 부하 후 | Go 런타임 + GUI | — |
@@ -83,7 +83,9 @@ magpie-rust quota          # tokens, USD cost, live upstream quotaGroups & failo
 
 <sub>**재현 가능한 출처:** 바이너리·설치 파일 크기는 `gh release view v0.12.2` 및 `gh api repos/yetone/magpie/releases/latest`(`v0.1.7254`) 기준; 지연·RSS는 Apple M5 `v0.5.0` 로컬 mock 벤치마크(`cargo run --release --locked --example overhead -- target/release/magpie-rust`).</sub>
 
-> **적용 범위 및 구독 패스스루:** API 키, 키 기반 코딩 플랜(GLM·Kimi·DeepSeek 등), 로컬 모델을 위해 설계되었으며 **동일 에이전트 구독 패스스루**(`magpie-rust claude passthrough`: 자체 구독에 루프 방지 예산·휴대폰 정지·선택적 `429` API 키 폴백 적용)를 지원합니다. 약관상 에이전트 간 OAuth 공유는 지원하지 않으며, 공유가 필요하면 [yetone/magpie](https://github.com/yetone/magpie)를 사용하세요.
+> **적용 범위 및 구독 패스스루:** API 키, 키 기반 코딩 플랜(GLM·Kimi·DeepSeek 등), 로컬 모델을 위해 설계되었으며 **동일 에이전트 구독 패스스루**(`magpie-rust claude passthrough`: 자체 구독에 루프 방지 예산·휴대폰 정지·선택적 `429` API 키 폴백 적용)를 지원합니다.
+>
+> 로그인한 CLI의 OAuth 자격 증명은 `magpie-rust auth import codex`로 가져옵니다(`claude`, `gemini`도 지원). 토큰은 `~/.config/magpie-rust/magpie.json`(Unix 권한 0600)에 저장됩니다. `magpie-rust auth status`로 상태를 확인하고 계정에서 사용 가능한 모델을 선택하세요. 예시 `magpie-rust codex codex-oauth/gpt-5.6-luna`.
 
 ### 한 줄로 설치
 

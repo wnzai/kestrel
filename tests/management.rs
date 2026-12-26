@@ -52,14 +52,45 @@ fn custom_profile_roundtrip() {
     for _ in 0..2 {
         assert!(run(&home, &["connect", "codex"], true).contains("codex --profile magpie-rust"))
     }
-    let installed = fs::read_to_string(&path).unwrap();
-    assert!(installed.starts_with(original));
-    assert!(installed.contains("[profiles.magpie-rust]"));
-    fs::write(&path, format!("{installed}# edit")).unwrap();
-    run(&home, &["disconnect", "codex"], false);
-    fs::write(&path, installed).unwrap();
-    run(&home, &["disconnect", "codex"], true);
+    let profile = path.with_file_name("magpie-rust.config.toml");
+    let installed = fs::read_to_string(&profile).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let doc = installed.parse::<toml_edit::DocumentMut>().unwrap();
+    assert_eq!(doc["model_provider"].as_str(), Some("magpie-rust"));
+    assert_eq!(
+        doc["model_providers"]["magpie-rust"]["wire_api"].as_str(),
+        Some("responses")
+    );
+    assert!(!doc.contains_key("profiles"));
+    run(
+        &home,
+        &["provider", "add", "ollama", "--models", "one,two"],
+        true,
+    );
+    for target in ["ollama/one", "ollama/two"] {
+        assert!(run(&home, &["codex", target], true).contains("codex --profile magpie-rust"));
+        let doc = fs::read_to_string(&profile)
+            .unwrap()
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        assert_eq!(doc["model"].as_str(), Some(target));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+    let installed = fs::read_to_string(&profile).unwrap();
+    fs::write(&profile, format!("{installed}# edit")).unwrap();
+    run(&home, &["disconnect", "codex"], false);
+    fs::write(&profile, installed).unwrap();
+    run(&home, &["disconnect", "codex"], true);
+    assert!(!profile.exists());
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    fs::write(&profile, "# existing user profile").unwrap();
+    run(&home, &["codex", "ollama/one"], false);
+    assert_eq!(
+        fs::read_to_string(&profile).unwrap(),
+        "# existing user profile"
+    );
+    fs::remove_file(&profile).unwrap();
+
     let conflict = format!("{original}\n[profiles.magpie-rust]\nmodel='other'");
     fs::write(&path, &conflict).unwrap();
     run(&home, &["connect", "codex"], false);

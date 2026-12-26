@@ -1502,7 +1502,7 @@ fn scenario4a_config_takeover_crlf_symlink_0600_byte_exact_restore() {
     run_ok(&home, &["connect", "all"]);
 
     // Verify symlinks stayed symlinks, 0600 permissions preserved on targets & sidecars, and CRLF preserved in TOML/.env.
-    for (label, real_path, client_path, _orig) in &fixtures {
+    for (label, real_path, client_path, orig) in &fixtures {
         #[cfg(unix)]
         {
             assert!(
@@ -1517,14 +1517,28 @@ fn scenario4a_config_takeover_crlf_symlink_0600_byte_exact_restore() {
                 0o600,
                 "{label}: target must stay 0600 after connect"
             );
-            let mut bak = client_path.as_os_str().to_owned();
+            let managed_path = if *label == "codex" {
+                client_path.with_file_name("magpie-rust.config.toml")
+            } else {
+                client_path.clone()
+            };
+            let mut bak = managed_path.as_os_str().to_owned();
             bak.push(".magpie-rust.bak");
-            let mut meta = client_path.as_os_str().to_owned();
+            let mut meta = managed_path.as_os_str().to_owned();
             meta.push(".magpie-rust.json");
             assert_eq!(file_mode(Path::new(&bak)), 0o600, "{label}: .bak 0600");
             assert_eq!(file_mode(Path::new(&meta)), 0o600, "{label}: .json 0600");
         }
         let target_path = if cfg!(unix) { real_path } else { client_path };
+        if *label == "codex" {
+            assert_eq!(fs::read(target_path).unwrap(), *orig);
+            let profile = client_path.with_file_name("magpie-rust.config.toml");
+            assert!(
+                fs::read_to_string(profile)
+                    .unwrap()
+                    .contains("[model_providers.magpie-rust]")
+            );
+        }
         if matches!(*label, "codex" | "gemini-env") {
             let connected = fs::read_to_string(target_path).unwrap();
             assert!(
@@ -1574,6 +1588,12 @@ fn scenario4a_config_takeover_crlf_symlink_0600_byte_exact_restore() {
         meta.push(".magpie-rust.json");
         assert!(!Path::new(&bak).exists(), "{label}: .bak must be removed");
         assert!(!Path::new(&meta).exists(), "{label}: .json must be removed");
+        if *label == "codex" {
+            let profile = client_path.with_file_name("magpie-rust.config.toml");
+            for suffix in ["", ".magpie-rust.bak", ".magpie-rust.json"] {
+                assert!(!PathBuf::from(format!("{}{suffix}", profile.display())).exists());
+            }
+        }
         assert_no_tmp_files(client_path.parent().unwrap());
     }
     // 3) Re-wire via `claude <provider/model>` on top of CRLF+symlink+0600, then disconnect -> still byte-exact!
